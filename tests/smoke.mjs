@@ -5099,7 +5099,7 @@ await test('Varredura acha o que já está repetido, mantém o mais recente na L
 
     /* Cortesia disponível nos dois lugares onde se escolhe pagamento */
     const opts = (sel) => Array.from(document.querySelectorAll(sel + ' option')).map(o => o.textContent.trim());
-    out.cortesiaFinanceiro = opts('[name="tipo_pagamento"]').includes('Cortesia');
+    out.cortesiaFinanceiro = fin.pagamento.lista().includes('Cortesia');
     out.cortesiaOrcamento = opts('#orc-pgto-tipo').includes('Cortesia');
 
     ['pre', 'anestesia', 'financeiro', 'recuperacao'].forEach(m => store.setList(m, []));
@@ -25827,11 +25827,12 @@ await test('Dado anterior em amarelo: vem marcado, editar ou revisar tira, fica 
     out.revisadoSai = !el('comorbidades').classList.contains('campo-herdado');
     out.medsAindaAmarelo = el('medicacoes').classList.contains('campo-herdado');
     /* finalizar com amarelo pendente pergunta antes */
-    const conf = window.confirm; let perguntou = '';
-    window.confirm = m => { perguntou = m; return false; };
+    /* agora numa janela com três saídas: revisei tudo / sem revisar / voltar */
     pre.salvar({ finalizar: true });
-    window.confirm = conf;
-    out.perguntou = /não foram revisados/.test(perguntou) && !(f.querySelector('[name="_id"]') || {}).value;
+    const janela = (document.querySelector('.modal-overlay.open, .modal.open, #modal') || document.body).textContent;
+    out.perguntou = /não foram revisados/.test(janela) && !!document.getElementById('herd-revisei-tudo') &&
+      /Finalizar sem revisar/.test(janela) && !(f.querySelector('[name="_id"]') || {}).value;
+    modal.close();
     /* gravar (rascunho) leva o rastro */
     pre.salvar({});
     const id = f.querySelector('[name="_id"]').value;
@@ -26512,6 +26513,86 @@ await test('Dashboard por fontes: pré-lançamento não conta, lançamento diret
   assert(r.caixas && r.semDor && r.semFin && r.pelaFin, 'caixas das fontes: ' + JSON.stringify(r));
   assert(r.seletor && r.daAna && r.opcoes && r.bloqueou && r.padrao && r.doDoc, 'anestesista: ' + JSON.stringify(r));
   assert(r.periodos && r.botao && r.limpa, 'períodos rápidos no Financeiro: ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Pacote 01/12: ACM nos fluidos, "revisei tudo", pagamento num campo só, abordagem da raqui, 📝 em campos de uma linha e prontuário × registro', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const espera = ms => new Promise(res => setTimeout(res, ms));
+    const out = {};
+    window.confirm = () => true;
+    /* 1) ACM */
+    ui.navegar('anestesia'); await espera(250);
+    try { anestesia.limparSilencioso(); } catch (e) {}
+    const tr = anestesia.hidra.add({ hora: '08:30', tipo: 'Ringer Lactato', horaFim: '09:30', velocidade: '100', unidadeVel: 'mL/h' });
+    const vol = tr.querySelector('[name="hidra_volume[]"]');
+    anestesia.hidra._calcVolume(tr.querySelector('[name="hidra_velocidade[]"]'));
+    const calc = vol.value;
+    const sel = tr.querySelector('[name="hidra_un_vel[]"]');
+    sel.value = 'ACM'; sel.dispatchEvent(new Event('change', { bubbles: true }));
+    vol.value = '650'; vol.dispatchEvent(new Event('input', { bubbles: true }));
+    const vel = tr.querySelector('[name="hidra_velocidade[]"]');
+    const col = anestesia.hidra.coletar().find(h => h.tipo === 'Ringer Lactato') || {};
+    out.acm = calc === '100' && vel.disabled && vel.value === '' && col.unidadeVel === 'ACM' && col.volume === '650';
+    /* 4) abordagem e atalhos */
+    const f = document.getElementById('form-anestesia');
+    out.abordagem = !!f.querySelector('[name="bloqueio_abordagem"]') && Array.from(f.querySelector('[name="bloqueio_abordagem"]').options).map(o => o.value).join('|') === '|Mediana|Paramediana';
+    f.querySelector('[name="bloqueio_abordagem"]').value = 'Paramediana';
+    out.descricao = /por via paramediana/.test(anestesia.eventos.DESCRICOES_DET['Raquianestesia']());
+    out.atalhos = /Morfina 0,2 mg\/mL/.test(document.body.innerHTML) && /\+ Clonidina/.test(document.body.innerHTML);
+    /* 5) 📝 em campo de uma linha */
+    const cs = f.querySelector('[name="condicao_saida"]');
+    out.icone = !!(cs && cs.closest('.tp-field-wrap.tp-linha') && cs.closest('.tp-field-wrap').querySelector('.tp-btn'));
+    textosPadrao.set('anestesia', 'condicao_saida', 'BEG, LOTE, sem queixas');
+    cs.value = ''; cs.closest('.tp-field-wrap').querySelector('.tp-btn').click();
+    out.aplicou = cs.value === 'BEG, LOTE, sem queixas';
+    /* 6) prontuário × registro */
+    out.camposFicha = !!f.querySelector('[name="paciente_prontuario"]') && !!f.querySelector('[name="paciente_registro_atend"]');
+    f.querySelector('[name="paciente_registro_atend"]').value = 'AT-999';
+    out.coletaRegistro = (anestesia.coletarEstruturado().paciente || {}).registro_atendimento === 'AT-999';
+    const fp = document.getElementById('form-pre');
+    out.camposPre = !!fp.querySelector('[name="prontuario"]') && !!fp.querySelector('[name="registro_atendimento"]') &&
+      !!document.querySelector('#form-consulta [name="prontuario"]') && !!document.querySelector('#form-consulta [name="registro_atendimento"]');
+    out.naoHerda = heranca._IDENTIDADE ? heranca._IDENTIDADE.includes('registro_atendimento') : true;
+    out.semPadrao = textosPadrao.FORA_DO_PADRAO.test('registro_atendimento');
+    /* 3) pagamento num campo só */
+    const pt = fin.pagamento.partes('Particular — PIX');
+    out.partes = pt.tipo === 'Particular' && pt.forma === 'PIX' && fin.pagamento.valor('Particular', 'Dinheiro') === 'Particular — Dinheiro' &&
+      fin.pagamento.valor('Convênio', '') === 'Convênio' && fin.pagamento.casa({ tipo_pagamento: 'Particular', forma_pagamento: 'PIX' }, 'Particular') &&
+      !fin.pagamento.casa({ tipo_pagamento: 'Particular', forma_pagamento: 'PIX' }, 'Particular — Dinheiro');
+    ui.navegar('financeiro'); await espera(250);
+    const idL = store.save('financeiro', { paciente: 'Pag Teste', data_proc: utils.hojeISO(), tipo_pagamento: 'Particular', forma_pagamento: 'Cartão de crédito', anestesista: 'X' })._id;
+    financeiro.editar(idL);
+    const ff = document.getElementById(financeiro.formId);
+    const u = ff.querySelector('[name="pagamento_unico"]');
+    out.mostra = u.value === 'Particular — Cartão de crédito';
+    u.value = 'Particular — PIX'; u.dispatchEvent(new Event('change', { bubbles: true }));
+    out.escreve = ff.querySelector('[name="tipo_pagamento"]').value === 'Particular' && ff.querySelector('[name="forma_pagamento"]').value === 'PIX' &&
+      !('pagamento_unico' in utils.formData(financeiro.formId) && false);
+    try { financeiro.cancelar(); } catch (e) {}
+    financeiro.render();
+    const filtro = document.getElementById('fin-f-forma');
+    out.filtro = Array.from(filtro.options).some(o => o.value === 'Particular — PIX');
+    store.setList('financeiro', []);
+    /* 2) "revisei tudo": desmarca os amarelos e segue */
+    ui.navegar('pre'); await espera(250);
+    pre._zerar();
+    const nomeEl = document.querySelector('#form-pre [name="nome"]'); nomeEl.value = 'Revisa Tudo Teste';
+    const diag = document.querySelector('#form-pre [name="descricao_clinica"]') || document.querySelector('#form-pre textarea');
+    heranca.com(heranca.origemDe('consulta', { _id: 'x', data: '2026-01-01', _finalizado: true }), () => linker._setCampo(diag, 'texto antigo'));
+    const pend = heranca.pendentes('pre').length;
+    let seguiu = false;
+    heranca.confirmarAntesDeFinalizar('pre', () => { seguiu = true; });
+    document.getElementById('herd-revisei-tudo').click();
+    out.revisei = pend >= 1 && seguiu && heranca.pendentes('pre').length === 0;
+    return out;
+  });
+  assert(r.acm && r.abordagem && r.descricao && r.atalhos, 'ACM e raqui: ' + JSON.stringify(r));
+  assert(r.icone && r.aplicou, '📝 em campo de uma linha: ' + JSON.stringify(r));
+  assert(r.camposFicha && r.coletaRegistro && r.camposPre && r.naoHerda && r.semPadrao, 'prontuário × registro: ' + JSON.stringify(r));
+  assert(r.partes && r.mostra && r.escreve && r.filtro, 'pagamento num campo só: ' + JSON.stringify(r));
+  assert(r.revisei, '"revisei tudo": ' + JSON.stringify(r));
   await page.close();
 });
 

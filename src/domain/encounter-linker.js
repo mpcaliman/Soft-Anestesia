@@ -1990,6 +1990,8 @@ const linker = {
     setSe('paciente_convenio', pre.convenio);
     setSe('paciente_senha', pre.senha);
     setSe('paciente_prontuario', pre.prontuario);
+    /* o registro é do ATENDIMENTO: só atravessa quando a pré é do mesmo caso */
+    if (pre._caseId && opts.caseId && pre._caseId === opts.caseId) setSe('paciente_registro_atend', pre.registro_atendimento);
     setSe('cirurgiao', pre.cirurgiao);
     setSe('local_hospital', pre.hospital || pre.local);
     /* A CIRURGIA VEM DA PRÉ — e era justamente o campo que não vinha. O

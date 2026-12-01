@@ -590,6 +590,8 @@ html[data-theme="dark"] .theme-toggle:hover {
 
 /* === TEXTOS PADRÃO POR CAMPO === */
 .tp-field-wrap { position: relative; }
+.tp-field-wrap.tp-linha > input { padding-right: 34px; }
+.tp-field-wrap.tp-linha .tp-btn { top: 50%; margin-top: -12px; width: 24px; height: 24px; font-size: .8rem; }
 .ci-cores { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .ci-cor-opcao { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--border);
   border-radius: 999px; background: var(--surface); color: var(--text); font-size: .8rem; cursor: pointer; }
@@ -4926,7 +4928,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-01b</b><br>
+    v7.1 · build <b id="build-tag">2026-12-01c</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -5210,6 +5212,8 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
           <div class="field col-6 required"><label>Nome do paciente <span class="req">*</span></label><input type="text" name="nome" data-required onblur="linker.autoPreencherDadosPaciente(this.value, 'pre'); rascunhos.renomearAba('pre')"></div>
           <div class="field col-3 required"><label>Data da avaliação <span class="req">*</span></label><input type="date" name="data" data-required></div>
           <div class="field col-3"><label>Senha / Autorização do plano</label><input type="text" name="senha" placeholder="Senha do convênio"></div>
+          <div class="field col-3"><label>Prontuário</label><input type="text" name="prontuario" title="Número fixo do paciente no hospital/clínica — vem do cadastro"></div>
+          <div class="field col-3"><label>Registro (atendimento)</label><input type="text" name="registro_atendimento" title="Número deste atendimento ou internação — muda a cada atendimento"></div>
           <div class="field col-3"><label>Data de nascimento</label><input type="date" name="nasc" oninput="pre.calcIdade()"></div>
           <div class="field col-3"><label>CPF</label><input type="text" name="cpf" inputmode="numeric" autocomplete="off"></div>
           <div class="field col-2"><label>Idade</label><input type="text" name="idade"></div>
@@ -5697,6 +5701,8 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
           <div class="field col-6 required"><label>Nome do paciente <span class="req">*</span></label><input type="text" name="nome" data-required onblur="linker.autoPreencherDadosPaciente(this.value, 'consulta'); rascunhos.renomearAba('consulta')"></div>
           <div class="field col-3 required"><label>Data <span class="req">*</span></label><input type="date" name="data" data-required></div>
           <div class="field col-3"><label>Senha / Autorização do plano</label><input type="text" name="senha" placeholder="Senha do convênio"></div>
+          <div class="field col-3"><label>Prontuário</label><input type="text" name="prontuario" title="Número fixo do paciente no hospital/clínica — vem do cadastro"></div>
+          <div class="field col-3"><label>Registro (atendimento)</label><input type="text" name="registro_atendimento" title="Número deste atendimento ou internação — muda a cada atendimento"></div>
           <div class="field col-3"><label>Idade</label><input type="text" name="idade"></div>
           <div class="field col-3"><label>Sexo</label>
             <select name="sexo"><option value="">—</option><option>Masculino</option><option>Feminino</option><option>Outro</option></select>
@@ -6057,7 +6063,11 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
           <div class="field col-2"><label>Peso (kg)</label><input type="number" name="paciente_peso" step="0.1" min="0" oninput="anestesia.calc.imc()"></div>
           <div class="field col-2"><label>Altura (cm)</label><input type="number" name="paciente_altura" step="0.1" min="0" oninput="anestesia.calc.imc()"></div>
           <div class="field col-2"><label>IMC</label><input type="text" name="paciente_imc" readonly></div>
-          <div class="field col-3"><label>Prontuário / Registro</label><input type="text" name="paciente_prontuario"></div>
+          <!-- PRONTUÁRIO é do paciente (fixo, vem do cadastro); REGISTRO é deste
+               atendimento (internação/atendimento do dia) — não vai ao cadastro
+               nem é herdado de atendimento anterior -->
+          <div class="field col-3"><label>Prontuário</label><input type="text" name="paciente_prontuario" title="Número fixo do paciente no hospital/clínica — vem do cadastro"></div>
+          <div class="field col-3"><label>Registro (atendimento)</label><input type="text" name="paciente_registro_atend" title="Número deste atendimento ou internação — muda a cada atendimento"></div>
           <div class="field col-3"><label>Nome da mãe</label><input type="text" name="paciente_mae"></div>
           <div class="field col-3"><label>Convênio</label>
             <input type="text" name="paciente_convenio" autocomplete="off" placeholder="Particular, Unimed…">
@@ -6288,6 +6298,9 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
               <div class="field col-2"><label>Punção</label>
                 <select name="bloqueio_puncao" onchange="anestesia.eventos.atualizarDescricoes()"><option value="">—</option><option>Única</option><option>Múltipla</option></select>
               </div>
+              <div class="field col-2"><label>Abordagem</label>
+                <select name="bloqueio_abordagem" onchange="anestesia.eventos.atualizarDescricoes()"><option value="">—</option><option>Mediana</option><option>Paramediana</option></select>
+              </div>
               <div class="field col-3"><label>Refluxo de líquor</label>
                 <select name="bloqueio_liquor" onchange="anestesia.eventos.atualizarDescricoes()"><option value="">—</option><option>Cristalino</option><option>Hemático leve</option><option>Não aplicável</option></select>
               </div>
@@ -6316,6 +6329,8 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
                   <button type="button" class="btn btn-xs" onclick="anestesia.bloqueio.addMed({nome:'Bupivacaína 0,5% isobárica',dose:'12',unidade:'mg',via:'Subaracnóideo'})">+ Bupi iso</button>
                   <button type="button" class="btn btn-xs" onclick="anestesia.bloqueio.addMed({nome:'Ropivacaína 0,75%',dose:'',unidade:'mg',via:'Peridural'})">+ Ropi 0,75%</button>
                   <button type="button" class="btn btn-xs" onclick="anestesia.bloqueio.addMed({nome:'Morfina',dose:'80',unidade:'mcg',via:'Subaracnóideo'})">+ Morfina</button>
+                  <button type="button" class="btn btn-xs" title="Morfina 0,2 mg/mL — 80 mcg = 0,4 mL" onclick="anestesia.bloqueio.addMed({nome:'Morfina 0,2 mg/mL',dose:'80',unidade:'mcg',via:'Subaracnóideo'})">+ Morfina 0,2 mg/mL</button>
+                  <button type="button" class="btn btn-xs" title="Clonidina — informe a dose" onclick="anestesia.bloqueio.addMed({nome:'Clonidina',dose:'',unidade:'mcg',via:'Subaracnóideo'})">+ Clonidina</button>
                   <button type="button" class="btn btn-xs" onclick="anestesia.bloqueio.addMed({nome:'Fentanil',dose:'25',unidade:'mcg',via:'Subaracnóideo'})">+ Fentanil</button>
                   <button type="button" class="btn btn-xs" onclick="anestesia.bloqueio.addMed({nome:'Sufentanil',dose:'5',unidade:'mcg',via:'Subaracnóideo'})">+ Sufentanil</button>
                 </div>
@@ -8850,8 +8865,12 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
             <div class="field col-2"><label>Hora do fim</label><input type="time" name="hora_fim" oninput="financeiro.pintarDuracao()"></div>
             <div class="field col-2"><label>Duração</label><input type="text" name="duracao_rotulo" readonly tabindex="-1" style="background:var(--surface-alt)"></div>
             <div class="field col-3"><label>Carteirinha</label><input type="text" name="carteirinha" inputmode="numeric" autocomplete="off"></div>
-            <div class="field col-3"><label>Tipo de pagamento</label>
-              <select name="tipo_pagamento"><option value="">—</option><option>Particular</option><option>Convênio</option><option>SUS</option><option>Cortesia</option></select>
+            <!-- UM CAMPO SÓ PARA O PAGAMENTO. "Tipo" e "forma" eram duas perguntas
+                 para uma resposta ("Particular — PIX"). Por baixo continuam os dois
+                 campos de sempre, que relatórios, caixa e Dashboard leem. -->
+            <div class="field col-3"><label>Pagamento</label>
+              <select name="pagamento_unico" data-pagamento-unico onchange="fin.pagamento.aplicar(this)"></select>
+              <input type="hidden" name="tipo_pagamento"><input type="hidden" name="forma_pagamento">
             </div>
             <div class="field col-6"><label>Procedimento principal <small style="color:var(--text-mute);font-weight:400">(CBHPM — o ➕ abre outra linha de código TUSS)</small></label><input type="text" name="procedimento" class="cbhpm-autocomplete" data-mais-acao="financeiro" placeholder="Digite parte do procedimento ou o código TUSS..."></div>
             <div class="field col-6"><label>Cirurgião</label><input type="text" name="cirurgiao"></div>
@@ -9024,9 +9043,6 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
               <input type="text" name="pago_rotulo" readonly style="background:var(--surface-alt);font-weight:600" title="Recebido, Finalizado ou Cortesia contam como quitado. Para mudar, mude o status.">
             </div>
             <div class="field col-3"><label>Data do pagamento</label><input type="date" name="data_pagamento"></div>
-            <div class="field col-3"><label>Meio de pagamento</label>
-              <select name="forma_pagamento"><option value="">—</option><option>PIX</option><option>Dinheiro</option><option>Cartão de débito</option><option>Cartão de crédito</option><option>Transferência / TED</option><option>Boleto</option><option>Cheque</option><option>Outro</option></select>
-            </div>
             <div class="field col-3"><label>Conta que recebeu</label><input type="text" name="conta_recebeu" placeholder="ex.: Conta PJ Itaú, Caixa da clínica"></div>
             <div class="field col-2"><label>Valor pago (R$)</label><input type="number" name="valor_pago" step="0.01" min="0"></div>
             <div class="field col-2"><label>Data recebimento</label><input type="date" name="data_recebimento"></div>
@@ -9105,9 +9121,9 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
       <div class="field" style="grid-column:auto"><label>Procedimento</label>
         <input type="text" id="fin-f-procedimento" placeholder="Filtrar por proc." oninput="financeiro.render()">
       </div>
-      <div class="field" style="grid-column:auto"><label>Forma pagto</label>
-        <select id="fin-f-forma" onchange="financeiro.render()">
-          <option value="">Todas</option><option>Particular</option><option>Convênio</option><option>SUS</option>
+      <div class="field" style="grid-column:auto"><label>Pagamento</label>
+        <select id="fin-f-forma" data-pagamento-filtro onchange="financeiro.render()">
+          <option value="">Todos</option>
         </select>
       </div>
       <div class="filter-actions">
@@ -17694,7 +17710,7 @@ const heranca = {
   MODS: ['pre', 'consulta', 'anestesia'],
   /* identificação não é "dado antigo": é a mesma pessoa */
   _IDENTIDADE: ['nome', 'paciente_nome', 'cpf', 'rg', 'nascimento', 'nasc', 'paciente_nasc', 'sexo', 'paciente_sexo',
-    'prontuario', 'paciente_prontuario', 'nome_mae', 'nome_pai', 'telefone', 'email', 'endereco', 'carteirinha',
+    'prontuario', 'paciente_prontuario', 'registro_atendimento', 'paciente_registro_atend', 'nome_mae', 'nome_pai', 'telefone', 'email', 'endereco', 'carteirinha',
     'matricula', 'convenio', 'plano', 'paciente_convenio', 'data', 'data_anestesia', 'idade', 'paciente_idade',
     'responsavel_legal', 'responsavel_parentesco', 'responsavel_sao_os_pais', '_patientKey', '_patientRef', '_caseId', '_caseKey'],
   _origem: null,
@@ -17779,12 +17795,39 @@ const heranca = {
     heranca._esconderBotao();
   },
   /* antes de finalizar: há dado antigo que ninguém conferiu? */
-  confirmarAntesDeFinalizar(mod) {
+  /* Três saídas, não duas: quem já conferiu tudo não precisa clicar campo
+     por campo. `continuar` é chamado para seguir a finalização; sem ele
+     (chamada antiga), cai na pergunta simples de sempre. */
+  confirmarAntesDeFinalizar(mod, continuar) {
     const p = heranca.pendentes(mod);
     if (!p.length) return true;
-    const nomes = p.slice(0, 6).map(el => '• ' + heranca._rotuloCampo(el)).join('\n');
-    return confirm('🟨 ' + p.length + ' campo(s) em amarelo vieram de registro anterior e não foram revisados:\n\n' + nomes +
-      (p.length > 6 ? '\n• …' : '') + '\n\nOK = finalizar assim mesmo (fica registrado como dado anterior não revisado)\nCancelar = voltar e revisar');
+    if (typeof continuar !== 'function' || typeof modal === 'undefined') {
+      const nomes = p.map(el => '• ' + heranca._rotuloCampo(el)).join('\n');
+      return confirm('🟨 ' + p.length + ' campo(s) em amarelo vieram de registro anterior e não foram revisados:\n\n' + nomes +
+        '\n\nOK = finalizar assim mesmo (fica registrado como dado anterior não revisado)\nCancelar = voltar e revisar');
+    }
+    heranca._seguir = continuar; heranca._modConfirmar = mod;
+    const e = utils.escapeHTML;
+    modal.open('🟨 Dados de registro anterior não revisados',
+      '<p style="font-size:.86rem;margin:0 0 8px"><b>' + p.length + '</b> campo(s) em amarelo vieram de registro anterior e ainda não foram revisados:</p>' +
+      '<ul style="margin:0 0 10px 18px;max-height:240px;overflow:auto;font-size:.86rem">' +
+      p.map(el => '<li>' + e(heranca._rotuloCampo(el)) + '</li>').join('') + '</ul>' +
+      '<p style="font-size:.8rem;color:var(--text-mute);margin:0">Revisados: o dado continua marcado como vindo do registro anterior, mas conferido. ' +
+      'Sem revisar: fica registrado como dado anterior não revisado.</p>',
+      '<button class="btn btn-primary" id="herd-revisei-tudo" onclick="heranca._finalizarRevisado(true)">✓ Revisei tudo — confirmar e finalizar</button>' +
+      '<button class="btn" onclick="heranca._finalizarRevisado(false)">Finalizar sem revisar</button>' +
+      '<button class="btn" onclick="modal.close()">Voltar e revisar</button>');
+    return false;
+  },
+  _finalizarRevisado(todos) {
+    const mod = heranca._modConfirmar, cont = heranca._seguir;
+    heranca._seguir = null;
+    try { modal.close(); } catch (e) {}
+    if (todos && mod) {
+      heranca.pendentes(mod).forEach(el => { try { heranca._desmarcar(el, 'revisado'); } catch (e) {} });
+      try { markDirty(); } catch (e) {}
+    }
+    if (typeof cont === 'function') cont();
   },
   _rotuloCampo(el) {
     const fld = el.closest && el.closest('.field');
@@ -18741,7 +18784,7 @@ const pre = {
     if (finalizar) data._finalizado = true;
     /* dado anterior em amarelo, sem revisão: pergunta antes de assinar */
     if (finalizar && !opts._herdOk) {
-      if (!heranca.confirmarAntesDeFinalizar('pre')) return;
+      if (!heranca.confirmarAntesDeFinalizar('pre', () => pre.salvar(Object.assign({}, opts, { _herdOk: true })))) return;
       opts._herdOk = true;
     }
     { const hd = heranca.coletar('pre'); if (Object.keys(hd).length) data._herdados = hd; }
@@ -19622,7 +19665,7 @@ const consulta = {
     if (finalizar) data._finalizado = true;
     /* dado anterior em amarelo, sem revisão: pergunta antes de assinar */
     if (finalizar && !opts._herdOk) {
-      if (!heranca.confirmarAntesDeFinalizar('consulta')) return;
+      if (!heranca.confirmarAntesDeFinalizar('consulta', () => consulta.salvar(Object.assign({}, opts, { _herdOk: true })))) return;
       opts._herdOk = true;
     }
     { const hd = heranca.coletar('consulta'); if (Object.keys(hd).length) data._herdados = hd; }
@@ -28131,7 +28174,21 @@ const textosPadrao = {
      jejum...). Ficam de fora a identificação do paciente, datas e o que o
      próprio sistema calcula: padrão ali seria dado errado de outro paciente. */
   CAMPOS_TODOS: ['pre'],
-  FORA_DO_PADRAO: /^(nome|cpf|rg|documento|idade|sexo|nascimento|nasc|peso|altura|imc|telefone|celular|email|endereco|cidade|convenio|plano|carteirinha|matricula|senha|prontuario|hospital|local|cirurgia|cirurgiao|data|hora|data_.*|hora_.*|.*_data|.*_hora|_.*|profissional|crm|rqe|assinatura.*|sig_.*|risco_resumo|via_aerea_resumo|status|modelo|conclusao_status)$/,
+  /* Campos de UMA LINHA que também recebem o 📝 (e aparecem em Ajustes →
+     Textos padrão). Só os que o médico escreve; identificação, datas, CID,
+     valores e sinais vitais ficam de fora — padrão ali seria dado de outro
+     paciente. */
+  CAMPOS_LINHA: {
+    anestesia: ['condicao_saida', 'transferencia_obs', 'pre_jejum', 'bloqueio_espaco', 'usg_estruturas', 'usg_obs',
+      'via_aerea_detalhe', 'vent_esp_obs', 'vent_trigger', 'vent_ie', 'cec_prime_descricao', 'cec_perfusao_obs',
+      'cec_canul_obs', 'cec_cardio_obs', 'cec_medic_vaso', 'cec_medic_ino', 'cec_medic_vasodil', 'cec_medic_antifib', 'cec_medic_outros'],
+    consulta: ['procedimento_sugerido', 'retorno_texto', 'observacoes'],
+    termo: ['tecnica'],
+    recuperacao: ['tipo_anestesia'],
+    prescricao: ['atestado_finalidade', 'decl_finalidade', 'decl_local_atendimento', 'validade'],
+    documentos: ['atestado_finalidade', 'decl_finalidade', 'decl_local_atendimento']
+  },
+  FORA_DO_PADRAO: /^(nome|cpf|rg|documento|idade|sexo|nascimento|nasc|peso|altura|imc|telefone|celular|email|endereco|cidade|convenio|plano|carteirinha|matricula|senha|prontuario|registro_atendimento|hospital|local|cirurgia|cirurgiao|data|hora|data_.*|hora_.*|.*_data|.*_hora|_.*|profissional|crm|rqe|assinatura.*|sig_.*|risco_resumo|via_aerea_resumo|status|modelo|conclusao_status)$/,
   _tipos: {},
   tipoDe(mod, campo) { return (textosPadrao._tipos[mod] && textosPadrao._tipos[mod][campo]) || 'textarea'; },
   _descobrir() {
@@ -28145,6 +28202,12 @@ const textosPadrao = {
         const campo = ta.getAttribute('name');
         if (!campo || campos[campo] || fora.includes(campo) || ta.readOnly) return;
         campos[campo] = textosPadrao._rotuloDaTela(ta);
+      });
+      (textosPadrao.CAMPOS_LINHA[mod] || []).forEach(campo => {
+        const el = form.querySelector('input[name="' + campo + '"]');
+        if (!el || campos[campo] || el.readOnly || fora.includes(campo)) return;
+        campos[campo] = textosPadrao._rotuloDaTela(el);
+        tipos[campo] = 'text';
       });
       if (textosPadrao.CAMPOS_TODOS.indexOf(mod) < 0) return;
       form.querySelectorAll('input[type="text"][name], input:not([type])[name], select[name]').forEach(el => {
@@ -28241,7 +28304,8 @@ const textosPadrao = {
         const formId = 'form-' + mod;
         const form = document.getElementById(formId);
         if (!form) return;
-        const ta = form.querySelector(`textarea[name="${campo}"]`);
+        const linha = (textosPadrao.CAMPOS_LINHA[mod] || []).includes(campo);
+        const ta = form.querySelector(`textarea[name="${campo}"]`) || (linha ? form.querySelector(`input[name="${campo}"]`) : null);
         if (!ta || ta.dataset.tpReady) return;
         ta.dataset.tpReady = '1';
         /* só adiciona botão se houver texto padrão definido OU sempre (para descobrir) */
@@ -28252,7 +28316,7 @@ const textosPadrao = {
   _injetarBotao(ta, mod, campo) {
     /* Cria um botão flutuante discreto no canto do textarea */
     const wrap = document.createElement('div');
-    wrap.className = 'tp-field-wrap';
+    wrap.className = 'tp-field-wrap' + (ta.tagName === 'INPUT' ? ' tp-linha' : '');
     ta.parentNode.insertBefore(wrap, ta);
     wrap.appendChild(ta);
     const btn = document.createElement('button');
@@ -35712,6 +35776,7 @@ const anestesia = {
         calibre: v('bloqueio_calibre'),
         tentativas: v('bloqueio_tentativas'),
         puncao: v('bloqueio_puncao'),
+        abordagem: v('bloqueio_abordagem'),
         liquor: v('bloqueio_liquor'),
         solucao: v('bloqueio_solucao'),    /* legado: pode não existir mais no form */
         medicacoes: anestesia.bloqueio.coletarMeds(),   /* nova tabela dinâmica */
@@ -35740,7 +35805,7 @@ const anestesia = {
       set('bloqueio_espaco', d.espaco);
       set('bloqueio_lado', d.lado); set('bloqueio_posicao', d.posicao);
       set('bloqueio_agulha', d.agulha); set('bloqueio_calibre', d.calibre);
-      set('bloqueio_tentativas', d.tentativas); set('bloqueio_puncao', d.puncao);
+      set('bloqueio_tentativas', d.tentativas); set('bloqueio_puncao', d.puncao); set('bloqueio_abordagem', d.abordagem);
       set('bloqueio_liquor', d.liquor); set('bloqueio_solucao', d.solucao);
       set('bloqueio_obs', d.observacoes);
       anestesia.bloqueio.alternar({ checked: !!d.realizado });
@@ -35945,7 +36010,8 @@ const anestesia = {
       return {
         tipo: v('bloqueio_tipo'), espaco: v('bloqueio_espaco'), lado: v('bloqueio_lado'),
         posicao: v('bloqueio_posicao'), agulha: v('bloqueio_agulha'), calibre: v('bloqueio_calibre'),
-        tentativas: v('bloqueio_tentativas'), puncao: v('bloqueio_puncao'), liquor: v('bloqueio_liquor')
+        tentativas: v('bloqueio_tentativas'), puncao: v('bloqueio_puncao'), liquor: v('bloqueio_liquor'),
+        abordagem: v('bloqueio_abordagem')
       };
     },
     _agulhaTexto(d, padrao) {
@@ -35962,7 +36028,7 @@ const anestesia = {
       'Raquianestesia'() {
         const d = anestesia.eventos._bloq();
         return '1) Assepsia e antissepsia; 2) Campos estéreis' + (d.posicao ? ' (paciente em ' + d.posicao.toLowerCase() + ')' : '') +
-          '; 3) Botão anestésico na pele; 4) Punção subaracnóidea ' + (d.espaco ? 'em ' + d.espaco : '(L3–L4)') +
+          '; 3) Botão anestésico na pele; 4) Punção subaracnóidea' + (d.abordagem ? ' por via ' + d.abordagem.toLowerCase() : '') + ' ' + (d.espaco ? 'em ' + d.espaco : '(L3–L4)') +
           ' com agulha ' + anestesia.eventos._agulhaTexto(d, 'de fino calibre') + anestesia.eventos._tentativasTexto(d) +
           '; 5) Refluxo de líquor ' + (d.liquor ? d.liquor.toLowerCase() : 'cristalino') +
           '; 6) Injeção do anestésico; 7) Retorno ao decúbito e checagem do nível do bloqueio.';
@@ -35971,7 +36037,7 @@ const anestesia = {
         const d = anestesia.eventos._bloq();
         const cateter = /cateter|contínua/i.test(d.tipo) ? '6) Passagem de cateter peridural' : '6) Passagem de cateter, se indicado';
         return '1) Assepsia e antissepsia; 2) Campos estéreis' + (d.posicao ? ' (paciente em ' + d.posicao.toLowerCase() + ')' : '') +
-          '; 3) Botão anestésico; 4) Punção peridural ' + (d.espaco ? 'em ' + d.espaco : '') +
+          '; 3) Botão anestésico; 4) Punção peridural' + (d.abordagem ? ' por via ' + d.abordagem.toLowerCase() : '') + ' ' + (d.espaco ? 'em ' + d.espaco : '') +
           ' com agulha ' + anestesia.eventos._agulhaTexto(d, 'de Tuohy') + ' (perda de resistência)' +
           anestesia.eventos._tentativasTexto(d) + '; 5) Dose-teste; ' + cateter +
           '; 7) Dose fracionada e checagem do nível.';
@@ -41873,11 +41939,12 @@ const anestesia = {
         <td data-label="Volume (mL)"><input type="number" name="hidra_volume[]" min="0" step="any" value="${utils.escapeAttr(dados.volume || '')}" placeholder="mL" oninput="anestesia.hidra.recalc()" title="Calculado automaticamente se velocidade + horas estiverem preenchidas"></td>
         <td data-label="Velocidade">
           <div class="input-group" style="gap:2px">
-            <input type="number" name="hidra_velocidade[]" min="0" step="any" value="${utils.escapeAttr(dados.velocidade || '')}" placeholder="—" style="min-width:50px" oninput="anestesia.hidra._calcVolume(this)">
-            <select name="hidra_un_vel[]" style="min-width:75px" onchange="anestesia.hidra._calcVolume(this)">
+            <input type="number" name="hidra_velocidade[]" min="0" step="any" value="${unVel === 'ACM' ? '' : utils.escapeAttr(dados.velocidade || '')}" placeholder="—" style="min-width:50px" oninput="anestesia.hidra._calcVolume(this)"${unVel === 'ACM' ? ' disabled title="A critério médico — digite o volume"' : ''}>
+            <select name="hidra_un_vel[]" style="min-width:75px" onchange="anestesia.hidra._aoMudarUnidade(this)" title="ACM = a critério médico: sem velocidade fixa, vale o volume digitado">
               <option ${unVel === 'mL/h' ? 'selected' : ''}>mL/h</option>
               <option ${unVel === 'gtt/min' ? 'selected' : ''}>gtt/min</option>
               <option ${unVel === 'μgtt/min' ? 'selected' : ''}>μgtt/min</option>
+              <option value="ACM" ${unVel === 'ACM' ? 'selected' : ''}>ACM</option>
             </select>
           </div>
         </td>
@@ -41898,9 +41965,26 @@ const anestesia = {
        Equiv.: 1 mL = 20 gtt = 60 μgtt
        gtt/min × 3 = mL/h (aprox.)
        μgtt/min = mL/h diretamente */
+    /* ACM (a critério médico): sem velocidade fixa — o campo some e vale o
+       volume que ele digitar; nada é calculado por cima */
+    _aoMudarUnidade(sel) {
+      const tr = sel.closest('tr');
+      if (!tr) return;
+      const vel = tr.querySelector('[name="hidra_velocidade[]"]');
+      const vol = tr.querySelector('[name="hidra_volume[]"]');
+      if (sel.value === 'ACM') {
+        if (vel) { vel.value = ''; vel.disabled = true; vel.title = 'A critério médico — digite o volume'; }
+        if (vol && vol.dataset.auto === '1') { delete vol.dataset.auto; vol.style.background = ''; vol.title = 'Volume (a critério médico)'; }
+        try { vol && vol.focus(); } catch (e) {}
+      } else if (vel) { vel.disabled = false; vel.title = ''; }
+      anestesia.hidra._calcVolume(sel);
+      anestesia.hidra.recalc();
+      try { markDirty(); } catch (e) {}
+    },
     _calcVolume(inputEl) {
       const tr = inputEl.closest('tr');
       if (!tr) return;
+      if ((tr.querySelector('[name="hidra_un_vel[]"]') || {}).value === 'ACM') return;
       const vel = parseFloat(tr.querySelector('[name="hidra_velocidade[]"]')?.value);
       const unVel = tr.querySelector('[name="hidra_un_vel[]"]')?.value || 'mL/h';
       const horaIni = tr.querySelector('[name="hidra_hora[]"]')?.value;
@@ -42552,7 +42636,8 @@ const anestesia = {
           .map(h => {
             let s = h.hora ? h.hora + ' — ' : '';
             s += `${h.tipo} ${h.volume} mL`;
-            if (h.velocidade && h.unidadeVel) s += ` a ${h.velocidade} ${h.unidadeVel}`;
+            if (h.unidadeVel === 'ACM') s += ' (ACM)';
+            else if (h.velocidade && h.unidadeVel) s += ` a ${h.velocidade} ${h.unidadeVel}`;
             return s;
           })
           .join('; ');
@@ -42701,7 +42786,7 @@ const anestesia = {
         nome: v('paciente_nome'), nascimento: v('paciente_nasc'),
         idade: v('paciente_idade'), sexo: v('paciente_sexo'),
         peso: v('paciente_peso'), altura: v('paciente_altura'),
-        imc: v('paciente_imc'), prontuario: v('paciente_prontuario'),
+        imc: v('paciente_imc'), prontuario: v('paciente_prontuario'), registro_atendimento: v('paciente_registro_atend'),
         nome_mae: v('paciente_mae'), convenio: v('paciente_convenio'),
         carteirinha: v('paciente_carteirinha'), senha: v('paciente_senha'),
         cpf: v('paciente_cpf'),
@@ -42885,7 +42970,7 @@ const anestesia = {
     const p = d.paciente || {};
     set('paciente_nome', p.nome); set('paciente_nasc', p.nascimento);
     set('paciente_sexo', p.sexo); set('paciente_peso', p.peso);
-    set('paciente_altura', p.altura); set('paciente_prontuario', p.prontuario);
+    set('paciente_altura', p.altura); set('paciente_prontuario', p.prontuario); set('paciente_registro_atend', p.registro_atendimento);
     set('paciente_mae', p.nome_mae); set('paciente_convenio', p.convenio);
     set('paciente_carteirinha', p.carteirinha); set('paciente_senha', p.senha);
     set('paciente_cpf', p.cpf);
@@ -43088,7 +43173,7 @@ const anestesia = {
     if (finalizar) data._finalizado = true;
     /* dado anterior em amarelo, sem revisão: pergunta antes de assinar */
     if (finalizar && !opts._herdOk) {
-      if (!heranca.confirmarAntesDeFinalizar('anestesia')) return;
+      if (!heranca.confirmarAntesDeFinalizar('anestesia', () => anestesia.salvar(Object.assign({}, opts, { _herdOk: true })))) return;
       opts._herdOk = true;
     }
     { const hd = heranca.coletar('anestesia'); if (Object.keys(hd).length) data._herdados = hd; }
@@ -44575,13 +44660,10 @@ const fin = {
         '<div class="field col-4"><label>Plano / convênio</label>' +
         '<input type="text" name="fz_convenio" list="fz-planos" value="' + ea(cab.convenio || '') + '" onchange="fin.finalizacao.aoTrocarPlano()" placeholder="Particular, Unimed…">' +
         '<datalist id="fz-planos">' + planos.map(pl => '<option value="' + ea(pl) + '">').join('') + '</datalist></div>' +
-        '<div class="field col-4"><label>Tipo de pagamento</label>' +
-        '<select name="fz_tipo" onchange="fin.finalizacao.aoTrocarTipo()">' +
-        ['Convênio', 'Particular', 'SUS', 'Cortesia'].map(t => '<option>' + t + '</option>').join('') +
-        '</select></div>' +
-        '<div class="field col-4"><label>Forma de pagamento <small style="color:var(--text-mute);font-weight:400">— opcional</small></label>' +
-        '<select name="fz_forma"><option value="">—</option>' +
-        fin.MEIOS_PAGAMENTO.map(m => '<option>' + e(m) + '</option>').join('') + '</select></div>' +
+        /* um campo só: "Particular — PIX" responde tipo e forma de uma vez */
+        '<div class="field col-8"><label>Pagamento</label>' +
+        '<select name="fz_pagamento" onchange="fin.finalizacao.aoTrocarPagamento()">' + fin.pagamento.opcoesHTML('Convênio', false) + '</select>' +
+        '<input type="hidden" name="fz_tipo" value="Convênio"><input type="hidden" name="fz_forma" value=""></div>' +
         '<div class="field col-12" id="fz-tabela-wrap"></div>' +
         /* UM CAMPO POR PERGUNTA.
            A janela perguntava a mesma coisa duas e três vezes: "Feriado?" aqui e
@@ -44994,10 +45076,32 @@ const fin = {
       fin.finalizacao.aoTrocarHorario();
       fin.finalizacao.aoTrocarTipo(true);
     },
+    /* o campo único escreve tipo e forma; o resto da janela segue lendo os dois */
+    aoTrocarPagamento() {
+      const f = fin.finalizacao._f();
+      const u = f && f.querySelector('[name="fz_pagamento"]');
+      if (!u) return;
+      const pt = fin.pagamento.partes(u.value);
+      const t = f.querySelector('[name="fz_tipo"]'), fo = f.querySelector('[name="fz_forma"]');
+      if (t) t.value = pt.tipo;
+      if (fo && (pt.tipo === 'Particular' || !pt.tipo)) fo.value = pt.forma;
+      fin.finalizacao.aoTrocarTipo();
+    },
+    _mostrarPagamento() {
+      const f = fin.finalizacao._f();
+      const u = f && f.querySelector('[name="fz_pagamento"]');
+      if (!u) return;
+      const t = (f.querySelector('[name="fz_tipo"]') || {}).value || '';
+      const fo = (f.querySelector('[name="fz_forma"]') || {}).value || '';
+      const v = fin.pagamento.valor(t, fo);
+      if (!Array.from(u.options).some(o => o.value === v)) u.insertAdjacentHTML('beforeend', '<option value="' + utils.escapeAttr(v) + '">' + utils.escapeHTML(v) + '</option>');
+      u.value = v;
+    },
     aoTrocarTipo(semMarcar) {
       const f = fin.finalizacao._f();
       const sel = f && f.querySelector('[name="fz_tipo"]');
       if (sel && !semMarcar) sel.dataset.manual = '1';
+      try { fin.finalizacao._mostrarPagamento(); } catch (e) {}
       const tipo = sel ? sel.value : '';
       const box = document.getElementById('fz-particular');
       if (!box) return;
@@ -45452,6 +45556,68 @@ const fin = {
      pago: refinalizar uma ficha não pode reabrir a pergunta. */
   MEIOS_PAGAMENTO: ['PIX', 'Dinheiro', 'Cartão de débito', 'Cartão de crédito',
                     'Transferência / TED', 'Boleto', 'Cheque', 'Outro'],
+  /* PAGAMENTO EM UM CAMPO SÓ — "Convênio", "SUS", "Cortesia", "Particular"
+     e "Particular — PIX/Dinheiro/…". Na gravação continuam os dois campos de
+     sempre (tipo_pagamento e forma_pagamento): relatórios, caixa, Dashboard,
+     busca, conciliação e importações não mudam. */
+  pagamento: {
+    SEP: ' — ',
+    lista() {
+      return ['Convênio', 'SUS', 'Cortesia', 'Particular'].concat(fin.MEIOS_PAGAMENTO.map(m => 'Particular' + fin.pagamento.SEP + m));
+    },
+    valor(tipo, forma) {
+      const t = String(tipo || '').trim(), f = String(forma || '').trim();
+      if (t === 'Particular' || (!t && f)) return f ? 'Particular' + fin.pagamento.SEP + f : 'Particular';
+      return t;
+    },
+    partes(v) {
+      const s = String(v || '').trim();
+      if (!s) return { tipo: '', forma: '' };
+      const i = s.indexOf(fin.pagamento.SEP);
+      if (s.indexOf('Particular') === 0) return { tipo: 'Particular', forma: i > 0 ? s.slice(i + fin.pagamento.SEP.length) : '' };
+      return { tipo: s, forma: '' };
+    },
+    opcoesHTML(atual, comVazio) {
+      const l = fin.pagamento.lista();
+      if (atual && l.indexOf(atual) < 0) l.push(atual);
+      return (comVazio ? '<option value="">—</option>' : '') +
+        l.map(o => '<option value="' + utils.escapeAttr(o) + '"' + (o === atual ? ' selected' : '') + '>' + utils.escapeHTML(o) + '</option>').join('');
+    },
+    /* formulário do Financeiro: mostra no campo único o que está gravado */
+    mostrar(form) {
+      if (!form) return;
+      const u = form.querySelector('[data-pagamento-unico]');
+      if (!u) return;
+      const t = (form.querySelector('[name="tipo_pagamento"]') || {}).value || '';
+      const f = (form.querySelector('[name="forma_pagamento"]') || {}).value || '';
+      const v = fin.pagamento.valor(t, f);
+      u.innerHTML = fin.pagamento.opcoesHTML(v, true);
+      u.value = v;
+    },
+    /* escolheu no campo único: grava nos dois. Forma de convênio que já
+       existia (raro) não é apagada. */
+    aplicar(sel) {
+      const form = sel && sel.closest('form');
+      if (!form) return;
+      const pt = fin.pagamento.partes(sel.value);
+      const t = form.querySelector('[name="tipo_pagamento"]'), f = form.querySelector('[name="forma_pagamento"]');
+      if (t) t.value = pt.tipo;
+      if (f && (pt.tipo === 'Particular' || !pt.tipo)) f.value = pt.forma;
+      try { markDirty(); } catch (e) {}
+    },
+    /* filtro: "Particular" pega todo particular; "Particular — PIX" só o PIX */
+    casa(x, filtro) {
+      const pt = fin.pagamento.partes(filtro);
+      if (String((x && x.tipo_pagamento) || '') !== pt.tipo) return false;
+      return !pt.forma || String((x && x.forma_pagamento) || '') === pt.forma;
+    },
+    popularFiltro() {
+      const sel = document.querySelector('[data-pagamento-filtro]');
+      if (!sel || sel.dataset.pronto === '1') return;
+      sel.innerHTML = '<option value="">Todos</option>' + fin.pagamento.lista().map(o => '<option value="' + utils.escapeAttr(o) + '">' + utils.escapeHTML(o) + '</option>').join('');
+      sel.dataset.pronto = '1';
+    }
+  },
   ehParticular(item) {
     const c = String((item && (item.tipo_pagamento || item.convenio)) || '').toLowerCase();
     return c.indexOf('particular') >= 0;
@@ -46361,7 +46527,7 @@ const modelos = {
         dados.paciente.nome = ''; dados.paciente.nascimento = '';
         dados.paciente.idade = ''; dados.paciente.peso = '';
         dados.paciente.altura = ''; dados.paciente.imc = '';
-        dados.paciente.prontuario = ''; dados.paciente.nome_mae = '';
+        dados.paciente.prontuario = ''; dados.paciente.registro_atendimento = ''; dados.paciente.nome_mae = '';
         dados.paciente.carteirinha = ''; dados.paciente.senha = '';
       }
       if (dados.procedimento) {
@@ -46379,7 +46545,7 @@ const modelos = {
       if (Array.isArray(dados.medicacoes)) dados.medicacoes.forEach(m => m.hora = '');
       if (Array.isArray(dados.sinais_vitais)) dados.sinais_vitais.forEach(v => v.hora = '');
     } else if (modKey === 'pre' || modKey === 'consulta') {
-      ['nome', 'data', 'idade', 'peso', 'altura'].forEach(k => { if (k in dados) dados[k] = ''; });
+      ['nome', 'data', 'idade', 'peso', 'altura', 'prontuario', 'registro_atendimento'].forEach(k => { if (k in dados) dados[k] = ''; });
     }
   },
   /* Modal de gestão de modelos */
@@ -50434,6 +50600,7 @@ const financeiro = {
           }]);
         }
         try { financeiro._pintarPago(document.getElementById(financeiro.formId), item.status); } catch (e) {}
+        try { fin.pagamento.mostrar(document.getElementById(financeiro.formId)); } catch (e) {}
         /* lançamentos antigos guardavam só a hora da faixa (hora_proc) */
         if (!item.hora_inicio && item.hora_proc) {
           const hi = document.querySelector(`#${financeiro.formId} [name="hora_inicio"]`);
@@ -50463,6 +50630,7 @@ const financeiro = {
       const fq = s => document.querySelector(`#${financeiro.formId} [name="${s}"]`);
       if (fq('fator_acomodacao')) fq('fator_acomodacao').value = 1;
       if (fq('perc_urgencia')) fq('perc_urgencia').value = 30;
+      try { fin.pagamento.mostrar(document.getElementById(financeiro.formId)); } catch (e) {}
       financeiro.toggleTroca(false);
       try { prontuario.limpar('fintroca'); } catch (e) {}
       document.getElementById('financeiro-form-titulo').textContent = 'Novo registro financeiro';
@@ -50561,6 +50729,7 @@ const financeiro = {
     data.pago = financeiro.ehQuitado(data.status);
     delete data.pago_rotulo;
     delete data.duracao_rotulo;
+    delete data.pagamento_unico;
     try { data.convenio = precos.identificarPlano(data.convenio, data.carteirinha); } catch (e) {}
     /* a hora de início também é a da faixa de horário (hora_proc) */
     if (data.hora_inicio) data.hora_proc = data.hora_inicio;
@@ -51500,7 +51669,7 @@ const financeiro = {
       if (fStatus && x.status !== fStatus) return false;
       if (fPago === 'sim' && !x.pago) return false;
       if (fPago === 'nao' && x.pago) return false;
-      if (fForma && x.tipo_pagamento !== fForma) return false;
+      if (fForma && !fin.pagamento.casa(x, fForma)) return false;
       if (fHosp && !utils.contem(x.hospital, fHosp)) return false;
       if (fCir && !utils.contem(x.cirurgiao, fCir)) return false;
       /* Nenhum plano marcado = nenhum registro passa. É o que o usuário
@@ -51736,6 +51905,7 @@ const financeiro = {
   },
 
   render() {
+    try { fin.pagamento.popularFiltro(); } catch (e) {}
     let list = financeiro.filtrar();
     try { list = financeiro.ordem.aplicar(list.slice()); } catch (e) {}
     try { financeiro.ordem.pintar(); } catch (e) {}
