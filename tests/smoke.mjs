@@ -26168,7 +26168,7 @@ await test('Atendimento só no financeiro (prontuário da clínica) entra na pro
     dashboard.atualizar();
     const kpi = document.getElementById('kpi-grid');
     const val = d => (kpi.querySelector('[data-detail="' + d + '"] .kpi-value') || {}).textContent.trim();
-    out.anest = val('anestesia') === '2' && /1 só no financeiro/.test(kpi.querySelector('[data-detail="anestesia"] .kpi-sub').textContent);
+    out.anest = val('anestesia') === '2' && /1 pelo financeiro/.test(kpi.querySelector('[data-detail="anestesia"] .kpi-sub').textContent);
     out.consulta = val('consulta') === '1';
     out.unicos = val('pacientes_unicos') === '3';
     /* Meu dia: local no lugar de "— ficha / — SRPA", e fora do "Sem ficha" */
@@ -26408,6 +26408,110 @@ await test('Importar planilha de PRODUTIVIDADE: reconhece o formato, cruza com o
   });
   assert(r.reconhece && r.novos && r.campos && r.particular && r.iguais && r.ilegivel, 'lê a planilha de produtividade: ' + JSON.stringify(r));
   assert(r.ui && r.repetidos && r.tela && r.confirmou && r.reimporta, 'repetidos para decidir, envio conforme a decisão, sem duplicar: ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Dashboard por fontes: pré-lançamento não conta, lançamento direto conta com cirurgião/local, "por que não entrou" e anestesista obrigatório', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const espera = ms => new Promise(res => setTimeout(res, ms));
+    const out = {};
+    ['anestesia', 'pre', 'consulta', 'recuperacao', 'agenda', 'financeiro'].forEach(m => store.setList(m, []));
+    __smokeBindOrg('org-fontes', 'm1');
+    try { localStorage.removeItem(dashboard._chaveFontes()); } catch (e) {}
+    const hoje = utils.hojeISO();
+    store.setList('anestesia', [
+      { _id: 'af', paciente: { nome: 'Ficha Final Teste', convenio: 'Unimed' }, procedimento: { data: hoje, descricao: 'Colecistectomia', cirurgiao: 'Dr Ficha', hospital: 'Hosp Ficha' }, _finalizado: true },
+      { _id: 'ap', paciente: { nome: 'Pre Lancado Teste', convenio: 'Unimed' }, procedimento: { data: hoje, descricao: 'Hernia' } }
+    ]);
+    store.setList('consulta', [{ _id: 'cd', nome: 'Dor Teste Sintetico', data: hoje, tipo_atendimento: 'consulta_dor', _finalizado: true }]);
+    store.setList('financeiro', [
+      { _id: 'f1', paciente: 'Ficha Final Teste', data_proc: hoje, _origemId: 'af', _origemTipo: 'anestesia', tipo_atendimento: 'procedimento' },
+      { _id: 'f2', paciente: 'Pre Lancado Teste', data_proc: hoje, _origemId: 'ap', _origemTipo: 'anestesia', tipo_atendimento: 'procedimento' },
+      { _id: 'f3', paciente: 'Colono Fora Teste', data_proc: hoje, tipo_atendimento: 'procedimento', cirurgiao: 'Dr Marconi Teste', hospital: 'CDR Endoscopia Teste', convenio: 'Unimed', procedimento: '40201082 - Colonoscopia' },
+      { _id: 'f4', paciente: 'Ficha Final Teste', data_proc: hoje, tipo_atendimento: 'procedimento', hospital: 'Hosp Ficha' },
+      { _id: 'f5', paciente: 'Cancelado Teste', data_proc: hoje, status: 'cancelado', tipo_atendimento: 'procedimento' }
+    ]);
+    document.getElementById('dash-escopo').value = 'clinica';
+    document.getElementById('dash-periodo').value = 'hoje';
+    ui.navegar('dashboard'); await espera(200);
+    dashboard.atualizar({ semPuxar: true });
+    const kpi = () => document.getElementById('kpi-grid');
+    const val = d => ((kpi().querySelector('[data-detail="' + d + '"] .kpi-value') || {}).textContent || '').trim();
+    /* ficha finalizada (1) + lançamento direto (1); pré-lançamento e duplicado do mesmo dia não */
+    out.anest = val('anestesia') === '2';
+    out.consulta = val('consulta') === '1';
+    out.grafico = /Dr Marconi Teste/.test(document.getElementById('dash-cirurgioes').textContent) &&
+      /CDR Endoscopia Teste/.test(document.getElementById('dash-hospitais').textContent);
+    const fora = dashboard._foraDaConta || [];
+    out.motivos = fora.some(x => x.it._id === 'f2' && /não finalizado/.test(x.motivo)) && fora.some(x => x.it._id === 'f5') &&
+      !fora.some(x => x.it._id === 'f3' || x.it._id === 'f1' || x.it._id === 'f4');
+    out.cartaoFora = val('fora_da_conta') === String(fora.length);
+    dashboard.porQueNaoEntrou();
+    out.modal = /Pre Lancado Teste/.test(document.body.textContent) && /não finalizado/.test(document.body.textContent);
+    modal.close();
+    /* fontes: desligar Dor tira a consulta de dor; desligar Financeiro tira o lançamento direto */
+    out.caixas = document.querySelectorAll('#dash-fontes [data-dash-fonte]').length === 7;
+    const caixa = k => document.querySelector('#dash-fontes [data-dash-fonte="' + k + '"]');
+    caixa('dor').checked = false; caixa('dor').dispatchEvent(new Event('change', { bubbles: true }));
+    out.semDor = val('consulta') === '0';
+    caixa('financeiro').checked = false; caixa('financeiro').dispatchEvent(new Event('change', { bubbles: true }));
+    out.semFin = val('anestesia') === '1' && dashboard.fontes().financeiro === false;
+    /* ficha desmarcada: o atendimento passa a contar pelo Financeiro, uma vez só */
+    dashboard.alternarFonte('financeiro', true); dashboard.alternarFonte('anestesia', false);
+    out.pelaFin = val('anestesia') === '2';
+    try { localStorage.removeItem(dashboard._chaveFontes()); } catch (e) {}
+    /* vários anestesistas: o seletor aparece; lançamento sem anestesista vai para o "por que" */
+    store.setList('cad_profissionais', [
+      { _id: 'pa', nome: 'Ana Sintetica Anest', especialidade: 'Anestesiologia' },
+      { _id: 'pb', nome: 'Bruno Sintetico Anest', especialidade: 'Anestesiologia' }]);
+    store.setList('financeiro', [
+      { _id: 'g1', paciente: 'Um Teste', data_proc: hoje, tipo_atendimento: 'procedimento', anestesista: 'Ana Sintetica Anest' },
+      { _id: 'g2', paciente: 'Dois Teste', data_proc: hoje, tipo_atendimento: 'procedimento', anestesista: 'Bruno Sintetico Anest' },
+      { _id: 'g3', paciente: 'Tres Teste', data_proc: hoje, tipo_atendimento: 'procedimento', _updatedBy: 'secretaria' }]);
+    store.setList('anestesia', []); store.setList('consulta', []);
+    dashboard.atualizar({ semPuxar: true });
+    const sel = document.getElementById('dash-anestesista');
+    out.seletor = sel.style.display !== 'none' && sel.options.length === 3;
+    sel.value = 'Ana Sintetica Anest'; sel.dispatchEvent(new Event('change', { bubbles: true }));
+    out.daAna = val('anestesia') === '1' && (dashboard._foraDaConta || []).some(x => x.it._id === 'g3' && /sem anestesista/.test(x.motivo));
+    /* Financeiro: anestesista obrigatório; com um só no cadastro, já vem preenchido */
+    ui.navegar('financeiro'); await espera(200);
+    financeiro.editar(null);
+    const f = document.getElementById(financeiro.formId);
+    const an = f.querySelector('[name="anestesista"]');
+    out.opcoes = an.options.length === 3 && an.value === '';
+    f.querySelector('[name="paciente"]') && (f.querySelector('[name="paciente"]').value = 'Obrigatorio Teste');
+    const antes = store.list('financeiro').length;
+    let aviso = '';
+    const t0 = window.toast; window.toast = (m) => { aviso = String(m); };
+    try { financeiro.salvar(); } finally { window.toast = t0; }
+    out.bloqueou = store.list('financeiro').length === antes && /anestesista/i.test(aviso);
+    store.setList('cad_profissionais', [{ _id: 'pa', nome: 'Ana Sintetica Anest', especialidade: 'Anestesiologia' }]);
+    financeiro.editar(null);
+    out.padrao = f.querySelector('[name="anestesista"]').value === 'Ana Sintetica Anest';
+    /* lançamento automático leva o anestesista do documento */
+    out.doDoc = fin._anestesistaDoDoc('anestesia', { assinatura: { anestesiologista: 'Bruno Sintetico Anest' } }) === 'Bruno Sintetico Anest' &&
+      fin._anestesistaDoDoc('pre', { profissional: 'Ana Sintetica Anest' }) === 'Ana Sintetica Anest';
+    try { financeiro.cancelar(); } catch (e) {}
+    /* períodos de um clique */
+    const iv = t => financeiro._intervaloRapido(t, '2026-08-13');
+    out.periodos = JSON.stringify(iv('hoje')) === '{"de":"2026-08-13","ate":"2026-08-13"}' &&
+      iv('semana').de === '2026-08-10' && iv('mes').de === '2026-08-01' && iv('30d').de === '2026-07-15' &&
+      iv('semestre').de === '2026-07-01' && iv('ano').de === '2026-01-01' && financeiro._intervaloRapido('semestre', '2026-03-02').de === '2026-01-01';
+    const btn = document.querySelector('#fin-periodos [data-periodo="mes"]');
+    btn.click();
+    out.botao = document.getElementById('fin-f-de').value === financeiro._intervaloRapido('mes').de &&
+      document.getElementById('fin-f-ate').value === utils.hojeISO() && btn.classList.contains('btn-primary');
+    financeiro.limparFiltros();
+    out.limpa = !btn.classList.contains('btn-primary') && document.getElementById('fin-f-de').value === '';
+    ['financeiro', 'cad_profissionais', 'anestesia', 'consulta'].forEach(m => store.setList(m, []));
+    return out;
+  });
+  assert(r.anest && r.consulta && r.grafico && r.motivos && r.cartaoFora && r.modal, 'contagem por fontes e motivos: ' + JSON.stringify(r));
+  assert(r.caixas && r.semDor && r.semFin && r.pelaFin, 'caixas das fontes: ' + JSON.stringify(r));
+  assert(r.seletor && r.daAna && r.opcoes && r.bloqueou && r.padrao && r.doDoc, 'anestesista: ' + JSON.stringify(r));
+  assert(r.periodos && r.botao && r.limpa, 'períodos rápidos no Financeiro: ' + JSON.stringify(r));
   await page.close();
 });
 
