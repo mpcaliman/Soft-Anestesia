@@ -276,28 +276,60 @@ const dashboard = {
        salvo: bastava a nuvem regravar os registros para o dia de ontem
        "perder" as anestesias e hoje ganhar todas de uma vez. */
     const escopo = (document.getElementById('dash-escopo') || {}).value || 'pessoal';
+    /* De quem é a produção: o seletor de anestesista (clínicas com mais de um
+       médico) manda; sem ele, Pessoal/Clínica. */
+    dashboard._renderSeletores();
+    const anestSel = dashboard._anestSelecionado();
+    const fontes = dashboard.fontes();
+    const comData = list => list.map(it => Object.assign({}, it, { _dataClinica: dashboard._dataClinica(it) }));
     const filtPorMeta = list => dashboard.filtrarPorPeriodo(
-      dashboard._filtrarEscopo(list, escopo)
-        .map(it => Object.assign({}, it, { _dataClinica: dashboard._dataClinica(it) })),
+      comData(anestSel ? dashboard._filtrarDeAlguem(list, anestSel) : dashboard._filtrarEscopo(list, escopo)),
       periodo, '_dataClinica');
+    /* período sem filtro de pessoa: base do "Por que não entrou?" */
+    const filtSoPeriodo = list => dashboard.filtrarPorPeriodo(comData(list || []), periodo, '_dataClinica');
     /* PRODUÇÃO = o que foi FINALIZADO. Rascunho e pré-lançamento são trabalho
        em curso: contá-los inflaria o painel com o que ainda pode mudar (e o
        pré-lançamento nem é seu até você conferir). É a mesma régua do
-       financeiro, que só nasce na finalização. */
-    const allAnest = dashboard._soProducao(filtPorMeta(store.list('anestesia')));
-    const allPre = dashboard._soProducao(filtPorMeta(store.list('pre')));
-    const allCons = dashboard._soProducao(filtPorMeta(store.list('consulta')));
-    const allRecup = dashboard._soProducao(filtPorMeta(store.list('recuperacao')));
+       financeiro, que só nasce na finalização.
+       FONTES: cada fonte desmarcada sai do painel (cartões e gráficos). */
+    const allAnest = fontes.anestesia ? dashboard._soProducao(filtPorMeta(store.list('anestesia'))) : [];
+    const allPre = fontes.pre ? dashboard._soProducao(filtPorMeta(store.list('pre'))) : [];
+    const allCons = dashboard._soProducao(filtPorMeta(store.list('consulta')))
+      .filter(c => dashboard._ehDor(c) ? fontes.dor : fontes.consulta);
+    const allRecup = fontes.recuperacao ? dashboard._soProducao(filtPorMeta(store.list('recuperacao'))) : [];
     const allFin = filtPorMeta(store.list('financeiro'));   /* financeiro não tem "finalizar" */
-    /* ATENDIMENTO SÓ NO FINANCEIRO. O prontuário de alguns pacientes é feito no
-       sistema da própria clínica e a secretária lança só a cobrança. Sem ficha
-       aqui, o atendimento não entrava na produção. Contam os lançamentos SEM
-       documento de origem (avulso, extrato, formulário); os históricos
-       importados ficam de fora, e o que nasceu de ficha já conta pela ficha. */
-    const soFin = dashboard.soNoFinanceiro(allFin);
-    const soFinCons = soFin.filter(x => dashboard._ehConsultaFin(x));
-    const soFinProc = soFin.filter(x => !dashboard._ehConsultaFin(x));
-    const nota = n => n ? ' · ' + n + ' só no financeiro' : '';
+    /* ATENDIMENTO PELO FINANCEIRO. O prontuário de alguns pacientes é feito no
+       sistema de outra clínica ou hospital e só a cobrança é lançada aqui —
+       esse número também é produção. Cada atendimento conta UMA vez: o que
+       já conta por uma ficha finalizada não conta de novo; o que nasceu de um
+       pré-lançamento não finalizado não conta (pré-lançamento é facilitador,
+       não produção). Ver contarFinanceiro. */
+    const contagemFin = dashboard.contarFinanceiro(allFin, {
+      fontes, docs: { anestesia: allAnest, pre: allPre, consulta: allCons, recuperacao: allRecup }, periodo
+    });
+    const soFin = contagemFin.contados;
+    const soFinPre = soFin.filter(x => dashboard._tipoFin(x) === 'pre');
+    const soFinCons = soFin.filter(x => dashboard._tipoFin(x) === 'consulta');
+    const soFinProc = soFin.filter(x => dashboard._tipoFin(x) === 'anestesia');
+    /* o que ficou de fora, com o motivo — inclusive o que o filtro de pessoa
+       tirou (sem anestesista, de outro anestesista) */
+    try {
+      const doPeriodo = filtSoPeriodo(store.list('financeiro'));
+      const noEscopo = new Set(allFin.map(x => x._id));
+      dashboard._foraDaConta = contagemFin.fora.concat(doPeriodo
+        .filter(x => x && x._id && !noEscopo.has(x._id) && x.status !== 'cancelado')
+        .map(x => ({ it: x, motivo: String(x.anestesista || '').trim()
+          ? 'de outro anestesista (' + x.anestesista + ')'
+          : 'sem anestesista no lançamento — edite e escolha o médico' })));
+      dashboard._contadosFin = soFin.length;
+    } catch (e) { dashboard._foraDaConta = contagemFin.fora; }
+    try {
+      /* períodos antigos: os lançamentos finalizados de antes do corte moram
+         só na nuvem — busca e redesenha quando chegarem */
+      const de = dashboard._inicioDoPeriodo(periodo);
+      if (fontes.financeiro && de) financeiro._garantirNuvem(de, '', () => dashboard.atualizar({ semPuxar: true }));
+    } catch (e) {}
+    const nota = n => n ? ' · ' + n + ' pelo financeiro' : '';
 
     /* O "Atualizar" do painel também vai buscar os pré-lançamentos na clínica:
        clicar em atualizar e a fila continuar vazia era o pior dos mundos. */
@@ -305,7 +337,8 @@ const dashboard = {
     /* KPIs */
     const nuvem = dashboard._naNuvem(periodo, escopo);
     dashboard._avisoNuvem(nuvem);
-    const maisNuvem = (mod) => (nuvem.porMod[mod] || 0);
+    const fonteDoMod = { anestesia: fontes.anestesia, pre: fontes.pre, recuperacao: fontes.recuperacao, consulta: fontes.consulta || fontes.dor };
+    const maisNuvem = (mod) => (fonteDoMod[mod] === false ? 0 : (nuvem.porMod[mod] || 0));
 
     /* Painel zerado: explica o zero e busca a produção na clínica antes de
        aceitá-lo. Um "0" mudo faz duvidar do sistema inteiro. O que está na
@@ -327,8 +360,8 @@ const dashboard = {
       </div>
       <div class="kpi-card accent" data-detail="pre">
         <div class="kpi-label">Pré-anestésica</div>
-        <div class="kpi-value">${allPre.length + maisNuvem('pre')}</div>
-        <div class="kpi-sub">avaliações finalizadas${maisNuvem('pre') ? ' · ' + maisNuvem('pre') + ' na nuvem' : ''}</div>
+        <div class="kpi-value">${allPre.length + maisNuvem('pre') + soFinPre.length}</div>
+        <div class="kpi-sub">avaliações finalizadas${maisNuvem('pre') ? ' · ' + maisNuvem('pre') + ' na nuvem' : ''}${nota(soFinPre.length)}</div>
       </div>
       <div class="kpi-card" data-detail="consulta">
         <div class="kpi-label">Consultas / Dor</div>
@@ -344,6 +377,11 @@ const dashboard = {
         <div class="kpi-label">Pacientes únicos</div>
         <div class="kpi-value">${dashboard.contarPacientesUnicos(allAnest, allPre, allCons, allRecup, soFin)}</div>
         <div class="kpi-sub">no período</div>
+      </div>
+      <div class="kpi-card" data-detail="fora_da_conta" onclick="dashboard.porQueNaoEntrou()" style="cursor:pointer" title="Lançamentos do Financeiro deste período que não entraram na produção, com o motivo">
+        <div class="kpi-label">🔎 Por que não entrou?</div>
+        <div class="kpi-value">${(dashboard._foraDaConta || []).length}</div>
+        <div class="kpi-sub">lançamentos fora da conta</div>
       </div>
       <div class="kpi-card warn" data-detail="fin_pendentes">
         <div class="kpi-label">Pendências financeiras</div>
@@ -370,7 +408,7 @@ const dashboard = {
     /* Total de atendimentos (donut por módulo) */
     dashboard.renderDonut('dash-total-atend', {
       'Anestesia': allAnest.length + soFinProc.length,
-      'Pré-anestésica': allPre.length,
+      'Pré-anestésica': allPre.length + soFinPre.length,
       'Consulta/Dor': allCons.length + soFinCons.length,
       'Recuperação': allRecup.length
     }, { centerLabel: 'atend.', categoria: 'dash-total-atend' });
@@ -401,6 +439,9 @@ const dashboard = {
       const c = a.procedimento && a.procedimento.cirurgiao;
       if (c) cirurgioes[c] = (cirurgioes[c] || 0) + 1;
     });
+    /* o que foi feito fora (outra clínica/hospital) traz cirurgião e local
+       no lançamento — entra nos mesmos gráficos */
+    soFinProc.forEach(f => { const c = String(f.cirurgiao || '').trim(); if (c) cirurgioes[c] = (cirurgioes[c] || 0) + 1; });
     dashboard.renderBarsSVG('dash-cirurgioes', cirurgioes, { categoria: 'dash-cirurgioes' });
 
     /* Hospitais */
@@ -409,6 +450,7 @@ const dashboard = {
       const h = a.procedimento && a.procedimento.hospital;
       if (h) hospitais[h] = (hospitais[h] || 0) + 1;
     });
+    soFinProc.forEach(f => { const h = String(f.hospital || '').trim(); if (h) hospitais[h] = (hospitais[h] || 0) + 1; });
     dashboard.renderBarsSVG('dash-hospitais', hospitais, { categoria: 'dash-hospitais' });
 
     /* Convênios detalhados (todos os nomes) — barras */
@@ -417,12 +459,17 @@ const dashboard = {
       const c = (a.paciente && a.paciente.convenio) || 'Não informado';
       convenios[c] = (convenios[c] || 0) + 1;
     });
+    soFinProc.forEach(f => { const c = String(f.convenio || '').trim() || 'Não informado'; convenios[c] = (convenios[c] || 0) + 1; });
     dashboard.renderBarsSVG('dash-convenios', convenios, { categoria: 'dash-convenios' });
 
     /* Procedimentos */
     const procs = {};
     allAnest.forEach(a => {
       const p = a.procedimento && a.procedimento.descricao;
+      if (p) procs[p] = (procs[p] || 0) + 1;
+    });
+    soFinProc.forEach(f => {
+      const p = String(f.procedimento || f.cbhpm_descricao || '').replace(/^\s*[\d.\-]{8,}\s*-\s*/, '').trim();
       if (p) procs[p] = (procs[p] || 0) + 1;
     });
     dashboard.renderBarsSVG('dash-procedimentos', procs, { categoria: 'dash-procedimentos' });
@@ -1103,6 +1150,194 @@ const dashboard = {
     if (forte) return 'forte:' + forte;
     if (ref) return 'ref:' + ref;
     return it._id ? 'registro:' + it._id : '';
+  },
+  /* ===== FONTES DO PAINEL ===================================================
+     Ele escolhe o que alimenta o painel. A escolha fica guardada por usuário. */
+  FONTES: [['anestesia', 'Ficha de anestesia'], ['recuperacao', 'SRPA'], ['pre', 'Pré-anestésica'],
+    ['consulta', 'Consulta'], ['dor', 'Dor'], ['financeiro', 'Financeiro'], ['importados', 'Histórico importado']],
+  _chaveFontes() {
+    let u = '';
+    try { const x = auth.usuarioAtual() || {}; u = x.id || x.uid || x.usuario || ''; } catch (e) {}
+    return 'medsys.v7.dash.fontes' + (u ? '.' + u : '');
+  },
+  fontes() {
+    const out = {};
+    /* o histórico importado (planilhas/extratos de antes do sistema) começa
+       desligado — como sempre foi; ligar é escolha dele */
+    dashboard.FONTES.forEach(([k]) => { out[k] = k !== 'importados'; });
+    try {
+      const g = JSON.parse(localStorage.getItem(dashboard._chaveFontes()) || 'null');
+      if (g && typeof g === 'object') Object.keys(out).forEach(k => { if (typeof g[k] === 'boolean') out[k] = g[k]; });
+    } catch (e) {}
+    return out;
+  },
+  alternarFonte(k, ligado) {
+    const f = dashboard.fontes();
+    if (!(k in f)) return;
+    f[k] = !!ligado;
+    try { localStorage.setItem(dashboard._chaveFontes(), JSON.stringify(f)); } catch (e) {}
+    dashboard.atualizar({ semPuxar: true });
+  },
+  _anestSelecionado() {
+    const el = document.getElementById('dash-anestesista');
+    return el && el.style.display !== 'none' ? String(el.value || '') : '';
+  },
+  /* Caixas das fontes e, com mais de um anestesista no cadastro, o seletor
+     de quem é a produção */
+  _renderSeletores() {
+    const host = document.getElementById('dash-fontes');
+    if (host) {
+      const f = dashboard.fontes();
+      const e = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+      host.innerHTML = '<span class="dash-fontes-rot">Fontes:</span>' + dashboard.FONTES.map(([k, rot]) =>
+        '<label class="check dash-fonte" title="' + (k === 'importados' ? 'Lançamentos que vieram das planilhas e extratos (atendimentos de antes do sistema)' : 'Inclui ' + e(rot) + ' no painel') + '">' +
+        '<input type="checkbox" data-dash-fonte="' + k + '"' + (f[k] ? ' checked' : '') +
+        ' onchange="dashboard.alternarFonte(this.getAttribute(\'data-dash-fonte\'), this.checked)"> <span>' + e(rot) + '</span></label>').join('');
+    }
+    const sel = document.getElementById('dash-anestesista');
+    if (sel) {
+      let nomes = [];
+      try { nomes = (ajustes.list('cad_anestesistas') || []).map(p => p && String(p.nome || '').trim()).filter(Boolean); } catch (e) {}
+      nomes = Array.from(new Set(nomes));
+      if (nomes.length < 2) { sel.style.display = 'none'; sel.value = ''; return; }
+      const atual = sel.value;
+      const assinatura = nomes.join('|');
+      if (sel.getAttribute('data-nomes') !== assinatura) {
+        sel.innerHTML = '';
+        const o0 = document.createElement('option'); o0.value = ''; o0.textContent = '👥 Todos os anestesistas'; sel.appendChild(o0);
+        nomes.forEach(n => { const o = document.createElement('option'); o.value = n; o.textContent = n; sel.appendChild(o); });
+        sel.setAttribute('data-nomes', assinatura);
+        sel.value = nomes.indexOf(atual) >= 0 ? atual : '';
+      }
+      sel.style.display = '';
+    }
+  },
+  _ehDor(c) { return String((c && c.tipo_atendimento) || '') === 'consulta_dor'; },
+  /* em que cartão o lançamento entra */
+  _tipoFin(f) {
+    const t = String((f && f.tipo_atendimento) || '');
+    if (t === 'consulta_pre') return 'pre';
+    if (dashboard._ehConsultaFin(f)) return 'consulta';
+    return 'anestesia';
+  },
+  _fonteDoFin(f) {
+    const t = String((f && f.tipo_atendimento) || '');
+    if (t === 'consulta_pre') return 'pre';
+    if (t === 'consulta_dor') return 'dor';
+    if (dashboard._ehConsultaFin(f)) return 'consulta';
+    return 'anestesia';
+  },
+  _inicioDoPeriodo(periodo) {
+    if (periodo === 'all') return '2000-01-01';
+    const dias = parseInt(periodo, 10);
+    if (!dias) return '';
+    const d = new Date(Date.now() - dias * 86400000);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  },
+  _nomeChave(s) {
+    return dashboard._fmt('semAcento', s).replace(/[^a-z0-9 ]/g, ' ').replace(/\b(de|da|do|das|dos|e)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  },
+  _nomeDoc(mod, d) {
+    if (!d) return '';
+    if (mod === 'anestesia') return (d.paciente && typeof d.paciente === 'object' ? d.paciente.nome : '') || d.paciente_nome || '';
+    return d.nome || d.paciente_nome || (typeof d.paciente === 'string' ? d.paciente : '') || '';
+  },
+  _diaDoc(mod, d) {
+    if (!d) return '';
+    const pr = d.procedimento && typeof d.procedimento === 'object' ? d.procedimento : {};
+    return String(pr.data || d.data_anestesia || d.data || d.data_proc || '').slice(0, 10);
+  },
+  /* CADA ATENDIMENTO CONTA UMA VEZ.
+     Um lançamento do Financeiro entra na produção quando:
+       • a fonte Financeiro está marcada (e "Histórico importado", se veio de
+         planilha/extrato);
+       • não está cancelado;
+       • não nasceu de um documento ainda NÃO finalizado — pré-lançamento é
+         facilitador, não produção;
+       • o atendimento não conta já por um documento finalizado (o de origem,
+         ou outro do mesmo paciente no mesmo dia, inclusive o que está só na
+         nuvem).
+     Devolve os que contam e os que ficaram de fora, com o motivo. */
+  contarFinanceiro(lista, ctx) {
+    const fontes = (ctx && ctx.fontes) || dashboard.fontes();
+    const docs = (ctx && ctx.docs) || {};
+    const contados = [], fora = [];
+    const contadosIds = new Set();
+    const porDia = new Set();
+    Object.keys(docs).forEach(mod => (docs[mod] || []).forEach(d => {
+      if (!d) return;
+      if (d._id) contadosIds.add(d._id);
+      const n = dashboard._nomeChave(dashboard._nomeDoc(mod, d)), dia = dashboard._diaDoc(mod, d);
+      if (n && dia) porDia.add(n + '|' + dia);
+    }));
+    /* o que está só na nuvem (índice): conta nos totais pela fonte dele */
+    let indice = {};
+    try { indice = (typeof arquivo !== 'undefined' && arquivo._indice) ? (arquivo._indice() || {}) : {}; } catch (e) {}
+    const fonteMod = { anestesia: fontes.anestesia, pre: fontes.pre, recuperacao: fontes.recuperacao, consulta: fontes.consulta || fontes.dor };
+    const idsNuvem = new Set();
+    Object.keys(indice).forEach(mod => {
+      if (!fonteMod[mod]) return;
+      (indice[mod] || []).forEach(e => {
+        if (!e || e.fin === false) return;
+        if (e.id) idsNuvem.add(e.id);
+        const n = dashboard._nomeChave(e.nome), dia = String(e.data || '').slice(0, 10);
+        if (n && dia) porDia.add(n + '|' + dia);
+      });
+    });
+    const ROT = { anestesia: 'Ficha de anestesia', pre: 'Pré-anestésica', consulta: 'Consulta', recuperacao: 'SRPA' };
+    (lista || []).forEach(f => {
+      if (!f || !f._id) return;
+      const sai = motivo => fora.push({ it: f, motivo });
+      if (f.status === 'cancelado') return sai('cancelado');
+      if (!fontes.financeiro) return sai('a fonte "Financeiro" está desmarcada');
+      const importado = dashboard._ORIGEM_IMPORTADA.indexOf(f._origemTipo || '') >= 0 || !!f._acervo;
+      if (importado && !fontes.importados) return sai('veio de importação (planilha/extrato) e "Histórico importado" está desmarcado');
+      if (f._origemId) {
+        if (contadosIds.has(f._origemId) || idsNuvem.has(f._origemId)) return;   /* conta pelo documento */
+        const mod = ROT[f._origemTipo] ? f._origemTipo : '';
+        let doc = null;
+        try { if (mod) doc = store.getById(mod, f._origemId); } catch (e) {}
+        if (doc && !doc._finalizado) return sai('nasceu de ' + (ROT[mod] || 'um documento') + ' ainda não finalizado (pré-lançamento) — finalize o documento para contar');
+        /* documento finalizado cuja fonte está desmarcada, ou que não está
+           neste aparelho: o atendimento conta pelo Financeiro */
+      }
+      const n = dashboard._nomeChave(f.paciente), dia = String(f.data_proc || '').slice(0, 10);
+      if (n && dia && porDia.has(n + '|' + dia)) return;   /* já conta (documento ou outro lançamento do mesmo paciente e dia) */
+      /* várias linhas de cobrança do mesmo atendimento (códigos extras) são
+         um atendimento só */
+      if (n && dia) porDia.add(n + '|' + dia);
+      contados.push(f);
+    });
+    return { contados, fora };
+  },
+  /* A LISTA DO QUE FICOU DE FORA. Sem ela, um número que "não bate" vira
+     desconfiança do sistema inteiro; com ela, cada caso diz o porquê. */
+  porQueNaoEntrou() {
+    const fora = (dashboard._foraDaConta || []).slice();
+    const e = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+    const fmt = d => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d || '')); return m ? m[3] + '/' + m[2] + '/' + m[1] : '—'; };
+    const grupos = new Map();
+    fora.forEach(x => { if (!grupos.has(x.motivo)) grupos.set(x.motivo, []); grupos.get(x.motivo).push(x.it); });
+    const html = !fora.length
+      ? '<p>Todos os lançamentos do Financeiro deste período entraram na produção (ou já contam pela ficha finalizada).</p>'
+      : '<p style="font-size:.84rem;margin:0 0 8px">' + (dashboard._contadosFin || 0) + ' lançamento(s) do Financeiro entraram na produção deste período. ' +
+        'Estes <b>' + fora.length + '</b> ficaram de fora:</p>' +
+        Array.from(grupos.entries()).sort((a, b) => b[1].length - a[1].length).map(([motivo, its]) =>
+          '<details open style="margin:0 0 8px"><summary style="cursor:pointer;font-weight:700">' + e(motivo) + ' — ' + its.length + '</summary>' +
+          '<div style="max-height:260px;overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:.8rem">' +
+          its.sort((a, b) => String(b.data_proc || '').localeCompare(String(a.data_proc || ''))).slice(0, 300).map(it =>
+            '<tr style="border-top:1px solid var(--border)"><td style="padding:4px">' + e(fmt(it.data_proc)) + '</td>' +
+            '<td style="padding:4px">' + e(it.paciente || '') + '</td>' +
+            '<td style="padding:4px;color:var(--text-mute)">' + e(String(it.procedimento || '').slice(0, 60)) + '</td>' +
+            '<td style="padding:4px">' + e(it.cirurgiao || '') + '</td><td style="padding:4px">' + e(it.hospital || '') + '</td>' +
+            '<td style="padding:4px"><button type="button" class="btn btn-xs" data-fin-id="' + e(it._id) + '" onclick="dashboard._editarLancamento(this.getAttribute(\'data-fin-id\'))">Editar</button></td></tr>').join('') +
+          '</table></div></details>').join('');
+    modal.open('🔎 Por que não entrou na produção?', html, '<button class="btn" onclick="modal.close()">Fechar</button>');
+  },
+  _editarLancamento(id) {
+    try { modal.close(); } catch (e) {}
+    try { ui.navegar('financeiro'); } catch (e) {}
+    setTimeout(() => { try { financeiro.editar(id); } catch (e) {} }, 250);
   },
   /* Lançamentos que são o ÚNICO registro do atendimento no Soft */
   _ORIGEM_IMPORTADA: ['importacao', 'acervo'],

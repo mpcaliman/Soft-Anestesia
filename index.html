@@ -676,6 +676,10 @@ html[data-theme="dark"] .theme-toggle:hover {
 
 /* === EXAMES LABORATORIAIS EXTRAS (campo livre) === */
 .lab-extras-wrap { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.fin-periodos { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+.dash-fontes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 12px; font-size: .82rem; }
+.dash-fontes-rot { font-weight: 700; color: var(--text-soft); }
+.dash-fonte { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 .lab-extra { flex-direction: row !important; align-items: center; gap: 6px; }
 
 /* === EXAMES EM SÉRIE — cada coleta com a sua data ===
@@ -4922,7 +4926,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-01a</b><br>
+    v7.1 · build <b id="build-tag">2026-12-01b</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -5013,6 +5017,8 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
         <option value="365">12 meses</option>
         <option value="all">Tudo</option>
       </select>
+      <!-- só aparece com mais de um anestesista no cadastro -->
+      <select id="dash-anestesista" onchange="dashboard.atualizar({ semPuxar: true })" title="De quem é a produção mostrada" style="padding:5px 8px; font-size:.82rem; width:auto; display:none"></select>
     </div>
   </div>
 
@@ -5029,6 +5035,8 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
       <span class="subtitle">Visão analítica dos registros · <span style="font-size:.7rem;color:#8a93a0">v7.1 · gráficos</span></span>
     </div>
 
+    <!-- O que alimenta o painel: ele escolhe (fica guardado por usuário) -->
+    <div id="dash-fontes" class="dash-fontes no-print" role="group" aria-label="Fontes do painel"></div>
     <div id="dash-aviso-nuvem" class="dash-aviso-nuvem" style="display:none"></div>
 
     <!-- Pré-lançamento: o aviso da auxiliar e a fila do médico ficam FORA da
@@ -8847,6 +8855,11 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
             </div>
             <div class="field col-6"><label>Procedimento principal <small style="color:var(--text-mute);font-weight:400">(CBHPM — o ➕ abre outra linha de código TUSS)</small></label><input type="text" name="procedimento" class="cbhpm-autocomplete" data-mais-acao="financeiro" placeholder="Digite parte do procedimento ou o código TUSS..."></div>
             <div class="field col-6"><label>Cirurgião</label><input type="text" name="cirurgiao"></div>
+            <!-- Quem fez a anestesia. Obrigatório: é por ele que a produção de
+                 cada médico é contada — "quem salvou por último" era a
+                 secretária, e a produção mudava de dono. -->
+            <div class="field col-6"><label>Anestesista <span style="color:var(--danger)">*</span></label>
+              <select name="anestesista" data-required title="Quem fez a anestesia — a produção de cada médico é contada por este campo"><option value="">— escolha —</option></select></div>
             <div class="field col-6"><label>Hospital / clínica</label><input type="text" name="hospital"></div>
             <div class="field col-6"><label>Convênio / plano</label><input type="text" name="convenio" onblur="financeiro.regras.aplicarDoConvenio(this.value); financeiro.renderMajoracao()" onchange="financeiro.renderMajoracao()"></div>
           </div>
@@ -9037,6 +9050,15 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </div>
 
     <!-- Filtros -->
+    <!-- Períodos de um clique: preenchem De/Até e já filtram -->
+    <div class="fin-periodos" id="fin-periodos" role="group" aria-label="Período rápido">
+      <button type="button" class="btn btn-xs" data-periodo="hoje" onclick="financeiro.periodoRapido('hoje')">Hoje</button>
+      <button type="button" class="btn btn-xs" data-periodo="semana" onclick="financeiro.periodoRapido('semana')">Semana</button>
+      <button type="button" class="btn btn-xs" data-periodo="mes" onclick="financeiro.periodoRapido('mes')">Mês</button>
+      <button type="button" class="btn btn-xs" data-periodo="30d" onclick="financeiro.periodoRapido('30d')">Últimos 30 dias</button>
+      <button type="button" class="btn btn-xs" data-periodo="semestre" onclick="financeiro.periodoRapido('semestre')">Semestre</button>
+      <button type="button" class="btn btn-xs" data-periodo="ano" onclick="financeiro.periodoRapido('ano')">Ano</button>
+    </div>
     <div class="filter-bar">
       <div class="field" style="grid-column:auto"><label>Status</label>
         <select id="fin-f-status" onchange="financeiro.render()">
@@ -9059,10 +9081,10 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
         </select>
       </div>
       <div class="field" style="grid-column:auto"><label>De</label>
-        <input type="date" id="fin-f-de" onchange="financeiro.aoMudarPeriodo()">
+        <input type="date" id="fin-f-de" onchange="financeiro._marcarPeriodo(''); financeiro.aoMudarPeriodo()">
       </div>
       <div class="field" style="grid-column:auto"><label>Até</label>
-        <input type="date" id="fin-f-ate" onchange="financeiro.aoMudarPeriodo()">
+        <input type="date" id="fin-f-ate" onchange="financeiro._marcarPeriodo(''); financeiro.aoMudarPeriodo()">
       </div>
       <div class="field" style="grid-column:auto"><label>Hospital</label>
         <input type="text" id="fin-f-hospital" placeholder="Filtrar por hospital" oninput="financeiro.render()">
@@ -45455,6 +45477,18 @@ const fin = {
      lê este motivo. */
   _motivo: '',
   _recusar(motivo) { fin._motivo = motivo; return null; },
+  /* O anestesista do documento: a ficha guarda na assinatura; pré e consulta
+     no campo do profissional. Sem nenhum, e com um anestesista só no
+     cadastro, é ele. */
+  _anestesistaDoDoc(mod, doc) {
+    if (!doc) return '';
+    const as = doc.assinatura && typeof doc.assinatura === 'object' ? doc.assinatura : {};
+    const eq = doc.equipe && typeof doc.equipe === 'object' ? doc.equipe : {};
+    const n = String(as.anestesiologista || eq.anestesiologista || doc.anestesiologista || doc.anestesista ||
+      (mod !== 'anestesia' ? (doc.profissional || doc.responsavel) : '') || '').trim();
+    if (n) return n;
+    try { return financeiro.anestesistaCampo.padrao(); } catch (e) { return ''; }
+  },
   fromDoc(modOrigem, doc, opts = {}) {
     fin._motivo = '';
     /* "Gerar lançamento" clicado na janela é pedido explícito: o interruptor
@@ -45505,6 +45539,8 @@ const fin = {
         tipo_atendimento: l.tipo_atendimento || item.tipo_atendimento || 'procedimento',
         /* documento sem convênio não apaga o que a cobrança já sabe */
         cirurgiao: cab.cirurgiao, hospital: cab.hospital, convenio: cab.convenio || item.convenio || '',
+        /* quem fez: o anestesista do documento; sem ele, o que já estava */
+        anestesista: fin._anestesistaDoDoc(modOrigem, doc) || item.anestesista || '',
         /* Senha/autorização do plano: o registro clínico é a fonte da verdade.
            Se o clínico tiver senha, ela reflete no Financeiro; senão preserva a
            que o usuário eventualmente digitou aqui. */
@@ -49566,6 +49602,74 @@ const financeiro = {
      que começa antes do corte traz da nuvem os lançamentos daquele trecho —
      uma vez por período nesta sessão — e eles passam a aparecer na lista. */
   _periodosTrazidos: new Set(),
+  /* ANESTESISTA DO LANÇAMENTO — a lista vem do cadastro de profissionais.
+     Valor antigo que não está mais no cadastro continua aparecendo (não se
+     perde o que foi gravado). */
+  anestesistaCampo: {
+    nomes() {
+      let lst = [];
+      try { lst = (ajustes.list('cad_anestesistas') || []).map(p => p && String(p.nome || '').trim()).filter(Boolean); } catch (e) {}
+      /* cadastro vazio: o profissional deste aparelho (o mesmo do cabeçalho
+         dos documentos), para o campo nunca ficar sem opção */
+      if (!lst.length) {
+        try { const pr = String(((orcamento.cfg() || {}).cabecalho || {}).profissional || '').trim(); if (pr) lst.push(pr); } catch (e) {}
+        try { const u = auth.usuarioAtual() || {}; if (!lst.length && u.nome) lst.push(String(u.nome).trim()); } catch (e) {}
+      }
+      return Array.from(new Set(lst));
+    },
+    padrao() {
+      const n = financeiro.anestesistaCampo.nomes();
+      return n.length === 1 ? n[0] : '';
+    },
+    popular(valor) {
+      const sel = document.querySelector('#' + financeiro.formId + ' [name="anestesista"]');
+      if (!sel) return;
+      const nomes = financeiro.anestesistaCampo.nomes();
+      const v = String(valor || '').trim();
+      if (v && !nomes.some(n => dashboard._mesmaPessoa(n, new Set([dashboard._normAutor(v)])))) nomes.push(v);
+      sel.innerHTML = '';
+      const op0 = document.createElement('option'); op0.value = ''; op0.textContent = '— escolha —'; sel.appendChild(op0);
+      nomes.forEach(n => { const o = document.createElement('option'); o.value = n; o.textContent = n; sel.appendChild(o); });
+      /* o mesmo médico escrito de outro jeito ("Dr. Fulano") cai na opção do cadastro */
+      const igual = v ? nomes.find(n => n === v) || nomes.find(n => dashboard._mesmaPessoa(n, new Set([dashboard._normAutor(v)]))) : '';
+      sel.value = igual || '';
+      if (nomes.length) sel.setAttribute('data-required', ''); else sel.removeAttribute('data-required');
+    }
+  },
+  /* PERÍODO DE UM CLIQUE. Datas no calendário local (não UTC): "hoje" às
+     22h não pode virar amanhã. Semana começa na segunda; semestre é jan–jun
+     ou jul–dez; todos vão até hoje. */
+  _intervaloRapido(tipo, hoje) {
+    const h = hoje || utils.hojeISO();
+    const [Y, M, D] = h.split('-').map(Number);
+    const iso = dt => dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
+    const base = new Date(Y, M - 1, D);
+    let de = h;
+    if (tipo === 'semana') { const dow = (base.getDay() + 6) % 7; de = iso(new Date(Y, M - 1, D - dow)); }
+    else if (tipo === 'mes') de = iso(new Date(Y, M - 1, 1));
+    else if (tipo === '30d') de = iso(new Date(Y, M - 1, D - 29));
+    else if (tipo === 'semestre') de = iso(new Date(Y, M <= 6 ? 0 : 6, 1));
+    else if (tipo === 'ano') de = iso(new Date(Y, 0, 1));
+    return { de, ate: h };
+  },
+  _marcarPeriodo(tipo) {
+    financeiro._periodoRapido = tipo || '';
+    document.querySelectorAll('#fin-periodos [data-periodo]').forEach(b => {
+      const on = b.getAttribute('data-periodo') === tipo;
+      b.classList.toggle('btn-primary', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  },
+  periodoRapido(tipo) {
+    const r = financeiro._intervaloRapido(tipo);
+    const de = document.getElementById('fin-f-de'), ate = document.getElementById('fin-f-ate');
+    if (de) de.value = r.de;
+    if (ate) ate.value = r.ate;
+    financeiro._marcarPeriodo(tipo);
+    financeiro._limite = 400;
+    financeiro.aoMudarPeriodo();
+    try { financeiro.aplicarFiltros(); } catch (e) {}
+  },
   aoMudarPeriodo() {
     financeiro.render();
     const de = (document.getElementById('fin-f-de') || {}).value || '';
@@ -50306,6 +50410,7 @@ const financeiro = {
     financeiro.anexos.limpar();
     if (id) {
       const item = store.getById('financeiro', id);
+      try { financeiro.anestesistaCampo.popular(item && item.anestesista); } catch (e) {}
       if (item) {
         utils.fillForm(financeiro.formId, item);
         /* Compatibilidade: registros antigos usavam "forca_senha" */
@@ -50346,6 +50451,8 @@ const financeiro = {
         financeiro.calcDif();
       }
     } else {
+      /* lançamento novo: com um anestesista só no cadastro, já vem ele */
+      try { financeiro.anestesistaCampo.popular(financeiro.anestesistaCampo.padrao()); } catch (e) {}
       financeiro.renderDocsOrigem(null);
       try { pendencias.renderFinanceiro(null); } catch (e) {}
       document.querySelector(`#${financeiro.formId} [name="data_proc"]`).value = utils.hojeISO();
@@ -50419,6 +50526,17 @@ const financeiro = {
     utils.clearForm(financeiro.formId);
   },
   salvar() {
+    {
+      const an = document.querySelector('#' + financeiro.formId + ' [name="anestesista"]');
+      /* obrigatório quando há quem escolher; sem nenhum profissional no
+         cadastro nem no aparelho, não há o que exigir */
+      if (an && !String(an.value || '').trim() && an.options.length > 1) {
+        try { utils.validar(financeiro.formId); } catch (e) {}
+        toast('Escolha o anestesista — é por ele que a produção é contada', 'warn');
+        try { an.focus(); } catch (e) {}
+        return;
+      }
+    }
     if (!utils.validar(financeiro.formId)) { toast('Preencha os campos obrigatórios', 'warn'); return; }
     const data = utils.formData(financeiro.formId);
     if (data.id) data._id = data.id;
@@ -51861,6 +51979,7 @@ const financeiro = {
      'fin-f-cirurgiao', 'fin-f-procedimento', 'fin-f-forma'].forEach(id => {
       const el = document.getElementById(id); if (el) el.value = '';
     });
+    financeiro._marcarPeriodo('');
     financeiro.planos.limpar();
     financeiro.aplicarFiltros();
   },
