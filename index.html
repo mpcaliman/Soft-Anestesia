@@ -4922,7 +4922,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-11-19b</b><br>
+    v7.1 · build <b id="build-tag">2026-12-01a</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -12207,8 +12207,9 @@ const importFin = {
     return Array.from(novos.values());
   },
   abrir() {
-    modal.open('📥 Importar planilha da conciliação',
-      '<p style="font-size:.86rem;line-height:1.6">No Google Planilhas, abra a aba <b>Consolidado</b> e use ' +
+    modal.open('📥 Importar planilha',
+      '<p style="font-size:.86rem;line-height:1.6">Serve para a <b>conciliação Unimed</b> e para a <b>PRODUTIVIDADE ANESTESIA</b> ' +
+      '(a tabela de antes do sistema) — o Soft reconhece qual é. No Google Planilhas, abra a aba <b>Consolidado</b> e use ' +
       '<b>Arquivo → Fazer download → Valores separados por vírgula (.csv)</b>. Depois escolha o arquivo aqui.</p>' +
       '<input type="file" id="imp-fin-arquivo" accept=".csv,text/csv" style="margin:6px 0 10px">' +
       '<div id="imp-fin-previa" style="font-size:.86rem"></div>',
@@ -12218,7 +12219,13 @@ const importFin = {
     if (inp) inp.addEventListener('change', () => {
       const f = inp.files && inp.files[0]; if (!f) return;
       const rd = new FileReader();
-      rd.onload = () => importFin.mostrarPrevia(String(rd.result || ''));
+      /* a planilha de PRODUTIVIDADE (formato antigo) tem leitor próprio */
+      rd.onload = () => {
+        const t = String(rd.result || '');
+        const btn = document.getElementById('imp-fin-confirmar');
+        if (btn) btn.onclick = () => importFin.confirmar();
+        if (importProd.reconhece(t)) importProd.previa(t); else importFin.mostrarPrevia(t);
+      };
       rd.readAsText(f, 'utf-8');
     });
   },
@@ -12350,6 +12357,350 @@ const importFin = {
     } catch (e) {
       return { ok: false, erro: String(e && e.message || e), lancamentos: feitos, pacientes: feitosPac };
     }
+  }
+};
+
+/* ============================================================================
+   IMPORTAÇÃO DA PLANILHA DE PRODUTIVIDADE (a tabela feita antes do sistema)
+   Lê a aba CONSOLIDADO da "PRODUTIVIDADE ANESTESIA" (Data, Hora, Senha,
+   Carteirinha, Nome, Convênio, Código, Local, Cirurgião, AP, Emergência,
+   Majorado, Enviado p/ Cobrança, Em Fatura, Recebido, Data Pagamento, Valor,
+   Glosa, Data da Glosa, NF, Pendência, OBS) e cria os lançamentos que
+   faltam no Financeiro. Combinado com o Marcelo:
+     • tudo entra, desde o início da planilha;
+     • o que JÁ ESTÁ no sistema (mesmo paciente e dia, ou mesma senha perto
+       da data — inclusive o que veio da conciliação Unimed) não entra sem
+       ele decidir: a prévia mostra lado a lado e ele escolhe pular, importar
+       como novo ou completar o do sistema (só o que estiver vazio);
+     • as linhas que não dá para ler aparecem na prévia, com o número da linha;
+     • importar de novo o mesmo arquivo não duplica (cada linha tem um ID
+       tirado do próprio conteúdo).
+   O envio usa o mesmo caminho da conciliação (importFin.enviar/enriquecer).
+============================================================================ */
+const importProd = {
+  _norm(h) { return utils.semAcento(h).replace(/\s+/g, ' ').trim(); },
+  /* é a planilha de produtividade? cabeçalho com Data e Nome e (Senha ou
+     Convênio), e sem o "Data atendimento" da conciliação */
+  _iCab(linhas) {
+    return linhas.slice(0, 40).findIndex(l => {
+      const n = (l || []).map(importProd._norm);
+      return n.indexOf('data') >= 0 && n.indexOf('nome') >= 0 &&
+        (n.indexOf('senha') >= 0 || n.indexOf('convenio') >= 0) && n.indexOf('data atendimento') < 0;
+    });
+  },
+  reconhece(texto) {
+    try { return importProd._iCab(importFin.lerCsv(texto)) >= 0; } catch (e) { return false; }
+  },
+  _colunas(cab) {
+    const n = cab.map(importProd._norm);
+    const col = (...nomes) => { for (const x of nomes) { const i = n.indexOf(x); if (i >= 0) return i; } return -1; };
+    const comeca = p => n.findIndex(h => h.indexOf(p) === 0);
+    return {
+      data: col('data'), hora: col('hora'), senha: col('senha'), carteirinha: col('carteirinha'), nome: col('nome'),
+      convenio: col('convenio'), codigo: col('codigo', 'codigos', 'procedimento'), local: col('local', 'hospital'),
+      cirurgiao: col('cirurgiao'), ap: col('ap', 'apartamento'), emergencia: col('emergencia', 'urgencia'),
+      majorado: col('majorado'), enviado: comeca('enviado'), fatura: col('em fatura'), recebido: col('recebido'),
+      dataPag: col('data pagamento', 'data do pagamento'), valor: col('valor'), glosa: col('glosa'),
+      dataGlosa: col('data da glosa'), nf: col('nf'), pendencia: comeca('pendencia'), obs: col('obs', 'observacoes'),
+      extra: col('extra')
+    };
+  },
+  _data(v) {
+    const s = String(v || '').trim();
+    const d = importFin._data(s);
+    if (d) return d;
+    const m = /^(\d{1,2})\/(\d{1,2})\/(\d{2})(?!\d)/.exec(s);
+    return m ? '20' + m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0') : '';
+  },
+  /* "Sim", "x", "TRUE", "ok", "pago", ✓ */
+  _sim(v) { return importFin._sim(v) || /^(ok|pago|recebido|s|✓|✔)$/i.test(String(v || '').trim()); },
+  /* códigos TUSS/CBHPM escritos no texto (3.10.04.20-2 ou 31004202);
+     6xxxxxxx (diárias/taxas), 7/8/9 (materiais e tabela própria) não entram */
+  _codigos(txt) {
+    const out = [];
+    const s = String(txt || '');
+    (s.match(/\b\d\.\d{2}\.\d{2}\.\d{2}-\d\b/g) || []).forEach(c => out.push(c.replace(/\D/g, '')));
+    (s.match(/\b\d{8}\b/g) || []).forEach(c => out.push(c));
+    return Array.from(new Set(out.filter(c => /^[1-4]/.test(c))));
+  },
+  _senhas(txt) {
+    return Array.from(new Set(String(txt || '').split(/[\s/|;,]+/).map(x => x.replace(/\D/g, '')).filter(x => x.length >= 5)));
+  },
+  /* ID estável tirado do conteúdo da linha: reimportar não duplica */
+  _hash(s) {
+    let h1 = 5381, h2 = 52711;
+    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = (h1 * 33) ^ c; h2 = (h2 * 33) ^ c; }
+    return (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36);
+  },
+  _lancamento(cel, C, nLinha) {
+    const v = k => (C[k] >= 0 ? String(cel[C[k]] == null ? '' : cel[C[k]]).trim() : '');
+    const data = importProd._data(v('data'));
+    const nome = utils.nomeProprio(v('nome'));
+    if (!nome && !data) return { pular: 'linha sem nome e sem data' };
+    if (!nome) return { pular: 'sem nome', linha: nLinha };
+    if (!data) return { pular: 'sem data (ou data ilegível)', linha: nLinha };
+    const txtProc = v('codigo').replace(/\s+/g, ' ').trim();
+    const codigos = importProd._codigos(txtProc);
+    const senhas = importProd._senhas(v('senha'));
+    const convenio = v('convenio').replace(/\s+/g, ' ').trim();
+    const valor = importFin._num(v('valor'));
+    const glosa = importFin._num(v('glosa'));
+    const rec = v('recebido');
+    const recNum = /\d/.test(rec) && !importProd._data(rec) ? importFin._num(rec) : null;
+    const recData = importProd._data(rec);
+    const recebido = (recNum != null && recNum > 0) || !!recData || importProd._sim(rec);
+    const dataPag = importProd._data(v('dataPag')) || recData || '';
+    const cortesia = /cortesia/i.test(convenio);
+    const emFatura = importProd._sim(v('fatura')) || !!importProd._data(v('fatura'));
+    let status;
+    if (data < importFin.CORTE) status = 'finalizado';
+    else if (cortesia) status = 'cortesia';
+    else if (recebido) status = (glosa != null && glosa > 0) ? 'parcial' : 'recebido';
+    else if (glosa != null && glosa > 0) status = 'glosado';
+    else if (emFatura) status = 'faturado';
+    else status = 'pendente';
+    const tipoPag = /particular/i.test(convenio) ? 'Particular' : /^sus$/i.test(convenio) ? 'SUS' : cortesia ? 'Cortesia' : 'Convênio';
+    const tipoAt = /pr[eé].?anest/i.test(txtProc) ? 'consulta_pre'
+      : (/consulta/i.test(txtProc) || (codigos.length && codigos.every(c => /^1010/.test(c)))) ? 'consulta_geral' : 'procedimento';
+    const ap = importProd._sim(v('ap')) || /apart/i.test(v('ap'));
+    const emerg = importProd._sim(v('emergencia')) || /urg|emerg/i.test(v('emergencia'));
+    const majTxt = v('majorado');
+    const majNum = importFin._num(majTxt);
+    const fatorMaj = majNum != null && majNum >= 1 && majNum <= 3 ? majNum : 1;
+    const majorado = fatorMaj > 1 || importProd._sim(majTxt);
+    const hora = (/^(\d{1,2}):(\d{2})/.exec(v('hora')) || [])[0] || '';
+    const carteirinha = v('carteirinha').replace(/^-+$/, '');
+    const idLinha = 'PRD-' + importProd._hash([utils.semAcento(nome), data, hora, senhas.join('/'), utils.semAcento(txtProc), utils.semAcento(convenio)].join('|'));
+    const obs = ['Importado da planilha PRODUTIVIDADE ANESTESIA (linha ' + nLinha + ') — ' + idLinha];
+    if (senhas.length > 1) obs.push('Senhas: ' + senhas.join(' / '));
+    if (codigos.length > 1) obs.push('Códigos: ' + codigos.join(' / '));
+    if (carteirinha) obs.push('Carteirinha: ' + carteirinha);
+    if (majorado) obs.push('Majorado na planilha: ' + majTxt);
+    if (v('enviado')) obs.push('Enviado p/ cobrança: ' + v('enviado'));
+    if (v('fatura')) obs.push('Em fatura: ' + v('fatura'));
+    if (rec) obs.push('Recebido (planilha): ' + rec);
+    if (v('dataGlosa')) obs.push('Data da glosa: ' + v('dataGlosa'));
+    if (v('nf')) obs.push('NF: ' + v('nf'));
+    if (v('pendencia')) obs.push('⚠️ Pendência: ' + v('pendencia'));
+    if (v('obs')) obs.push(v('obs'));
+    if (v('extra')) obs.push('Extra: ' + v('extra'));
+    const agora = new Date().toISOString();
+    const it = {
+      _id: 'prd_' + idLinha.slice(4), _importId: idLinha, _origemTipo: 'importacao', _importProd: true,
+      paciente: nome, data_proc: data, hora_proc: hora,
+      tipo_atendimento: tipoAt, tipo_pagamento: tipoPag, convenio,
+      hospital: v('local').replace(/\s+/g, ' ').trim(),
+      cirurgiao: utils.nomeProprio(v('cirurgiao').replace(/^dra?\.?\s+/i, '')),
+      procedimento: (codigos[0] ? codigos[0] + ' - ' : '') + txtProc,
+      cbhpm_codigo: codigos[0] || '',
+      codigos: codigos.map((c, i) => ({ codigo: c, descricao: i === 0 ? txtProc : '', qtd: 1, grau: 100,
+        valor_unit: 0, valor_previsto: 0, valor_recebido: 0, glosa: 0, status: 'aguardando' })),
+      senha: senhas[0] || '', carteirinha,
+      acomodacao: ap ? 'apartamento' : '',
+      urgencia: emerg || undefined, fator_majoracao: fatorMaj > 1 ? fatorMaj : undefined,
+      valor_previsto: valor != null ? valor : '',
+      valor_recebido: recNum != null ? recNum : (recebido && valor != null ? Math.max(0, valor - (glosa || 0)) : ''),
+      glosa: glosa != null ? glosa : '',
+      data_recebimento: recebido ? dataPag : '', data_pagamento: recebido ? dataPag : '',
+      status, pago: financeiro.ehQuitado(status),
+      observacoes: obs.join('\n'),
+      _carteirinha: carteirinha, _createdAt: agora, _updatedAt: agora
+    };
+    Object.keys(it).forEach(k => { if (it[k] === undefined) delete it[k]; });
+    return { it, senhas };
+  },
+  /* nome sem acento e sem "de/da/do/dos/das/e" */
+  _nn(s) {
+    return utils.semAcento(s || '').replace(/[^a-z0-9 ]/g, ' ').replace(/\b(de|da|do|das|dos|e)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  },
+  _parecido(a, b) {
+    const ta = a.split(' '), tb = b.split(' ');
+    return ta.length >= 2 && tb.length >= 2 && ta[0] === tb[0] && ta[ta.length - 1] === tb[tb.length - 1];
+  },
+  _dias(a, b) { return Math.abs((Date.parse(a + 'T12:00:00Z') - Date.parse(b + 'T12:00:00Z')) / 864e5); },
+  analisar(texto) {
+    const linhas = importFin.lerCsv(texto);
+    const iCab = importProd._iCab(linhas);
+    if (iCab < 0) return { erro: 'Não achei o cabeçalho da planilha de produtividade (colunas Data, Nome e Senha/Convênio).' };
+    const C = importProd._colunas(linhas[iCab]);
+    const cabTxt = linhas[iCab].map(importProd._norm).join('|');
+    const r = { novos: [], repetidos: [], jaImportados: 0, iguaisNaPlanilha: 0, pulados: {}, ilegiveis: [], porAno: {}, porConvenio: {} };
+    /* o que já existe: TODOS os lançamentos (inclusive os da conciliação),
+       por paciente+dia, por senha e por ID */
+    const ex = (store.list('financeiro') || []).filter(x => x && x._id && x.status !== 'cancelado');
+    const porId = new Set(ex.map(x => x._id));
+    const porDia = new Map(), porSenha = new Map();
+    ex.forEach(x => {
+      const d = String(x.data_proc || '').slice(0, 10);
+      if (d) { if (!porDia.has(d)) porDia.set(d, []); porDia.get(d).push(x); }
+      [x.senha, x.senha_nova, x.guia_operadora].forEach(s => importProd._senhas(s).forEach(k => {
+        if (!porSenha.has(k)) porSenha.set(k, []); porSenha.get(k).push(x);
+      }));
+    });
+    const vistos = new Set();
+    linhas.slice(iCab + 1).forEach((cel, i) => {
+      const nLinha = iCab + 2 + i;
+      if (!cel || cel.every(c => !String(c || '').trim())) return;
+      if (cel.map(importProd._norm).join('|') === cabTxt) return;          /* cabeçalho repetido */
+      const x = importProd._lancamento(cel, C, nLinha);
+      if (x.pular) {
+        r.pulados[x.pular] = (r.pulados[x.pular] || 0) + 1;
+        if (x.linha) r.ilegiveis.push({ linha: x.linha, motivo: x.pular, texto: cel.filter(c => String(c || '').trim()).join(' · ').slice(0, 160) });
+        return;
+      }
+      const it = x.it;
+      if (vistos.has(it._id)) { r.iguaisNaPlanilha++; return; }
+      vistos.add(it._id);
+      if (porId.has(it._id)) { r.jaImportados++; return; }
+      /* procura o mesmo atendimento já lançado */
+      const nn = importProd._nn(it.paciente);
+      let achado = null, como = '';
+      for (const s of x.senhas) {
+        const cand = (porSenha.get(s) || []).find(e => importProd._dias(String(e.data_proc || '').slice(0, 10) || it.data_proc, it.data_proc) <= 3);
+        if (cand) { achado = cand; como = 'mesma senha'; break; }
+      }
+      if (!achado) {
+        const doDia = porDia.get(it.data_proc) || [];
+        achado = doDia.find(e => importProd._nn(e.paciente) === nn) || null;
+        if (achado) como = 'mesmo paciente e dia';
+        else {
+          achado = doDia.find(e => importProd._parecido(importProd._nn(e.paciente), nn)) || null;
+          if (achado) como = 'nome parecido no mesmo dia';
+        }
+      }
+      if (achado) {
+        r.repetidos.push({ i: r.repetidos.length, importado: it, existente: achado, como,
+          decisao: 'pular', possivel: como === 'nome parecido no mesmo dia' });
+        return;
+      }
+      r.novos.push(it);
+      const ano = it.data_proc.slice(0, 4);
+      r.porAno[ano] = (r.porAno[ano] || 0) + 1;
+      const cv = it.convenio || '(sem convênio)';
+      r.porConvenio[cv] = (r.porConvenio[cv] || 0) + 1;
+    });
+    /* os incertos primeiro */
+    r.repetidos.sort((a, b) => (b.possivel - a.possivel) || a.importado.data_proc.localeCompare(b.importado.data_proc));
+    r.repetidos.forEach((p, i) => { p.i = i; });
+    return r;
+  },
+  /* lê o arquivo: traz da nuvem os lançamentos antigos do período (eles não
+     ficam no aparelho) e só então cruza */
+  async previa(texto) {
+    const host = document.getElementById('imp-fin-previa');
+    const btn = document.getElementById('imp-fin-confirmar');
+    if (btn) { btn.disabled = true; btn.onclick = () => importProd.confirmar(); }
+    if (host) host.innerHTML = '<p>📊 Planilha de produtividade reconhecida. Trazendo da nuvem os lançamentos antigos para cruzar…</p>';
+    let minData = '';
+    try {
+      const linhas = importFin.lerCsv(texto), iCab = importProd._iCab(linhas);
+      if (iCab >= 0) {
+        const C = importProd._colunas(linhas[iCab]);
+        linhas.slice(iCab + 1).forEach(cel => {
+          const d = importProd._data(C.data >= 0 ? cel[C.data] : '');
+          if (d && d >= '2000-01-01' && (!minData || d < minData)) minData = d;
+        });
+      }
+    } catch (e) {}
+    try { if (minData) await financeiro.buscarNaNuvem(minData, ''); } catch (e) {}
+    const r = importProd.analisar(texto);
+    importProd._analise = r;
+    importProd.render();
+    return r;
+  },
+  _brl(v) { return (v === '' || v == null) ? '—' : 'R$ ' + Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); },
+  _ROT: { pular: 'Pular (já está no sistema)', novo: 'Importar como novo', completar: 'Completar o do sistema' },
+  render() {
+    const r = importProd._analise;
+    const host = document.getElementById('imp-fin-previa');
+    const btn = document.getElementById('imp-fin-confirmar');
+    if (!host || !r) return;
+    const esc = utils.escapeHTML;
+    if (r.erro) { host.innerHTML = '<p style="color:#b42318">' + esc(r.erro) + '</p>'; if (btn) btn.disabled = true; return; }
+    const lista = o => Object.keys(o).sort().map(k => '<li>' + esc(k) + ': <b>' + o[k] + '</b></li>').join('');
+    const convs = Object.keys(r.porConvenio).sort((a, b) => r.porConvenio[b] - r.porConvenio[a]).slice(0, 8)
+      .map(k => esc(k) + ' ' + r.porConvenio[k]).join(' · ');
+    const nDec = d => r.repetidos.filter(p => p.decisao === d).length;
+    const pacs = importFin._pacientesNovos(r.novos.concat(r.repetidos.filter(p => p.decisao === 'novo').map(p => p.importado)));
+    const pul = Object.keys(r.pulados).map(k => esc(k) + ': ' + r.pulados[k]).join(' · ');
+    const lado = (it, sis) => '<div style="font-size:.78rem;line-height:1.35">' +
+      '<b>' + esc(utils.formatarData(it.data_proc || '')) + '</b> · ' + esc(it.paciente || '') + '<br>' +
+      esc(it.convenio || '') + (it.senha ? ' · senha ' + esc(it.senha) : '') + '<br>' +
+      '<span style="color:var(--text-mute)">' + esc(String(it.procedimento || '').slice(0, 70)) + '</span><br>' +
+      'Valor ' + esc(importProd._brl(it.valor_previsto)) + ' · Receb. ' + esc(importProd._brl(it.valor_recebido)) +
+      (sis ? ' · <i>' + esc(it.status || '') + '</i>' + (it._origemTipo ? ' · ' + esc(it._origemTipo === 'importacao' ? 'importado' : it._origemTipo) : '') : '') +
+      '</div>';
+    const linhasRep = r.repetidos.map(p => '<tr style="border-top:1px solid var(--border)' + (p.possivel ? ';background:rgba(245,158,11,.08)' : '') + '">' +
+      '<td style="padding:6px 4px;vertical-align:top">' + lado(p.importado, false) + '</td>' +
+      '<td style="padding:6px 4px;vertical-align:top">' + lado(p.existente, true) + '</td>' +
+      '<td style="padding:6px 4px;vertical-align:top;font-size:.76rem">' + (p.possivel ? '⚠️ ' : '') + esc(p.como) + '<br>' +
+      '<select data-imp-prd="' + p.i + '" onchange="importProd.decidir(' + p.i + ', this.value)" style="margin-top:4px;font-size:.78rem">' +
+      ['pular', 'novo', 'completar'].map(d => '<option value="' + d + '"' + (p.decisao === d ? ' selected' : '') + '>' + importProd._ROT[d] + '</option>').join('') +
+      '</select></td></tr>').join('');
+    host.innerHTML =
+      '<p><b>' + r.novos.length + '</b> lançamentos novos para importar' + (convs ? ' <span style="color:var(--text-mute)">(' + convs + ')</span>' : '') + '.</p>' +
+      '<ul style="margin:0 0 6px 18px">' + lista(r.porAno) + '</ul>' +
+      '<p>👤 Pacientes novos no cadastro: <b>' + pacs.length + '</b>' +
+      (r.jaImportados ? '<br>✔️ Já importados desta planilha antes (não duplica): <b>' + r.jaImportados + '</b>' : '') +
+      (r.iguaisNaPlanilha ? '<br>Linhas idênticas dentro da planilha (entra uma só): <b>' + r.iguaisNaPlanilha + '</b>' : '') +
+      (pul ? '<br>Fora da importação: ' + pul : '') + '</p>' +
+      (r.ilegiveis.length ? '<details style="margin:0 0 8px"><summary style="cursor:pointer">📝 Linhas que não consegui ler (' + r.ilegiveis.length + ') — corrija na planilha e importe de novo</summary>' +
+        '<ul style="margin:6px 0 0 18px;font-size:.78rem;max-height:180px;overflow:auto">' +
+        r.ilegiveis.slice(0, 300).map(x => '<li>Linha ' + x.linha + ' — ' + esc(x.motivo) + ': <span style="color:var(--text-mute)">' + esc(x.texto) + '</span></li>').join('') +
+        '</ul></details>' : '') +
+      (r.repetidos.length ?
+        '<h4 style="margin:10px 0 4px">🔁 Já existem no sistema: ' + r.repetidos.length + ' — você decide</h4>' +
+        '<p style="font-size:.8rem;margin:0 0 6px;color:var(--text-soft)">Planilha à esquerda, sistema à direita. Em amarelo, os <b>possíveis</b> (nome parecido no mesmo dia) — confira. ' +
+        '<b>Completar</b> preenche no lançamento do sistema só o que estiver vazio (valores, senha, data do pagamento) e nunca apaga nada.</p>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 6px">' +
+        '<button type="button" class="btn btn-xs" onclick="importProd.decidirTodos(\'pular\')">Pular todos</button>' +
+        '<button type="button" class="btn btn-xs" onclick="importProd.decidirTodos(\'completar\')">Completar todos</button>' +
+        '<button type="button" class="btn btn-xs" onclick="importProd.decidirTodos(\'novo\')">Importar todos como novos</button></div>' +
+        '<p id="imp-prd-contagem" style="font-size:.8rem;margin:0 0 4px">Pular: <b>' + nDec('pular') + '</b> · Completar: <b>' + nDec('completar') + '</b> · Como novo: <b>' + nDec('novo') + '</b></p>' +
+        '<div style="max-height:320px;overflow:auto;border:1px solid var(--border);border-radius:8px">' +
+        '<table style="width:100%;border-collapse:collapse"><thead><tr style="position:sticky;top:0;background:var(--surface,#fff)">' +
+        '<th style="text-align:left;padding:4px;font-size:.78rem">Planilha</th><th style="text-align:left;padding:4px;font-size:.78rem">No sistema</th>' +
+        '<th style="text-align:left;padding:4px;font-size:.78rem">Por quê / decisão</th></tr></thead><tbody>' + linhasRep + '</tbody></table></div>' : '') +
+      '<p style="font-size:.8rem;color:var(--text-mute);margin-top:8px">Os anteriores a 2026 entram como finalizados e ficam na nuvem; aparecem quando você filtrar o período. ' +
+      'O envio é em lotes — deixe esta aba aberta.</p>' +
+      '<div id="imp-fin-progresso" style="font-weight:600"></div>';
+    if (btn) { btn.onclick = () => importProd.confirmar(); btn.disabled = !(r.novos.length || nDec('novo') || nDec('completar')); }
+  },
+  decidir(i, d) {
+    const r = importProd._analise; if (!r) return;
+    const p = r.repetidos[Number(i)]; if (!p || !importProd._ROT[d]) return;
+    p.decisao = d;
+    const el = document.getElementById('imp-prd-contagem');
+    const n = x => r.repetidos.filter(q => q.decisao === x).length;
+    if (el) el.innerHTML = 'Pular: <b>' + n('pular') + '</b> · Completar: <b>' + n('completar') + '</b> · Como novo: <b>' + n('novo') + '</b>';
+    const btn = document.getElementById('imp-fin-confirmar');
+    if (btn) btn.disabled = !(r.novos.length || n('novo') || n('completar'));
+  },
+  decidirTodos(d) {
+    const r = importProd._analise; if (!r || !importProd._ROT[d]) return;
+    r.repetidos.forEach(p => { p.decisao = d; });
+    importProd.render();
+  },
+  async confirmar() {
+    const r = importProd._analise;
+    if (!r || r.erro || importProd._rodando) return null;
+    const btn = document.getElementById('imp-fin-confirmar'); if (btn) btn.disabled = true;
+    const prog = m => { const el = document.getElementById('imp-fin-progresso'); if (el) el.textContent = m; };
+    importProd._rodando = true;
+    try {
+      const novos = r.novos.concat(r.repetidos.filter(p => p.decisao === 'novo').map(p => p.importado));
+      const completar = r.repetidos.filter(p => p.decisao === 'completar').map(p => ({ existente: p.existente, importado: p.importado }));
+      const res = novos.length ? await importFin.enviar(novos, prog) : { ok: true, lancamentos: 0, pacientes: 0 };
+      if (res.ok && completar.length) res.enriquecidos = await importFin.enriquecer(completar, prog);
+      const pulados = r.repetidos.filter(p => p.decisao === 'pular').length;
+      prog(res.ok ? '✅ ' + res.lancamentos + ' lançamentos e ' + res.pacientes + ' pacientes importados' +
+          (res.enriquecidos ? '; ' + res.enriquecidos + ' do sistema completados' : '') +
+          (pulados ? '; ' + pulados + ' repetidos pulados' : '') + '.'
+        : '⚠️ Parou em ' + res.lancamentos + ' lançamentos: ' + res.erro + '. Importe de novo o mesmo arquivo — o que já subiu não duplica.');
+      if (res.ok) { try { toast('📥 Planilha de produtividade importada', 'success'); } catch (e) {} }
+      try { if (state.currentModule === 'financeiro') financeiro.render(); } catch (e) {}
+      return res;
+    } finally { importProd._rodando = false; }
   }
 };
 

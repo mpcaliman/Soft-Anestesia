@@ -26346,6 +26346,71 @@ await test('Rascunho/auto-save guardam a ficha inteira (exames do ➕, medicaç�
   await page.close();
 });
 
+await test('Importar planilha de PRODUTIVIDADE: reconhece o formato, cruza com o Financeiro e deixa decidir os repetidos', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    store.save('financeiro', { paciente: 'Fulana Sintética Teste', data_proc: '2025-12-02', convenio: 'Unimed', status: 'finalizado', valor_previsto: 400 });
+    store.save('financeiro', { paciente: 'Outro Nome Qualquer', data_proc: '2025-12-03', senha: '9990001', convenio: 'Unimed', status: 'finalizado' });
+    store.save('financeiro', { paciente: 'Beltrano da Silva Sintético', data_proc: '2025-12-04', convenio: 'Unimed', status: 'pendente' });
+    const csv = [
+      'CONSOLIDADO,,,,,,,,,,,,,,,,,,,,,',
+      'Data,Hora,Senha,Carteirinha, Nome, Convenio,Código,Local,Cirurgião,AP,Emergencia,Majorado,Enviado p/ Cobrança,Em Fatura,Recebido,Data Pagamento,Valor ,      Glosa,Data da Glosa,NF,PENDÊNCIA URGÊNTE,OBS',
+      '01/12/2025,08:10,7000001,0000111122223333,Ciclano Novo Sintético,Unimed,"Procedimentos: 30717116 / 79924050  Diária: 60000694",Hospital Teste,Dr. Cirurgião Teste,Sim,,2,Sim,Sim,Sim,15/01/2026,"R$ 1.234,50",,,,,obs teste',
+      '01/12/2025,08:10,7000001,0000111122223333,Ciclano Novo Sintético,Unimed,"Procedimentos: 30717116 / 79924050  Diária: 60000694",Hospital Teste,Dr. Cirurgião Teste,Sim,,2,Sim,Sim,Sim,15/01/2026,"R$ 1.234,50",,,,,obs teste',
+      '02/12/2025,,7000002,,Fulana Sintetica Teste,Unimed,Cisto sinovial,Hospital Teste,Cirurgião Teste,,,,,,,,,,,,,',
+      '04/12/2025,,9990001,,Nome Diferente Sintético,Unimed,Colonoscopia,Medcenter,Cirurgião Teste,,,,,,,,,,,,,',
+      '04/12/2025,,,,Beltrano Sintético,Unimed,EDA,Medcenter,Cirurgião Teste,,,,,,,,,,,,,',
+      ',,7000005,,Sem Data Sintético,Unimed,EDA,Medcenter,,,,,,,,,,,,,,',
+      'Data,Hora,Senha,Carteirinha, Nome, Convenio,Código,Local,Cirurgião,AP,Emergencia,Majorado,Enviado p/ Cobrança,Em Fatura,Recebido,Data Pagamento,Valor ,      Glosa,Data da Glosa,NF,PENDÊNCIA URGÊNTE,OBS',
+      '10/03/2026,,7000006,,Particular Sintético,Particular,Consulta pré-anestésica,Consultório,,,,,,,,,"R$ 300,00",,,,,',
+    ].join('\n');
+    out.reconhece = importProd.reconhece(csv) && !importProd.reconhece('Data atendimento,Nome\n');
+    importFin.abrir();
+    await importProd.previa(csv);
+    const a = importProd._analise;
+    out.novos = a.novos.length === 2;
+    const n1 = a.novos.find(x => /Ciclano/.test(x.paciente)) || {};
+    out.campos = n1.cbhpm_codigo === '30717116' && n1.codigos.length === 1 && n1.acomodacao === 'apartamento' &&
+      n1.fator_majoracao === 2 && n1.valor_previsto === 1234.5 && n1.valor_recebido === 1234.5 &&
+      n1.data_recebimento === '2026-01-15' && n1.status === 'finalizado' && n1.hora_proc === '08:10' && /obs teste/.test(n1.observacoes);
+    const n2 = a.novos.find(x => /Particular/.test(x.paciente)) || {};
+    out.particular = n2.tipo_pagamento === 'Particular' && n2.tipo_atendimento === 'consulta_pre' && n2.status === 'pendente';
+    out.iguais = a.iguaisNaPlanilha === 1;
+    out.ilegivel = a.ilegiveis.length === 1 && a.ilegiveis[0].linha === 8;
+    const como = a.repetidos.map(p => p.como).sort().join('|');
+    out.repetidos = a.repetidos.length === 3 && como === 'mesma senha|mesmo paciente e dia|nome parecido no mesmo dia' && a.repetidos[0].possivel;
+    out.tela = /Já existem no sistema: 3/.test(document.getElementById('imp-fin-previa').textContent) &&
+      document.querySelectorAll('[data-imp-prd]').length === 3;
+    /* os botões e a caixa de decisão funcionam na tela (CSP estrita) */
+    const botao = t => Array.from(document.querySelectorAll('#imp-fin-previa button')).find(b => b.textContent.includes(t));
+    botao('Importar todos como novos').click();
+    const todosNovo = importProd._analise.repetidos.every(p => p.decisao === 'novo');
+    botao('Pular todos').click();
+    const sel = document.querySelector('[data-imp-prd="1"]');
+    sel.value = 'completar'; sel.dispatchEvent(new Event('change', { bubbles: true }));
+    out.ui = todosNovo && importProd._analise.repetidos[1].decisao === 'completar' && importProd._analise.repetidos[0].decisao === 'pular';
+    /* decisões: um como novo, um completar, um pular */
+    importProd.decidir(0, 'novo'); importProd.decidir(1, 'completar');
+    let enviados = null, completados = null;
+    const e0 = importFin.enviar, c0 = importFin.enriquecer;
+    importFin.enviar = async l => { enviados = l; return { ok: true, lancamentos: l.length, pacientes: 0 }; };
+    importFin.enriquecer = async l => { completados = l; return l.length; };
+    try { await importProd.confirmar(); } finally { importFin.enviar = e0; importFin.enriquecer = c0; }
+    out.confirmou = enviados && enviados.length === 3 && completados && completados.length === 1 &&
+      /2 lançamentos|3 lançamentos/.test(document.getElementById('imp-fin-progresso').textContent);
+    /* reimportar: o que já entrou (mesmo ID) não volta */
+    a.novos.forEach(x => store.save('financeiro', Object.assign({}, x)));
+    const b = importProd.analisar(csv);
+    out.reimporta = b.jaImportados === 2 && b.novos.length === 0;
+    modal.close();
+    return out;
+  });
+  assert(r.reconhece && r.novos && r.campos && r.particular && r.iguais && r.ilegivel, 'lê a planilha de produtividade: ' + JSON.stringify(r));
+  assert(r.ui && r.repetidos && r.tela && r.confirmou && r.reimporta, 'repetidos para decidir, envio conforme a decisão, sem duplicar: ' + JSON.stringify(r));
+  await page.close();
+});
+
 await browser.close();
 
 /* Resumo */
