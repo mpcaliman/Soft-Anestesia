@@ -679,6 +679,56 @@ html[data-theme="dark"] .theme-toggle:hover {
 /* === EXAMES LABORATORIAIS EXTRAS (campo livre) === */
 .lab-extras-wrap { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .fin-periodos { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+/* ---- Meu paciente ---- */
+.mp-busca-wrap { position: relative; }
+.mp-busca-wrap input { width: 100%; }
+.mp-sugestoes { position: absolute; z-index: 30; left: 0; right: 0; top: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow, 0 6px 20px rgba(0,0,0,.12)); max-height: 340px; overflow: auto; }
+.mp-sug { display: block; width: 100%; text-align: left; padding: 8px 10px; border: 0; border-bottom: 1px solid var(--border); background: none; cursor: pointer; font: inherit; color: var(--text); }
+.mp-sug:hover { background: var(--primary-soft); }
+.mp-sug small { color: var(--text-mute); }
+.mp-sug-novo { color: var(--primary); font-weight: 600; }
+.mp-pagina { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
+.mp-lateral { position: sticky; top: 70px; max-height: calc(100vh - 90px); overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius, 12px); padding: 12px; }
+.mp-lateral-tit { font-size: .95rem; margin: 0 0 8px; }
+.mp-cabecalho { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius, 12px); padding: 12px 14px; margin-bottom: 10px; position: relative; }
+.mp-cab-nome { font-size: 1.2rem; font-weight: 700; padding-right: 130px; }
+.mp-cab-nome small { font-size: .82rem; font-weight: 400; color: var(--text-mute); }
+.mp-cab-dados { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .84rem; margin-top: 4px; }
+.mp-cab-dados small { color: var(--text-mute); }
+.mp-cab-alerta { margin-top: 6px; padding: 5px 8px; border-radius: 6px; background: #fdecea; color: #8a1c12; font-size: .84rem; }
+.mp-cab-info { margin-top: 6px; font-size: .84rem; }
+.mp-cab-bloqueio { margin-top: 6px; padding: 5px 8px; border-radius: 6px; background: #fff4e5; color: #7a4b12; font-size: .84rem; }
+.mp-trocar { position: absolute; top: 10px; right: 10px; }
+.mp-abas { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+.mp-aba { border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 4px 12px; font: inherit; font-size: .82rem; cursor: pointer; color: var(--text); }
+.mp-aba.ativa { background: var(--primary); color: #fff; border-color: var(--primary); }
+.mp-acoes { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; }
+.mp-acao { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); cursor: pointer; font: inherit; font-size: .84rem; color: var(--text); }
+.mp-acao:hover { border-color: var(--primary); background: var(--primary-soft); }
+.mp-acao-ativa { border-color: #e0a14a; background: #fff4e5; }
+.mp-acao-ic { font-size: 1.6rem; line-height: 1; }
+.mp-painel > .module { display: none; }
+.mp-painel > .module.mp-visivel { display: block; }
+.mp-painel > .module .container { padding: 0; max-width: none; }
+.mp-lista { list-style: none; margin: 0; padding: 0; }
+.mp-lista li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid var(--border); font-size: .86rem; }
+.mp-vazio { color: var(--text-mute); font-size: .86rem; }
+.mp-tempo-filtros { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.mp-tempo-lista { list-style: none; margin: 0; padding: 0 0 0 4px; border-left: 2px solid var(--border); }
+.mp-tempo-item { display: flex; gap: 8px; padding: 6px 6px 6px 10px; margin-left: -1px; cursor: pointer; border-radius: 0 8px 8px 0; font-size: .82rem; }
+.mp-tempo-item:hover { background: var(--primary-soft); }
+.mp-tempo-ic { font-size: 1rem; }
+.mp-tempo-det { color: var(--text-mute); font-size: .78rem; }
+.mp-tempo-estado { font-size: .7rem; padding: 1px 6px; border-radius: 999px; background: var(--surface-alt); color: var(--text-soft); }
+.mp-tempo-estado.aberto { background: #fff4e5; color: #7a4b12; }
+.mp-bl-linha { display: grid; gap: 4px; padding: 8px 0; border-top: 1px solid var(--border); }
+.mp-bl-linha small { color: var(--text-mute); font-size: .76rem; }
+@media (max-width: 900px) {
+  .mp-pagina { grid-template-columns: 1fr; }
+  .mp-lateral { position: static; max-height: none; }
+  .mp-cab-nome { padding-right: 0; }
+  .mp-trocar { position: static; margin-top: 8px; }
+}
 .dash-fontes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 12px; font-size: .82rem; }
 .dash-fontes-rot { font-weight: 700; color: var(--text-soft); }
 .dash-fonte { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
@@ -4884,6 +4934,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
   <nav class="sidebar-nav" id="sidebar-nav">
     <a class="nav-item" data-module="dashboard"  href="#dashboard"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17l5-6 4 4 7-9"></path><path d="M4 21h16"></path></svg></span><span class="nav-label">Dashboard</span></a>
     <a class="nav-item" data-module="pacientes"  href="#pacientes"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4 21c0-4 3.5-6 8-6s8 2 8 6"></path></svg></span><span class="nav-label">Pacientes</span></a>
+    <a class="nav-item nav-sub" data-module="meupaciente" href="#meupaciente"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"></circle><path d="M2.5 20c0-3.6 2.9-5.5 6.5-5.5s6.5 1.9 6.5 5.5"></path><path d="M16 4.5h5M16 8.5h5M18 12.5h3"></path></svg></span><span class="nav-label">Meu paciente</span></a>
     <a class="nav-item" data-module="agenda"     href="#agenda"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="3"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="16" y1="2" x2="16" y2="6"></line></svg></span><span class="nav-label">Agenda</span></a>
     <a class="nav-item" data-module="consulta"   href="#consulta"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3v6a5 5 0 0 0 10 0V3"></path><path d="M10 14v2a5 5 0 0 0 10 0v-1"></path><circle cx="20" cy="12" r="2"></circle></svg></span><span class="nav-label">Consulta / Dor</span></a>
     <a class="nav-item" data-module="pre"        href="#pre"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="3"></rect><line x1="9" y1="8" x2="15" y2="8"></line><line x1="9" y1="12" x2="15" y2="12"></line><line x1="9" y1="16" x2="13" y2="16"></line></svg></span><span class="nav-label">Pré-anestésica</span></a>
@@ -4928,7 +4979,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-01c</b><br>
+    v7.1 · build <b id="build-tag">2026-12-02a</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -5213,7 +5264,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
           <div class="field col-3 required"><label>Data da avaliação <span class="req">*</span></label><input type="date" name="data" data-required></div>
           <div class="field col-3"><label>Senha / Autorização do plano</label><input type="text" name="senha" placeholder="Senha do convênio"></div>
           <div class="field col-3"><label>Prontuário</label><input type="text" name="prontuario" title="Número fixo do paciente no hospital/clínica — vem do cadastro"></div>
-          <div class="field col-3"><label>Registro (atendimento)</label><input type="text" name="registro_atendimento" title="Número deste atendimento ou internação — muda a cada atendimento"></div>
+          <div class="field col-3"><label>Registro</label><input type="text" name="registro_atendimento" title="Número de registro do paciente no hospital/clínica — vem do cadastro"></div>
           <div class="field col-3"><label>Data de nascimento</label><input type="date" name="nasc" oninput="pre.calcIdade()"></div>
           <div class="field col-3"><label>CPF</label><input type="text" name="cpf" inputmode="numeric" autocomplete="off"></div>
           <div class="field col-2"><label>Idade</label><input type="text" name="idade"></div>
@@ -5702,7 +5753,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
           <div class="field col-3 required"><label>Data <span class="req">*</span></label><input type="date" name="data" data-required></div>
           <div class="field col-3"><label>Senha / Autorização do plano</label><input type="text" name="senha" placeholder="Senha do convênio"></div>
           <div class="field col-3"><label>Prontuário</label><input type="text" name="prontuario" title="Número fixo do paciente no hospital/clínica — vem do cadastro"></div>
-          <div class="field col-3"><label>Registro (atendimento)</label><input type="text" name="registro_atendimento" title="Número deste atendimento ou internação — muda a cada atendimento"></div>
+          <div class="field col-3"><label>Registro</label><input type="text" name="registro_atendimento" title="Número de registro do paciente no hospital/clínica — vem do cadastro"></div>
           <div class="field col-3"><label>Idade</label><input type="text" name="idade"></div>
           <div class="field col-3"><label>Sexo</label>
             <select name="sexo"><option value="">—</option><option>Masculino</option><option>Feminino</option><option>Outro</option></select>
@@ -6063,11 +6114,10 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
           <div class="field col-2"><label>Peso (kg)</label><input type="number" name="paciente_peso" step="0.1" min="0" oninput="anestesia.calc.imc()"></div>
           <div class="field col-2"><label>Altura (cm)</label><input type="number" name="paciente_altura" step="0.1" min="0" oninput="anestesia.calc.imc()"></div>
           <div class="field col-2"><label>IMC</label><input type="text" name="paciente_imc" readonly></div>
-          <!-- PRONTUÁRIO é do paciente (fixo, vem do cadastro); REGISTRO é deste
-               atendimento (internação/atendimento do dia) — não vai ao cadastro
-               nem é herdado de atendimento anterior -->
+          <!-- PRONTUÁRIO e REGISTRO: dois números do paciente no hospital/clínica,
+               separados; os dois vêm do cadastro e voltam a ele -->
           <div class="field col-3"><label>Prontuário</label><input type="text" name="paciente_prontuario" title="Número fixo do paciente no hospital/clínica — vem do cadastro"></div>
-          <div class="field col-3"><label>Registro (atendimento)</label><input type="text" name="paciente_registro_atend" title="Número deste atendimento ou internação — muda a cada atendimento"></div>
+          <div class="field col-3"><label>Registro</label><input type="text" name="paciente_registro_atend" title="Número de registro do paciente no hospital/clínica — vem do cadastro"></div>
           <div class="field col-3"><label>Nome da mãe</label><input type="text" name="paciente_mae"></div>
           <div class="field col-3"><label>Convênio</label>
             <input type="text" name="paciente_convenio" autocomplete="off" placeholder="Particular, Unimed…">
@@ -9741,6 +9791,37 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
 <!-- ===========================================================================
      MÓDULO 8 — PACIENTES
 =========================================================================== -->
+<!-- ===========================================================================
+     MEU PACIENTE — tudo de um paciente num lugar só (src/ui/meu-paciente.js)
+=========================================================================== -->
+<div class="module" id="module-meupaciente" data-module="meupaciente">
+  <div class="container">
+    <div class="page-title"><h1>Meu paciente</h1><span class="subtitle">Escolha o paciente: tudo o que dá para fazer com ele, e a linha do tempo, numa página só</span></div>
+    <div id="mp-escolha" class="card no-collapse">
+      <div class="card-body">
+        <label for="mp-busca" style="font-weight:600;font-size:.86rem">Paciente</label>
+        <div class="mp-busca-wrap">
+          <input type="text" id="mp-busca" autocomplete="off" placeholder="Nome, nome anterior, nº de cadastro (P-…), CPF ou carteirinha">
+          <div id="mp-sugestoes" class="mp-sugestoes" style="display:none"></div>
+        </div>
+        <p style="font-size:.78rem;color:var(--text-mute);margin:6px 0 0">Não achou? Digite o nome e use <b>➕ Cadastrar novo paciente</b>.</p>
+      </div>
+    </div>
+    <div id="mp-pagina" class="mp-pagina" style="display:none">
+      <div class="mp-principal">
+        <div id="mp-cabecalho" class="mp-cabecalho"></div>
+        <div id="mp-abas" class="mp-abas"></div>
+        <div id="mp-acoes" class="mp-acoes"></div>
+        <div id="mp-painel" class="mp-painel" style="display:none"></div>
+      </div>
+      <aside class="mp-lateral">
+        <h3 class="mp-lateral-tit">🕒 Linha do tempo</h3>
+        <div id="mp-tempo"></div>
+      </aside>
+    </div>
+  </div>
+</div>
+
 <div class="module" id="module-pacientes" data-module="pacientes">
   <div class="action-bar">
     <button class="btn btn-sm" id="btn-expandir-pacientes" onclick="ui.alternarTodos('pacientes')" title="Expandir ou recolher todos os campos">⊕ Expandir tudo</button>
@@ -9780,7 +9861,8 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
               <input type="text" name="plano" id="paciente-plano-input" placeholder="Digite ou selecione" autocomplete="off">
             </div>
             <div class="field col-3"><label>Carteirinha</label><input type="text" name="carteirinha"></div>
-          <div class="field col-3"><label>Prontuário / Registro</label><input type="text" name="prontuario"></div>
+          <div class="field col-3"><label>Prontuário</label><input type="text" name="prontuario" title="Número do prontuário do paciente no hospital/clínica"></div>
+          <div class="field col-3"><label>Registro</label><input type="text" name="registro_atendimento" title="Número de registro do paciente no hospital/clínica — vem preenchido nas fichas"></div>
             <!-- FILIAÇÃO E RESPONSÁVEL — cadastrados uma vez, usados sempre.
                  Quem acompanha a consulta é quase sempre quem já está aqui: a
                  mãe, o pai, o responsável. Digitar o nome de novo a cada
@@ -10218,6 +10300,8 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
             <option value="30">30 minutos</option>
             <option value="60">1 hora</option>
             <option value="120">2 horas</option>
+            <option value="240">4 horas</option>
+            <option value="360">6 horas</option>
           </select>
           <button type="button" class="btn btn-sm" onclick="auth.bloquearAgora()" title="Sair e pedir a senha imediatamente">🔒 Bloquear agora</button>
         </div>
@@ -11310,6 +11394,7 @@ const armazenamento = {
         if (!p.nascimento && rep.nascimento) p.nascimento = rep.nascimento;
         if (!p.sexo && rep.sexo) p.sexo = rep.sexo;
         if (!p.prontuario && rep.prontuario) p.prontuario = rep.prontuario;
+        if (!p.registro_atendimento && rep.registro_atendimento) p.registro_atendimento = rep.registro_atendimento;
         mudou = true; consertados++;
       });
       if (mudou) store.setList('pacientes', lst);
@@ -16967,6 +17052,7 @@ const ui = {
       if (state.dirty && state.currentModule === 'anestesia' && modName !== state.currentModule) {
         if (!confirm('Há alterações não salvas na Ficha de Anestesia. Sair mesmo assim?')) return;
       }
+      try { if (typeof meuPaciente !== 'undefined') meuPaciente._aoNavegar(modName); } catch (e) {}
       document.querySelectorAll('.module').forEach(m => m.classList.remove('active'));
       const target = document.getElementById('module-' + modName);
       if (!target) { ui.navegar('dashboard'); return; }
@@ -16982,6 +17068,7 @@ const ui = {
       }
       document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.module === modName));
       state.currentModule = modName;
+      try { if (typeof meuPaciente !== 'undefined') meuPaciente._depoisDeNavegar(modName); } catch (e) {}
 
       /* O endereço (#hash) é o que a barra inferior, a faixa do paciente e o
          painel leem para saber onde estamos. Muitos atalhos chamam navegar()
@@ -17019,7 +17106,7 @@ const ui = {
         financeiro: 'Financeiro', agenda: 'Agenda',
         orcamento: 'Orçamentos',
         doses: 'Doses & Infusões',
-        pacientes: 'Pacientes', ajustes: 'Ajustes',
+        pacientes: 'Pacientes', ajustes: 'Ajustes', meupaciente: 'Meu paciente',
         programador: 'Programador'
       };
       const bc = document.getElementById('breadcrumb-current');
@@ -17043,6 +17130,7 @@ const ui = {
         else if (modName === 'orcamento') { setTimeout(() => { try { orcamento.init(); } catch (e) { console.error('orcamento.init', e); } }, 60); }
         else if (modName === 'doses') { setTimeout(() => { try { doses.init(); } catch (e) { console.error('doses.init', e); } }, 60); }
         else if (modName === 'programador') { setTimeout(() => { try { programador.render(); } catch (e) { console.error('programador.render', e); } }, 60); }
+        else if (modName === 'meupaciente') { setTimeout(() => { try { meuPaciente.render(); } catch (e) { console.error('meuPaciente.render', e); } }, 30); }
       } catch (e) {
         console.error('Erro ao renderizar módulo ' + modName + ':', e);
       }
@@ -18762,6 +18850,8 @@ const pre = {
   /* salvar(): por padrão grava os dados (segurança contra perda), SEM gerar
      financeiro nem disparar efeitos de conclusão. finalizar()=salvar + commit. */
   salvar(opts = {}) {
+    /* paciente com edição bloqueada (Meu paciente → 🔒): só ver e imprimir; correção de finalizado segue por retificação */
+    if (typeof meuPaciente !== 'undefined' && meuPaciente.guardaEdicao('pre')) return;
     const finalizar = opts.finalizar === true;
     if (!utils.validar(pre.formId)) { toast('Preencha os campos obrigatórios', 'warn'); return; }
     const data = utils.formData(pre.formId);
@@ -19647,6 +19737,8 @@ const consulta = {
     toast('Nova consulta iniciada');
   },
   salvar(opts = {}) {
+    /* paciente com edição bloqueada (Meu paciente → 🔒): só ver e imprimir; correção de finalizado segue por retificação */
+    if (typeof meuPaciente !== 'undefined' && meuPaciente.guardaEdicao('consulta')) return;
     const finalizar = opts.finalizar === true;
     if (!utils.validar(consulta.formId)) { toast('Preencha os campos obrigatórios', 'warn'); return; }
     const data = utils.formData(consulta.formId);
@@ -20012,6 +20104,8 @@ const recuperacao = {
     toast('Nova ficha de recuperação iniciada');
   },
   salvar(opts = {}) {
+    /* paciente com edição bloqueada (Meu paciente → 🔒): só ver e imprimir; correção de finalizado segue por retificação */
+    if (typeof meuPaciente !== 'undefined' && meuPaciente.guardaEdicao('recuperacao')) return;
     const finalizar = opts.finalizar === true;
     if (!utils.validar(recuperacao.formId)) { toast('Preencha os campos obrigatórios', 'warn'); return; }
     const data = utils.formData(recuperacao.formId);
@@ -20798,6 +20892,8 @@ const termo = {
     }
   },
   salvar(opts = {}) {
+    /* paciente com edição bloqueada (Meu paciente → 🔒): só ver e imprimir; correção de finalizado segue por retificação */
+    if (typeof meuPaciente !== 'undefined' && meuPaciente.guardaEdicao('termo')) return;
     const finalizar = opts.finalizar === true;
     if (!utils.validar(termo.formId)) { toast('Preencha os campos obrigatórios', 'warn'); return; }
     const data = utils.formData(termo.formId);
@@ -21475,6 +21571,8 @@ const prescricao = {
     }
   },
   salvar(opts = {}) {
+    /* paciente com edição bloqueada (Meu paciente → 🔒): só ver e imprimir; correção de finalizado segue por retificação */
+    if (typeof meuPaciente !== 'undefined' && meuPaciente.guardaEdicao('prescricao')) return;
     const finalizar = opts.finalizar === true;
     if (!utils.validar(prescricao.formId)) { toast('Preencha os campos obrigatórios', 'warn'); return; }
     const data = utils.formData(prescricao.formId);
@@ -29724,6 +29822,8 @@ const documentos = {
     toast('Novo documento iniciado');
   },
   salvar(opts = {}) {
+    /* paciente com edição bloqueada (Meu paciente → 🔒): só ver e imprimir; correção de finalizado segue por retificação */
+    if (typeof meuPaciente !== 'undefined' && meuPaciente.guardaEdicao('documentos')) return;
     const f = document.getElementById('form-documentos');
     if (!utils.validar('form-documentos')) { toast('Informe o nome do paciente', 'warn'); return; }
     const data = documentos._dados();
@@ -43152,6 +43252,8 @@ const anestesia = {
     toast('Nova ficha iniciada');
   },
   salvar(opts = {}) {
+    /* paciente com edição bloqueada (Meu paciente → 🔒): só ver e imprimir; correção de finalizado segue por retificação */
+    if (typeof meuPaciente !== 'undefined' && meuPaciente.guardaEdicao('anestesia')) return;
     const finalizar = opts.finalizar === true;
     if (!utils.validar('form-anestesia')) {
       toast('Preencha os campos obrigatórios destacados', 'warn');
@@ -55231,6 +55333,13 @@ const agenda = {
     const data = utils.formData(agenda.formId);
     if (data.id) data._id = data.id;
     delete data.id;
+    /* paciente com agendamento bloqueado (Meu paciente → 🔒): compromisso
+       NOVO não entra; editar um que já existe continua possível */
+    try {
+      if (!data._id && typeof meuPaciente !== 'undefined' && meuPaciente.bloqueado(data.paciente, 'agenda')) {
+        meuPaciente._avisoBloqueio(data.paciente, 'agenda'); return;
+      }
+    } catch (e) {}
     if (data.tipo !== 'Consulta') data.modalidade = '';
     const saved = store.save('agenda', data);
     store.notificarNuvem(saved, 'Compromisso');
@@ -55649,7 +55758,7 @@ const agenda = {
      paciente, nunca o que é próprio daquele atendimento (data, conclusão,
      assinatura). Só preenche o que está vazio. */
   _CAMPOS_FONTE: ['cpf', 'rg', 'nascimento', 'nasc', 'sexo', 'peso', 'altura', 'telefone', 'endereco', 'convenio', 'plano',
-    'carteirinha', 'matricula', 'prontuario', 'comorbidades', 'alergias', 'medicacoes', 'cirurgias_previas',
+    'carteirinha', 'matricula', 'prontuario', 'registro_atendimento', 'comorbidades', 'alergias', 'medicacoes', 'cirurgias_previas',
     'antecedentes', 'exames_compl', 'acompanhantes'],
   _planoDaFonte(mod, d) {
     const p = Object.assign({}, d);
@@ -55672,7 +55781,7 @@ const agenda = {
     const src = agenda._planoDaFonte(fonteMod, fonteDoc);
     const alias = destino === 'anestesia'
       ? { paciente_nasc: 'nascimento', paciente_sexo: 'sexo', paciente_peso: 'peso', paciente_altura: 'altura', paciente_convenio: 'convenio',
-          paciente_prontuario: 'prontuario', pre_comorbidades: 'comorbidades', pre_alergias: 'alergias', pre_medicacoes: 'medicacoes', pre_exames: 'exames_compl' }
+          paciente_prontuario: 'prontuario', paciente_registro_atend: 'registro_atendimento', pre_comorbidades: 'comorbidades', pre_alergias: 'alergias', pre_medicacoes: 'medicacoes', pre_exames: 'exames_compl' }
       : null;
     let n = 0;
     const origem = heranca.origemDe(fonteMod, fonteDoc);
@@ -55904,6 +56013,7 @@ const agenda = {
   </div>
 </div>
 <script src="src/finance/extrato-conciliacao.js"></script>
+<script src="src/ui/meu-paciente.js"></script>
 <script src="src/ui/global-command-search.js"></script>
 </body>
 </html>

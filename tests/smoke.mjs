@@ -26596,6 +26596,87 @@ await test('Pacote 01/12: ACM nos fluidos, "revisei tudo", pagamento num campo s
   await page.close();
 });
 
+await test('Meu paciente: busca, ícones abrindo o módulo de verdade dentro da página, linha do tempo e bloqueios', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const espera = ms => new Promise(res => setTimeout(res, ms));
+    const out = {};
+    window.confirm = () => true;
+    ['pre', 'consulta', 'anestesia', 'financeiro', 'agenda'].forEach(m => store.setList(m, []));
+    const p = store.save('pacientes', { nome: 'Paciente Meu Teste', nomesAnteriores: ['Paciente Antigo Teste'], plano: 'Unimed', cpf: '00000000191', prontuario: 'PR-1', registro_atendimento: 'RG-2' });
+    store.save('pre', { nome: 'Paciente Meu Teste', data: '2026-03-01', cirurgia: 'Colecistectomia', _finalizado: true });
+    store.save('consulta', { nome: 'Paciente Antigo Teste', data: '2026-02-01', tipo_atendimento: 'consulta_dor' });
+    store.save('financeiro', { paciente: 'Paciente Meu Teste', data_proc: '2026-03-02', procedimento: 'Colono', status: 'pendente', valor_previsto: 100 });
+    store.save('pre', { nome: 'Outra Pessoa Teste', data: '2026-03-01' });
+    ui.navegar('meupaciente'); await espera(200);
+    out.menu = !!document.querySelector('.nav-item[data-module="meupaciente"]') && document.getElementById('module-meupaciente').classList.contains('active');
+    /* busca por nome anterior e por CPF */
+    out.busca = meuPaciente.buscar('Antigo Teste').some(x => x._id === p._id) && meuPaciente.buscar('00000000191').some(x => x._id === p._id);
+    const inp = document.getElementById('mp-busca');
+    inp.value = 'Meu Teste'; inp.dispatchEvent(new Event('input', { bubbles: true }));
+    out.sugere = !!document.querySelector('#mp-sugestoes [data-mp-pac]') && !!document.querySelector('#mp-sugestoes [data-mp-novo]');
+    document.querySelector('#mp-sugestoes [data-mp-pac]').click();
+    await espera(50);
+    out.cabecalho = /Paciente Meu Teste/.test(document.getElementById('mp-cabecalho').textContent) && /PR-1/.test(document.getElementById('mp-cabecalho').textContent) && /RG-2/.test(document.getElementById('mp-cabecalho').textContent);
+    out.icones = document.querySelectorAll('#mp-acoes [data-mp-acao]').length === 15;
+    const tempo = document.getElementById('mp-tempo').textContent;
+    out.tempo = /Pré-anestésica/.test(tempo) && /Dor/.test(tempo) && /Financeiro/.test(tempo) && meuPaciente.eventos().length === 3;
+    /* ícone Pré → lista com "Novo"; "Novo" abre o formulário de verdade aqui dentro, com o paciente */
+    meuPaciente.acao('pre');
+    out.listaPre = /Novo/.test(document.getElementById('mp-painel').textContent);
+    meuPaciente.novoDoc('pre'); await espera(250);
+    const modPre = document.getElementById('module-pre');
+    out.embutido = modPre.parentNode.id === 'mp-painel' && document.getElementById('module-meupaciente').classList.contains('active') &&
+      state.currentModule === 'pre' && document.querySelector('#form-pre [name="nome"]').value === 'Paciente Meu Teste';
+    out.aba = !!document.querySelector('#mp-abas [data-mp-aba="pre"]');
+    /* sair pelo menu devolve o módulo ao lugar dele */
+    ui.navegar('dashboard'); await espera(100);
+    out.devolveu = modPre.parentNode.id !== 'mp-painel' && !document.getElementById('module-meupaciente').classList.contains('active');
+    /* bloqueios: agenda, alerta, edição */
+    ui.navegar('meupaciente'); await espera(150);
+    meuPaciente.escolher(p._id);
+    meuPaciente.abrirBloqueio();
+    document.querySelector('[data-mp-bl="agenda"]').checked = true;
+    document.querySelector('[data-mp-bl-motivo="agenda"]').value = 'Inadimplente teste';
+    document.querySelector('[data-mp-bl="edicao"]').checked = true;
+    document.querySelector('[data-mp-bl-motivo="edicao"]').value = 'Auditoria teste';
+    document.querySelector('[data-mp-bl="alerta"]').checked = true;
+    document.querySelector('[data-mp-bl-motivo="alerta"]').value = 'Alergia grave teste';
+    meuPaciente.salvarBloqueio();
+    const salvo = store.getById('pacientes', p._id);
+    out.gravou = salvo.bloqueios.agenda.ativo && salvo.bloqueios.edicao.motivo === 'Auditoria teste' && salvo.bloqueios.historico.length === 3;
+    /* agenda recusa compromisso novo */
+    ui.navegar('agenda'); await espera(150);
+    agenda.editar(null);
+    const fa = document.getElementById('form-agenda');
+    const set = (n, v) => { const el = fa.querySelector('[name="' + n + '"]'); if (el) el.value = v; };
+    set('paciente', 'Paciente Meu Teste'); set('data', '2026-12-10'); set('hora', '08:00'); set('tipo', 'Cirurgia');
+    const antes = store.list('agenda').length;
+    agenda.salvar();
+    out.agendaBloqueada = store.list('agenda').length === antes;
+    try { agenda.cancelar(); } catch (e) {}
+    /* edição bloqueada: pré nova do paciente não salva */
+    ui.navegar('pre'); await espera(150);
+    pre._zerar();
+    document.querySelector('#form-pre [name="nome"]').value = 'Paciente Meu Teste';
+    const nPre = store.list('pre').length;
+    pre.salvar();
+    out.edicaoBloqueada = store.list('pre').length === nPre;
+    /* alerta ao abrir */
+    meuPaciente._alertados.clear();
+    out.alerta = meuPaciente.alertar('Paciente Meu Teste', 'consulta') === true && /Alergia grave teste/.test(document.body.textContent);
+    try { modal.close(); } catch (e) {}
+    /* outro paciente não é afetado */
+    out.outroLivre = !meuPaciente.bloqueado('Outra Pessoa Teste', 'agenda');
+    ['pre', 'consulta', 'financeiro', 'agenda', 'pacientes'].forEach(m => store.setList(m, []));
+    return out;
+  });
+  assert(r.menu && r.busca && r.sugere && r.cabecalho && r.icones && r.tempo, 'página do paciente: ' + JSON.stringify(r));
+  assert(r.listaPre && r.embutido && r.aba && r.devolveu, 'módulo de verdade dentro da página: ' + JSON.stringify(r));
+  assert(r.gravou && r.agendaBloqueada && r.edicaoBloqueada && r.alerta && r.outroLivre, 'bloqueios: ' + JSON.stringify(r));
+  await page.close();
+});
+
 await browser.close();
 
 /* Resumo */

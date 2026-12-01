@@ -34,6 +34,7 @@ export const publicAssets = Object.freeze([
   'src/print/print-shell.js',
   'src/ui/meu-dia.js',
   'src/finance/extrato-conciliacao.js',
+  'src/ui/meu-paciente.js',
   'src/ui/dashboard.js',
   'src/ui/agenda-view.js',
   'src/print/print-meta.js',

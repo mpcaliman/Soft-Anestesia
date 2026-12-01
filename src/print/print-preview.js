@@ -1885,7 +1885,7 @@ ${TAG_CLOSE_HTML}`;
           ${printPreview._field('Data avaliação', utils.formatarData(d.data))}
           ${printPreview._field('Senha / Autorização', d.senha)}
           ${printPreview._field('Prontuário', d.prontuario)}
-          ${printPreview._field('Registro (atendimento)', d.registro_atendimento)}
+          ${printPreview._field('Registro', d.registro_atendimento)}
           ${printPreview._field('CPF', d.cpf)}
           ${printPreview._field('Convênio', d.convenio)}
         </div>
@@ -2102,7 +2102,7 @@ ${TAG_CLOSE_HTML}`;
           ${printPreview._field('Data', utils.formatarData(d.data))}
           ${printPreview._field('Senha / Autorização', d.senha)}
           ${printPreview._field('Prontuário', d.prontuario)}
-          ${printPreview._field('Registro (atendimento)', d.registro_atendimento)}
+          ${printPreview._field('Registro', d.registro_atendimento)}
         </div>
       `) +
       printPreview._section('Anamnese', `
@@ -2165,7 +2165,7 @@ ${TAG_CLOSE_HTML}`;
         ${printPreview._field('Altura', p.altura ? printPreview._alturaCm(p.altura) + ' cm' : '')}
         ${printPreview._field('IMC', p.imc)}
         ${printPreview._field('Prontuário', p.prontuario)}
-        ${printPreview._field('Registro (atendimento)', p.registro_atendimento)}
+        ${printPreview._field('Registro', p.registro_atendimento)}
         ${printPreview._field('Convênio', p.convenio)}
         ${printPreview._field('Carteirinha', p.carteirinha)}
         ${printPreview._field('CPF', p.cpf)}
