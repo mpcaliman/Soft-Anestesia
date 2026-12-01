@@ -1884,6 +1884,8 @@ ${TAG_CLOSE_HTML}`;
           ${printPreview._field('Sexo', d.sexo)}
           ${printPreview._field('Data avaliação', utils.formatarData(d.data))}
           ${printPreview._field('Senha / Autorização', d.senha)}
+          ${printPreview._field('Prontuário', d.prontuario)}
+          ${printPreview._field('Registro (atendimento)', d.registro_atendimento)}
           ${printPreview._field('CPF', d.cpf)}
           ${printPreview._field('Convênio', d.convenio)}
         </div>
@@ -2099,6 +2101,8 @@ ${TAG_CLOSE_HTML}`;
           ${printPreview._field('Local', d.local)}
           ${printPreview._field('Data', utils.formatarData(d.data))}
           ${printPreview._field('Senha / Autorização', d.senha)}
+          ${printPreview._field('Prontuário', d.prontuario)}
+          ${printPreview._field('Registro (atendimento)', d.registro_atendimento)}
         </div>
       `) +
       printPreview._section('Anamnese', `
@@ -2161,6 +2165,7 @@ ${TAG_CLOSE_HTML}`;
         ${printPreview._field('Altura', p.altura ? printPreview._alturaCm(p.altura) + ' cm' : '')}
         ${printPreview._field('IMC', p.imc)}
         ${printPreview._field('Prontuário', p.prontuario)}
+        ${printPreview._field('Registro (atendimento)', p.registro_atendimento)}
         ${printPreview._field('Convênio', p.convenio)}
         ${printPreview._field('Carteirinha', p.carteirinha)}
         ${printPreview._field('CPF', p.cpf)}
@@ -2263,6 +2268,7 @@ ${TAG_CLOSE_HTML}`;
         ${printPreview._field('Calibre', bl.calibre)}
         ${printPreview._field('Tentativas', bl.tentativas)}
         ${printPreview._field('Punção', bl.puncao)}
+        ${printPreview._field('Abordagem', bl.abordagem)}
         ${printPreview._field('Refluxo de líquor', bl.liquor)}
       </div>`;
       /* Medicações do bloqueio */
@@ -2670,7 +2676,7 @@ ${TAG_CLOSE_HTML}`;
             <tr>
               <td>${utils.escapeHTML(h.hora || '')}</td>
               <td>${utils.escapeHTML(h.tipo || '')}</td>
-              <td>${h.volume ? utils.escapeHTML(h.volume) + ' mL' : ''}</td>
+              <td>${h.volume ? utils.escapeHTML(h.volume) + ' mL' : ''}${h.unidadeVel === 'ACM' ? ' · ACM' : ''}</td>
               <td>${utils.escapeHTML(h.via || '')}</td>
               <td>${utils.escapeHTML(h.observacao || '')}</td>
             </tr>
