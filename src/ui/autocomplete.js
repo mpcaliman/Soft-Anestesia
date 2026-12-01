@@ -200,7 +200,7 @@ const autocomplete = {
           data: { nome, sexo: pac.sexo, nascimento: pac.nascimento || pac.nasc,
                   cpf: pac.cpf,
                   plano: pac.convenio || pac.plano, carteirinha: pac.carteirinha,
-                  prontuario: pac.prontuario, _semCadastro: true,
+                  prontuario: pac.prontuario, registro_atendimento: pac.registro_atendimento, _semCadastro: true,
                   _patientKey: identityKey, _patientRef: patientRef }
         });
       });
@@ -251,6 +251,7 @@ const autocomplete = {
     ['cpf', ['cpf', 'paciente_cpf']],
     ['rg', ['rg', 'paciente_rg']],
     ['prontuario', ['prontuario', 'paciente_prontuario']],
+    ['registro_atendimento', ['registro_atendimento', 'paciente_registro_atend']],
     ['convenio', ['convenio', 'paciente_convenio', 'plano']],
     ['carteirinha', ['carteirinha', 'paciente_carteirinha', 'matricula']],
     ['telefone', ['telefone', 'paciente_telefone', 'celular']],

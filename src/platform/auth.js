@@ -289,6 +289,10 @@ const auth = {
   },
 
   podeAcessar(modKey) {
+    /* "Meu paciente" é um caminho para os módulos que a pessoa já tem: vale
+       o mesmo acesso do cadastro de pacientes (cada módulo aberto ali dentro
+       continua conferindo a própria permissão) */
+    if (modKey === 'meupaciente') return auth.podeAcessar('pacientes');
     /* aba do PROGRAMADOR: só a conta do programador (nem outros admins) */
     if (modKey === 'programador') {
       try { return typeof programador !== 'undefined' && programador.souProgramador(); }
@@ -1091,7 +1095,8 @@ const auth = {
      ter 2 horas sem afrouxar o computador da recepção. O desligar continua
      fora: tela de consultório sem trava mostra prontuário de paciente a quem
      passar, e isso não é dado de quem escolhe. */
-  TEMPOS: [2, 5, 10, 15, 30, 60, 120],
+  /* 4 e 6 horas a pedido dele (plantão longo, aparelho pessoal) */
+  TEMPOS: [2, 5, 10, 15, 30, 60, 120, 240, 360],
   _timeoutMin() {
     const v = parseInt(localStorage.getItem(auth.TIMEOUT_KEY), 10);
     return auth.TEMPOS.indexOf(v) >= 0 ? v : 5;

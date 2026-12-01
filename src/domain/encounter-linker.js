@@ -1533,6 +1533,8 @@ const linker = {
      fonte mais recente que tenha aquele dado (não de um único registro).
      Não sobrescreve campos que já tenham valor. */
   autoPreencherDadosPaciente(nome, modAtual, opts = {}) {
+    /* paciente com alerta (Meu paciente → 🔒): avisa ao abrir */
+    try { if (typeof meuPaciente !== 'undefined') meuPaciente.alertar(opts.patient || nome, modAtual); } catch (e) {}
     if (!nome || !modAtual) return;
     const alvo = linker._normNome(nome);
     if (alvo.length < 3) return;
@@ -1777,7 +1779,7 @@ const linker = {
     return {
       nome: p.nome, nascimento: p.nascimento, idade: p.idade, sexo: p.sexo,
       peso: p.peso, altura: p.altura, imc: p.imc, cpf: p.cpf, rg: p.rg,
-      prontuario: p.prontuario, endereco: p.endereco,
+      prontuario: p.prontuario, registro_atendimento: p.registro_atendimento, endereco: p.endereco,
       convenio: p.convenio || p.plano, plano: p.plano || p.convenio,
       matricula: p.matricula || p.carteirinha, carteirinha: p.carteirinha || p.matricula,
       telefone: p.telefone, email: p.email,
@@ -1815,7 +1817,7 @@ const linker = {
     Object.assign(o, {
       nome: src.nome, nascimento: src.nascimento || src.nasc, idade: src.idade,
       sexo: src.sexo, peso: src.peso, altura: src.altura, imc: src.imc,
-      cpf: src.cpf, rg: src.rg, prontuario: src.prontuario, endereco: src.endereco,
+      cpf: src.cpf, rg: src.rg, prontuario: src.prontuario, registro_atendimento: src.registro_atendimento, endereco: src.endereco,
       convenio: src.convenio, plano: src.plano,
       matricula: src.matricula, carteirinha: src.carteirinha,
       telefone: src.telefone, email: src.email,
@@ -1830,7 +1832,7 @@ const linker = {
       return {
         nome: 'paciente_nome', nascimento: 'paciente_nasc', idade: 'paciente_idade',
         sexo: 'paciente_sexo', peso: 'paciente_peso', altura: 'paciente_altura',
-        cpf: 'paciente_cpf', prontuario: 'paciente_prontuario',
+        cpf: 'paciente_cpf', prontuario: 'paciente_prontuario', registro_atendimento: 'paciente_registro_atend',
         /* o cadastro chama de `plano`; a ficha, de `paciente_convenio` — e
            `paciente_plano` nunca existiu no formulário */
         convenio: 'paciente_convenio', plano: ['paciente_convenio', 'paciente_plano'], matricula: 'paciente_matricula',
@@ -1863,7 +1865,7 @@ const linker = {
       /* `prescricao` e `documentos` chamam o campo de `documento`; `pre` e
          `consulta` chamam de `cpf`. Aceitar os dois apelidos é o que faz o
          dado do cadastro chegar nos três. */
-      cpf: ['cpf', 'documento'], prontuario: 'prontuario',
+      cpf: ['cpf', 'documento'], prontuario: 'prontuario', registro_atendimento: 'registro_atendimento',
       convenio: 'convenio', plano: ['convenio', 'plano'], matricula: 'matricula',
       carteirinha: 'carteirinha',
       acomodacao: ['acomodacao', 'origem'],
@@ -1990,8 +1992,8 @@ const linker = {
     setSe('paciente_convenio', pre.convenio);
     setSe('paciente_senha', pre.senha);
     setSe('paciente_prontuario', pre.prontuario);
-    /* o registro é do ATENDIMENTO: só atravessa quando a pré é do mesmo caso */
-    if (pre._caseId && opts.caseId && pre._caseId === opts.caseId) setSe('paciente_registro_atend', pre.registro_atendimento);
+    /* registro do paciente no hospital: fixo, atravessa como o prontuário */
+    setSe('paciente_registro_atend', pre.registro_atendimento);
     setSe('cirurgiao', pre.cirurgiao);
     setSe('local_hospital', pre.hospital || pre.local);
     /* A CIRURGIA VEM DA PRÉ — e era justamente o campo que não vinha. O
