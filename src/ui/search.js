@@ -41,13 +41,22 @@ const historico = {
     const mods = mod === 'emitidos' ? historico.MODS_EMITIDOS : [mod];
     const out = [];
     mods.forEach(m => { try { (store.list(m) || []).forEach(it => { if (it) out.push([m, it]); }); } catch (e) {} });
+    /* aberto dentro do Meu paciente: só os registros daquele paciente */
+    try {
+      if (typeof meuPaciente !== 'undefined' && meuPaciente._pac) {
+        const alvo = mods.find(m => meuPaciente.escopo(m)) || (typeof state !== 'undefined' && meuPaciente.escopo(state.currentModule) ? state.currentModule : '');
+        if (alvo) return out.filter(([m, it]) => meuPaciente.ehDoPaciente(m, it));
+      }
+    } catch (e) {}
     return out;
   },
 
   abrir(mod) {
     if (!historico.LABELS[mod]) { toast('Módulo inválido', 'warn'); return; }
     const html = historico._render(mod, '');
-    modal.open('🔍 Buscar — ' + historico.LABELS[mod], html, '');
+    let so = '';
+    try { if (typeof meuPaciente !== 'undefined' && meuPaciente._pac && (meuPaciente.escopo(mod) || meuPaciente.escopo(state.currentModule))) so = ' — só ' + meuPaciente._pac.nome; } catch (e) {}
+    modal.open('🔍 Buscar — ' + historico.LABELS[mod] + so, html, '');
     /* Liga eventos do campo de busca */
     setTimeout(() => {
       const input = document.getElementById('hist-search-input');

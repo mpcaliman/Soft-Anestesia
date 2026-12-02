@@ -26677,6 +26677,141 @@ await test('Meu paciente: busca, ícones abrindo o módulo de verdade dentro da 
   await page.close();
 });
 
+await test('Pacote 02/12c: O₂ com fluxo na lista de medicações, Diazepam, SRPA assinada, rascunhos/escopo/anexos/cadastro em janela no Meu paciente', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const espera = ms => new Promise(res => setTimeout(res, ms));
+    const out = {};
+    window.confirm = () => true;
+    /* Diazepam no catálogo da ficha; O₂ no Receituário com a forma */
+    out.diazepam = CATALOGO_MED.some(g => (g.itens || []).some(m => m.nome === 'Diazepam' && m.via === 'EV'));
+    try {
+      const o2 = MED_BASE.find(m => /^Oxigênio/.test(m.p)) || {};
+      out.receitaO2 = (o2.apres || []).indexOf('Cateter nasal') >= 0 && (o2.apres || []).indexOf('Máscara de Venturi') >= 0;
+    } catch (e) { out.receitaO2 = 'erro ' + e.message; }
+    /* O₂: escolher cateter nasal abre a janela; lançar põe a linha com fluxo, início e fim */
+    ui.navegar('anestesia'); await espera(600);
+    try { modal.close(); } catch (e) {}
+    const fa = document.getElementById('form-anestesia');
+    const va = fa.querySelector('[name="via_aerea_uso"]');
+    out.opcoes = ['Máscara com reservatório', 'Máscara de Venturi'].every(o => Array.from(va.options).some(x => x.text === o));
+    va.value = 'Cânula/cateter nasal de O₂';
+    va.dispatchEvent(new Event('change', { bubbles: true }));
+    await espera(400);
+    out.janela = !!document.getElementById('o2-janela');
+    document.getElementById('o2-fluxo').value = '3';
+    document.getElementById('o2-ini').value = '10:05';
+    document.getElementById('o2-fim').value = '11:20';
+    anestesia.o2.aplicar();
+    const linha = Array.from(document.querySelectorAll('#' + anestesia.graficoUI._ctxIds().medsBody + ' tr')).find(tr => /Oxigênio \(O₂\) — cateter nasal/.test(tr.querySelector('[name="med_nome[]"]').value));
+    const q = n => linha ? linha.querySelector('[name="' + n + '"]').value : '';
+    out.linhaO2 = !!linha && q('med_dose[]') === '3' && q('med_unidade[]') === 'L/min' && q('med_via[]') === 'Inalatória' && q('med_hora_fim[]') === '11:20';
+    out.ventEsp = fa.querySelector('[name="vent_esp_fluxo"]').value === '3' && fa.querySelector('[name="vent_esp_suporte"]').value === 'Cateter nasal';
+    /* lançar de novo atualiza, não duplica */
+    anestesia.o2.lancar('Cânula/cateter nasal de O₂', { fluxo: '2', ini: '10:05', fim: '' });
+    const linhas = Array.from(document.querySelectorAll('#' + anestesia.graficoUI._ctxIds().medsBody + ' [name="med_nome[]"]')).filter(i => /^Oxigênio \(O₂\) — cateter nasal/.test(i.value));
+    out.semDuplicar = linhas.length === 1 && linhas[0].closest('tr').querySelector('[name="med_dose[]"]').value === '2';
+    try { modal.close(); } catch (e) {}
+    /* SRPA automática leva quem assinou a ficha: nome, CRM e a assinatura */
+    store.setList('recuperacao', []);
+    const assin = 'data:image/png;base64,' + 'A'.repeat(120);
+    const fichaS = store.save('anestesia', { paciente: { nome: 'Paciente SRPA Teste' }, procedimento: { data: '2026-12-02', descricao: 'Teste' },
+      hora_saida_sala: '12:00', _finalizado: true,
+      assinatura: { anestesiologista: 'Dra. Assinante Teste', crm: 'CRM-ES 99999', dataurl: assin, tipo: 'desenho' } });
+    anestesia._srpaAutomatica(fichaS._id); await espera(150);
+    const alta = document.getElementById('srpa-auto-alta'); if (alta) alta.value = '13:00';
+    const imp = document.getElementById('srpa-auto-imprimir'); if (imp) imp.checked = false;
+    anestesia._gerarSrpaAutomatica(fichaS._id); await espera(1500);
+    const srpa = store.list('recuperacao')[0];
+    const js = JSON.stringify(srpa || {});
+    out.srpaAssinada = !!srpa && js.indexOf('Dra. Assinante Teste') >= 0 && js.indexOf('CRM-ES 99999') >= 0 && js.indexOf(assin) >= 0;
+    if (!out.srpaAssinada) out.srpaDbg = js.slice(0, 300);
+    store.setList('recuperacao', []); store.setList('anestesia', []);
+    try { modal.close(); } catch (e) {}
+
+    /* Meu paciente */
+    ['pre', 'financeiro', 'agenda'].forEach(m => store.setList(m, []));
+    const p = store.save('pacientes', { nome: 'Paciente Escopo Teste', plano: 'Unimed' });
+    store.save('pacientes', { nome: 'Outro Escopo Teste' });
+    store.save('pre', { nome: 'Paciente Escopo Teste', data: '2026-03-01', _finalizado: true });
+    store.save('pre', { nome: 'Outro Escopo Teste', data: '2026-03-02', _finalizado: true });
+    store.save('financeiro', { paciente: 'Paciente Escopo Teste', data_proc: '2026-03-02', procedimento: 'Colono', status: 'pendente', valor_previsto: 100,
+      anexos: [{ nome: 'guia.pdf', tipo: 'pdf', categoria: 'Guia/Autorização', storage_path: 'org/u/anexos/att_guia_guia.pdf' }] });
+    store.save('financeiro', { paciente: 'Outro Escopo Teste', data_proc: '2026-03-02', procedimento: 'EDA', status: 'pendente', valor_previsto: 50 });
+    /* rascunho de OUTRO paciente em andamento na pré */
+    ui.navegar('pre'); await espera(200);
+    rascunhos.novo('pre', { silencioso: true });
+    document.querySelector('#form-pre [name="nome"]').value = 'Outro Escopo Teste';
+    document.querySelector('#form-pre [name="cirurgia"]').value = 'Hernia teste';
+    rascunhos.salvarAtual('pre');
+    const idOutro = rascunhos.ativo('pre');
+    ui.navegar('meupaciente'); await espera(150);
+    meuPaciente.escolher(p._id);
+    meuPaciente._novoEmCurso = 0;
+    meuPaciente.novoDoc('pre'); await espera(300);
+    const rOutro = rascunhos.list('pre').find(x => x.id === idOutro);
+    out.naoSobrescreveu = !!rOutro && rOutro.dados && /Outro Escopo Teste/.test(JSON.stringify(rOutro.dados)) && rascunhos.ativo('pre') !== idOutro &&
+      document.querySelector('#form-pre [name="nome"]').value === 'Paciente Escopo Teste';
+    /* duplo disparo não abre segunda ficha */
+    const nAbas = rascunhos.list('pre').length;
+    meuPaciente.novoDoc('pre'); await espera(200);
+    out.umaSo = rascunhos.list('pre').length === nAbas;
+    /* escopo: abas, Carregar e Buscar só do paciente */
+    const abaOutro = document.querySelector('#rasc-tabs-pre .rasc-tab[data-id="' + idOutro + '"]');
+    out.abaOculta = !!abaOutro && abaOutro.style.display === 'none';
+    ui.renderDropdownHistorico('dd-pre');
+    const menu = document.getElementById('dd-pre-menu').textContent;
+    out.carregar = /Paciente Escopo Teste/.test(menu) && !/Outro Escopo Teste/.test(menu);
+    out.buscar = historico._paresDe('pre').length === 1;
+    out.banner = /Mostrando só: Paciente Escopo Teste/.test(document.getElementById('mp-painel').textContent);
+    /* continuar o rascunho deste paciente pela lista */
+    rascunhos.salvarAtual('pre');
+    meuPaciente.acao('pre');
+    out.listaRascunhos = !!document.querySelector('#mp-painel [data-mp-rascunhos] [data-mp-rasc]');
+    /* financeiro aqui dentro: só o formulário */
+    meuPaciente.novoLancamento(); await espera(300);
+    const vis = sel => { const el = document.querySelector(sel); return !!el && getComputedStyle(el).display !== 'none'; };
+    out.finEscopo = vis('#financeiro-form-card') && !vis('#module-financeiro > .action-bar') && !vis('#fin-totalizadores') && !vis('#fin-periodos');
+    try { financeiro.cancelar(); } catch (e) {}
+    /* anexos: lista os de outros módulos e inclui no cadastro sem guardar o arquivo no registro */
+    const nuvemOk = prontuario._nuvemOk, upload = prontuario._upload;
+    prontuario._nuvemOk = () => true;
+    prontuario._upload = async (blob, nome, mime, o) => ({ path: 'org/u/anexos/' + o.attachmentId + '_' + nome, hash: 'h', attachmentId: o.attachmentId, mime });
+    meuPaciente.acao('anexos');
+    out.anexoFin = /guia\.pdf/.test(document.getElementById('mp-painel').textContent) && !!document.getElementById('mp-anexo-foto');
+    await meuPaciente.incluirAnexos({ files: [new File(['%PDF-1.4 teste'], 'exame-teste.pdf', { type: 'application/pdf' })], value: '' });
+    const cad = store.getById('pacientes', p._id);
+    out.anexoCad = Array.isArray(cad._docs) && cad._docs.length === 1 && !!cad._docs[0].storage_path && !cad._docs[0].dataurl &&
+      /exame-teste\.pdf/.test(document.getElementById('mp-painel').textContent);
+    out.podeExcluir = meuPaciente.podeExcluirAnexo();
+    const iCad = meuPaciente._anexosVistos.findIndex(x => x.mod === 'pacientes');
+    meuPaciente.excluirAnexo(iCad);
+    out.excluiu = (store.getById('pacientes', p._id)._docs || []).length === 0;
+    prontuario._nuvemOk = nuvemOk; prontuario._upload = upload;
+    /* cadastro novo em janela, com o nome digitado; salvou → paciente escolhido */
+    meuPaciente.trocar();
+    document.getElementById('mp-busca').value = 'Paciente Janela Teste';
+    meuPaciente.cadastrarNovo(); await espera(250);
+    const jan = document.getElementById('mp-cad-janela');
+    out.janelaCad = !!jan && !!jan.querySelector('#pacientes-form-card') && document.querySelector('#form-pacientes [name="nome"]').value === 'Paciente Janela Teste' &&
+      document.getElementById('module-meupaciente').classList.contains('active');
+    pacientes.salvar(); await espera(250);
+    out.cadSalvo = !document.getElementById('mp-cad-janela') && document.getElementById('pacientes-form-card').closest('#module-pacientes') !== null &&
+      meuPaciente._pac && meuPaciente._pac.nome === 'Paciente Janela Teste';
+    /* fora do Meu paciente tudo volta */
+    ui.navegar('pre'); await espera(200);
+    const abaDeVolta = document.querySelector('#rasc-tabs-pre .rasc-tab[data-id="' + idOutro + '"]');
+    out.volta = !!abaDeVolta && abaDeVolta.style.display !== 'none' && historico._paresDe('pre').length === 2;
+    ['pre', 'financeiro', 'agenda', 'pacientes'].forEach(m => store.setList(m, []));
+    return out;
+  });
+  assert(r.diazepam && r.receitaO2 === true && r.opcoes && r.janela && r.linhaO2 && r.ventEsp && r.semDuplicar, 'O₂/Diazepam: ' + JSON.stringify(r));
+  assert(r.srpaAssinada, 'SRPA assinada: ' + JSON.stringify(r));
+  assert(r.naoSobrescreveu && r.umaSo && r.abaOculta && r.carregar && r.buscar && r.banner && r.listaRascunhos && r.finEscopo && r.volta, 'rascunhos/escopo: ' + JSON.stringify(r));
+  assert(r.anexoFin && r.anexoCad && r.podeExcluir && r.excluiu && r.janelaCad && r.cadSalvo, 'anexos/cadastro: ' + JSON.stringify(r));
+  await page.close();
+});
+
 await test('Conciliação completa a data do procedimento pelo extrato; relatórios com período e lista dos sem data', async () => {
   const page = await novaPagina();
   const r = await page.evaluate(async () => {

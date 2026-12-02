@@ -713,6 +713,8 @@ html[data-theme="dark"] .theme-toggle:hover {
 .mp-lista { list-style: none; margin: 0; padding: 0; }
 .mp-lista li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid var(--border); font-size: .86rem; }
 .mp-vazio { color: var(--text-mute); font-size: .86rem; }
+.mp-anexo-novo { padding: 8px 10px; margin-bottom: 8px; border: 1px dashed var(--border); border-radius: 8px; }
+.mp-anexo-novo label.btn { cursor: pointer; }
 .mp-tempo-filtros { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
 .mp-tempo-lista { list-style: none; margin: 0; padding: 0 0 0 4px; border-left: 2px solid var(--border); }
 .mp-tempo-item { display: flex; gap: 8px; padding: 6px 6px 6px 10px; margin-left: -1px; cursor: pointer; border-radius: 0 8px 8px 0; font-size: .82rem; }
@@ -723,6 +725,17 @@ html[data-theme="dark"] .theme-toggle:hover {
 .mp-tempo-estado.aberto { background: #fff4e5; color: #7a4b12; }
 .mp-bl-linha { display: grid; gap: 4px; padding: 8px 0; border-top: 1px solid var(--border); }
 .mp-bl-linha small { color: var(--text-mute); font-size: .76rem; }
+.mp-escopo-banner { margin: 0 0 8px; padding: 6px 10px; border-radius: 8px; background: var(--primary-soft); color: var(--primary-darker); font-size: .84rem; font-weight: 600; }
+/* Financeiro, Agenda e Pacientes abertos no Meu paciente: só o formulário
+   (sem a lista dos outros pacientes nem os botões gerais) */
+#mp-painel.mp-escopo > #module-financeiro > .action-bar,
+#mp-painel.mp-escopo > #module-agenda > .action-bar,
+#mp-painel.mp-escopo > #module-pacientes > .action-bar,
+#mp-painel.mp-escopo > #module-financeiro > .container > :not(#financeiro-form-card),
+#mp-painel.mp-escopo > #module-agenda > .container > :not(#agenda-form-card),
+#mp-painel.mp-escopo > #module-pacientes > .container > :not(#pacientes-form-card) { display: none !important; }
+.mp-cad-janela { position: fixed; inset: 0; z-index: 1280; background: rgba(15, 37, 64, .55); overflow: auto; padding: 24px 12px; }
+.mp-cad-janela > .card { max-width: 980px; margin: 0 auto; box-shadow: 0 12px 40px rgba(0,0,0,.25); }
 @media (max-width: 900px) {
   .mp-pagina { grid-template-columns: 1fr; }
   .mp-lateral { position: static; max-height: none; }
@@ -4979,7 +4992,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-02b</b><br>
+    v7.1 · build <b id="build-tag">2026-12-02c</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -6454,6 +6467,8 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
                 <option>Ventilação espontânea (sem dispositivo)</option>
                 <option>Cânula/cateter nasal de O₂</option>
                 <option>Máscara facial</option>
+                <option>Máscara com reservatório</option>
+                <option>Máscara de Venturi</option>
                 <option>Máscara laríngea</option>
                 <option>Intubação orotraqueal</option>
                 <option>Intubação nasotraqueal</option>
@@ -10304,6 +10319,17 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
             <option value="360">6 horas</option>
           </select>
           <button type="button" class="btn btn-sm" onclick="auth.bloquearAgora()" title="Sair e pedir a senha imediatamente">🔒 Bloquear agora</button>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:14px;padding:11px 12px;background:var(--surface-alt);border-radius:8px">
+          <div style="flex:1;min-width:180px">
+            <label for="anexos-exclusao" style="font-size:.8rem;font-weight:600;display:block;margin-bottom:3px">📎 Quem pode excluir anexos do paciente</label>
+            <small style="font-size:.72rem;color:var(--text-mute)">Vale para os anexos incluídos no <b>Meu paciente</b>. Excluir tira o anexo do cadastro; o arquivo na nuvem só o gestor apaga. Só o gestor muda esta opção. <b>Vale neste aparelho.</b></small>
+          </div>
+          <select id="anexos-exclusao" onchange="meuPaciente.definirExclusaoAnexos(this.value)" style="font-size:.85rem;padding:6px 8px">
+            <option value="gestor">Só o gestor</option>
+            <option value="medicos">Gestor e médicos</option>
+            <option value="todos">Todos com acesso ao paciente</option>
+          </select>
         </div>
 
       </div>
@@ -16991,7 +17017,9 @@ const ui = {
     const menuId = id + '-menu';
     const menu = document.getElementById(menuId);
     if (!menu) return;
-    const list = store.list(modKey);
+    let list = store.list(modKey);
+    /* dentro do Meu paciente: só os registros daquele paciente */
+    try { if (typeof meuPaciente !== 'undefined') list = meuPaciente.filtrar(modKey, list); } catch (e) {}
     menu.innerHTML = '';
     if (list.length === 0) {
       menu.innerHTML = '<div class="dropdown-item empty">Nenhum registro salvo</div>';
@@ -17740,8 +17768,9 @@ const prontuario = {
     (pendentes ? '<div style="margin-top:8px"><button type="button" class="btn btn-xs" onclick="prontuario.subirPendentes(' + utils.jsArg(mod) + ')">☁️ Subir ' + pendentes + ' anexo(s) local(is) para a nuvem</button></div>' : '');
   },
 
-  async ver(mod, i) {
-    const d = prontuario._lista(mod)[i];
+  async ver(mod, i) { return prontuario.verDoc(prontuario._lista(mod)[i]); },
+  /* abre um anexo qualquer (também os listados no Meu paciente) */
+  async verDoc(d) {
     if (!d) return;
     if (d.storage_path) {
       toast('☁️ Abrindo…');
@@ -20560,6 +20589,7 @@ const MED_BASE = [
   { p:'Salbutamol', n:['Aerolin'], apres:['Spray 100 mcg/jato','Solução para nebulização'], via:'Inalatória', pos:'2 jatos 6/6h se broncoespasmo', ctrl:'comum' },
   { p:'Budesonida + Formoterol', n:['Symbicort','Alenia'], apres:['Inalador 6/100','6/200','12/400'], via:'Inalatória', pos:'1–2 inalações 12/12h', ctrl:'comum' },
   { p:'Beclometasona', n:['Clenil','Miflasona'], apres:['Spray 50/200/250 mcg'], via:'Inalatória', pos:'1–2 jatos 12/12h', ctrl:'comum' },
+  { p:'Oxigênio medicinal (O₂)', n:['O₂'], apres:['Cateter nasal','Máscara facial','Máscara com reservatório','Máscara de Venturi'], via:'Inalatória', pos:'Cateter nasal 1–5 L/min (máscara facial 5–10 L/min; reservatório 10–15 L/min; Venturi conforme a FiO₂) — manter SpO₂ ≥ 92%', ctrl:'comum' },
   { p:'Hioscina (Butilescopolamina)', n:['Buscopan'], apres:['Comprimido 10 mg','Gotas','Injetável','Composto c/ dipirona'], via:'VO/EV/IM', pos:'10 mg 8/8h se cólica', ctrl:'comum' },
   { p:'Sais para reidratação oral', n:['Floralyte','Pedialyte'], apres:['Sachê','Solução'], via:'VO', pos:'Conforme perdas', ctrl:'comum' },
   { p:'Polietilenoglicol', n:['Muvinlax'], apres:['Sachê'], via:'VO', pos:'1 sachê 1x/dia diluído', ctrl:'comum' },
@@ -21756,6 +21786,7 @@ const ajustesUsuarios = {
   render() {
     const sel = document.getElementById('seg-timeout');
     if (sel) sel.value = String(auth._timeoutMin());
+    try { if (typeof meuPaciente !== 'undefined') meuPaciente.pintarAjusteExclusao(); } catch (e) {}
     const cont = document.getElementById('usuarios-lista');
     if (!cont) return;
     const lista = auth._lerUsuarios();
@@ -34623,6 +34654,7 @@ const CATALOGO_MED = [
     { nome: 'Etomidato', unidade: 'mg', via: 'EV', tipo: 'Bolus' },
     { nome: 'Cetamina', unidade: 'mg', via: 'EV', tipo: 'Bolus' },
     { nome: 'Midazolam', unidade: 'mg', via: 'EV', tipo: 'Bolus' },
+    { nome: 'Diazepam', unidade: 'mg', via: 'EV', tipo: 'Bolus' },
     { nome: 'Tiopental', unidade: 'mg', via: 'EV', tipo: 'Bolus' },
     { nome: 'Dexmedetomidina', unidade: 'mcg/kg/h', via: 'EV', tipo: 'Infusão contínua (bomba)', dil: '200 mcg/50 mL (4 mcg/mL)' }
   ]},
@@ -35939,6 +35971,102 @@ const anestesia = {
      texto chegar pronto na descrição do evento de intubação. Se o anestesista
      escrever à mão, o app para de montar aquele texto — o que ele escreveu
      vale mais do que o padrão. */
+  /* OXIGÊNIO SUPLEMENTAR — cateter nasal, máscara facial, máscara com
+     reservatório e Venturi. Escolher o dispositivo na via aérea abre esta
+     janela: fluxo (L/min), início e fim. Ao confirmar entra (ou é atualizada)
+     a linha "Oxigênio (O₂) — <forma>" na lista de medicações, que vai para a
+     impressão, e a ventilação espontânea recebe o suporte e o fluxo. */
+  o2: {
+    DISPOSITIVOS: {
+      'Cânula/cateter nasal de O₂': { forma: 'cateter nasal', suporte: 'Cateter nasal', fluxos: [1, 2, 3, 4, 5] },
+      'Máscara facial': { forma: 'máscara facial', suporte: 'Máscara facial simples', fluxos: [5, 6, 8, 10] },
+      'Máscara com reservatório': { forma: 'máscara com reservatório', suporte: 'Máscara com reservatório', fluxos: [10, 12, 15] },
+      'Máscara de Venturi': { forma: 'máscara de Venturi', suporte: 'Máscara Venturi', fluxos: [3, 4, 6, 8, 10, 12, 15], venturi: true }
+    },
+    FIO2_VENTURI: [24, 28, 31, 35, 40, 50],
+    dispositivo(v) { return anestesia.o2.DISPOSITIVOS[String(v || '')] || null; },
+    nomeLinha(d) { return 'Oxigênio (O₂) — ' + d.forma; },
+    _linhaExistente(d) {
+      const tbody = document.getElementById(anestesia.graficoUI._ctxIds().medsBody);
+      if (!tbody) return null;
+      return Array.from(tbody.querySelectorAll('tr')).find(tr => {
+        const n = (tr.querySelector('[name="med_nome[]"]') || {}).value || '';
+        return /^Oxig[eê]nio\s*\(O₂\)\s*—/i.test(n) && n.toLowerCase().indexOf(d.forma.toLowerCase()) >= 0;
+      }) || null;
+    },
+    abrir(valor) {
+      const d = anestesia.o2.dispositivo(valor);
+      if (!d) return;
+      const ea = v => utils.escapeAttr(String(v == null ? '' : v));
+      const tr = anestesia.o2._linhaExistente(d);
+      const q = n => tr ? ((tr.querySelector('[name="' + n + '"]') || {}).value || '') : '';
+      const f = document.getElementById(anestesia.formId);
+      const fluxoAtual = q('med_dose[]') || ((f && f.querySelector('[name="vent_esp_fluxo"]')) || {}).value || '';
+      const ini = q('med_hora[]') || utils.horaAtual();
+      const fim = q('med_hora_fim[]');
+      const fio2 = ((f && f.querySelector('[name="vent_esp_fio2"]')) || {}).value || '';
+      const btnF = d.fluxos.map(x => '<button type="button" class="btn btn-sm" onclick="anestesia.o2.fluxoRapido(' + x + ')">' + x + '</button>').join(' ');
+      const venturi = d.venturi ? '<div class="field col-12"><label>FiO₂ da válvula (%)</label><select id="o2-fio2"><option value="">—</option>' +
+        anestesia.o2.FIO2_VENTURI.map(x => '<option' + (String(x) === String(fio2) ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' : '';
+      modal.open('🫧 Oxigênio — ' + d.forma,
+        '<div class="grid" id="o2-janela" data-disp="' + ea(valor) + '">' +
+        '<div class="field col-12"><label>Fluxo (L/min)</label><input type="number" id="o2-fluxo" min="0" step="0.5" value="' + ea(fluxoAtual) + '">' +
+        '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">' + btnF + '</div></div>' + venturi +
+        '<div class="field col-6"><label>Início</label><input type="time" id="o2-ini" value="' + ea(ini) + '"> <button type="button" class="btn btn-sm" onclick="anestesia.o2.agora(\'o2-ini\')">Agora</button></div>' +
+        '<div class="field col-6"><label>Fim <small style="color:var(--text-mute);font-weight:400">— se já terminou</small></label><input type="time" id="o2-fim" value="' + ea(fim) + '"> <button type="button" class="btn btn-sm" onclick="anestesia.o2.agora(\'o2-fim\')">Agora</button></div>' +
+        '<p class="col-12" style="font-size:.8rem;color:var(--text-mute);margin:0">Entra na lista de medicações como "' + utils.escapeHTML(anestesia.o2.nomeLinha(d)) + '".</p>' +
+        '</div>',
+        '<button type="button" class="btn" onclick="modal.close()">Agora não</button>' +
+        '<button type="button" class="btn btn-primary" onclick="anestesia.o2.aplicar()">Lançar O₂</button>');
+      setTimeout(() => { try { document.getElementById('o2-fluxo').focus(); } catch (e) {} }, 60);
+    },
+    fluxoRapido(x) { const el = document.getElementById('o2-fluxo'); if (el) el.value = x; },
+    agora(id) { const el = document.getElementById(id); if (el) el.value = utils.horaAtual(); },
+    aplicar() {
+      const box = document.getElementById('o2-janela');
+      if (!box) return;
+      const valor = box.dataset.disp;
+      const d = anestesia.o2.dispositivo(valor);
+      if (!d) { modal.close(); return; }
+      const fluxo = String((document.getElementById('o2-fluxo') || {}).value || '').trim();
+      if (!fluxo) { toast('Informe o fluxo em L/min', 'warn'); return; }
+      const ini = (document.getElementById('o2-ini') || {}).value || '';
+      const fim = (document.getElementById('o2-fim') || {}).value || '';
+      const fio2 = d.venturi ? ((document.getElementById('o2-fio2') || {}).value || '') : '';
+      anestesia.o2.lancar(valor, { fluxo, ini, fim, fio2 });
+      modal.close();
+    },
+    lancar(valor, o) {
+      const d = anestesia.o2.dispositivo(valor);
+      if (!d) return null;
+      anestesia.graficoUI._contexto = 'anestesia';
+      let tr = anestesia.o2._linhaExistente(d);
+      if (!tr) tr = anestesia.meds.add({ nome: anestesia.o2.nomeLinha(d), unidade: 'L/min', via: 'Inalatória', tipo: 'Inalatório' });
+      if (!tr) return null;
+      const set = (n, v) => { const el = tr.querySelector('[name="' + n + '"]'); if (el) el.value = v; };
+      set('med_nome[]', anestesia.o2.nomeLinha(d));
+      set('med_dose[]', o.fluxo);
+      set('med_unidade[]', 'L/min');
+      set('med_via[]', 'Inalatória');
+      set('med_tipo[]', 'Inalatório');
+      set('med_hora[]', anestesia.graficoUI.clampHora(o.ini || ''));
+      set('med_hora_fim[]', o.fim || '');
+      if (o.fio2) set('med_obs[]', 'FiO₂ ' + o.fio2 + '%');
+      const hf = tr.querySelector('[name="med_hora_fim[]"]'); if (hf) hf.style.opacity = '1';
+      /* ventilação espontânea: suporte (se vazio), fluxo e FiO₂ */
+      const f = document.getElementById(anestesia.formId);
+      if (f) {
+        const sup = f.querySelector('[name="vent_esp_suporte"]');
+        if (sup && !sup.value) sup.value = d.suporte;
+        const fl = f.querySelector('[name="vent_esp_fluxo"]'); if (fl) fl.value = o.fluxo;
+        if (o.fio2) { const fi = f.querySelector('[name="vent_esp_fio2"]'); if (fi) fi.value = o.fio2; }
+      }
+      try { anestesia.vitais.atualizarGrafico(); } catch (e) {}
+      try { markDirty(); } catch (e) {}
+      try { toast('O₂ por ' + d.forma + ' lançado na lista de medicações.'); } catch (e) {}
+      return tr;
+    }
+  },
   viaAerea: {
     TAMANHOS: {
       tubo: ['6,0', '6,5', '7,0', '7,5', '8,0', '8,5', '9,0'],
@@ -36505,6 +36633,9 @@ const anestesia = {
         try { anestesia.eventos._sugerirVentilacao('Anestesia geral'); } catch (e) {}
       }
       try { anestesia.viaAerea.montarDetalhe(); } catch (e) {}
+      /* oxigênio por cateter ou máscara: a janela pede fluxo, início e fim e
+         a linha entra na lista de medicações já com a forma de administração */
+      try { if (anestesia.o2.dispositivo(sel.value)) { setTimeout(() => { try { anestesia.o2.abrir(sel.value); } catch (e) {} }, 260); } } catch (e) {}
       /* Mesma regra das técnicas: escolher o dispositivo abre a janela com o
          que descreve ESTE caso — tamanho, cuff, Cormack, fixação e horário.
          Só para os dispositivos que têm o que detalhar. */
@@ -43737,7 +43868,12 @@ const anestesia = {
        último vital = estado do paciente ao sair de sala */
     const ultVit = (Array.isArray(docA.sinais_vitais) ? docA.sinais_vitais : []).slice(-1)[0] || {};
     const vq = n => (ultVit[n] != null ? String(ultVit[n]) : '');
-    const nomeProf = (docA.equipe && docA.equipe.anestesiologista) || '';
+    /* QUEM ASSINOU A FICHA ASSINA A SRPA. O nome era procurado em
+       `equipe.anestesiologista`, que a ficha não grava — ela guarda em
+       `assinatura`. Sem nome, a SRPA saía sem carimbo e sem CRM. */
+    const asA = (docA.assinatura && typeof docA.assinatura === 'object') ? docA.assinatura : {};
+    let nomeProf = asA.anestesiologista || (docA.equipe && docA.equipe.anestesiologista) || '';
+    if (!nomeProf) { try { nomeProf = financeiro.anestesistaCampo.padrao() || ''; } catch (e) {} }
     window.location.hash = 'recuperacao';
     setTimeout(() => {
       recuperacao.novo();
@@ -43762,6 +43898,13 @@ const anestesia = {
         set('responsavel', nomeProf);
         try { assinatura.aplicarCarimboPorNome('sig-recuperacao', nomeProf, 'form-recuperacao'); } catch (e) {}
       }
+      if (asA.crm) set('registro', asA.crm);
+      /* sem carimbo no cadastro: a MESMA assinatura da ficha — a SRPA nunca
+         sai em branco */
+      try {
+        const dEl = f.querySelector('[name="assinatura_dataurl"]');
+        if (dEl && !dEl.value && asA.dataurl) assinatura._aplicarCarimbo('sig-recuperacao', asA.dataurl, 'form-recuperacao');
+      } catch (e) {}
       try { recuperacao.resumoTopo(); } catch (e) {}
       recuperacao.salvar({ finalizar: true });
       toast('⚡ SRPA sem intercorrências gerada e finalizada — revise se quiser');
