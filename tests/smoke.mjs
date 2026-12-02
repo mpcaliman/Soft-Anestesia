@@ -26812,6 +26812,58 @@ await test('Pacote 02/12c: O₂ com fluxo na lista de medicações, Diazepam, SR
   await page.close();
 });
 
+await test('Mesmo paciente, dia e hospital vira um lançamento só: na importação e pelo "Juntar atendimentos"', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    window.confirm = () => true;
+    store.setList('financeiro', []);
+    const cab = 'Data,Hora,Senha,Carteirinha,Nome,Convenio,Código,Local,Cirurgião,AP,Emergencia,Majorado,Enviado p/ Cobrança,Em Fatura,Recebido,Data Pagamento,Valor,Glosa,Data da Glosa,NF,PENDÊNCIA,OBS';
+    const csv = [cab,
+      '05/11/2026,08:00,8000001,,Junta Sintetica Teste,Unimed,40201120 EDA,Medcenter,Cirurgião Teste,,,,,,,,"R$ 100,00",,,,,',
+      '05/11/2026,08:30,8000002,,Junta Sintetica Teste,Unimed,40202666 Colonoscopia,Medcenter,Cirurgião Teste,,,,,,,,"R$ 200,00",,,,,',
+      '05/11/2026,09:00,8000003,,Junta Sintetica Teste,Unimed,EDA,Outro Hospital,Cirurgião Teste,,,,,,,,"R$ 50,00",,,,,',
+      '06/11/2026,08:00,8000004,,Separado Sintetico Teste,Unimed,EDA,Medcenter,Cirurgião Teste,,,,,,,,"R$ 80,00",,,,,'
+    ].join('\n');
+    const a = importProd.analisar(csv);
+    const j = a.novos.find(x => /Junta/.test(x.paciente) && x.hospital === 'Medcenter') || {};
+    out.importa = a.novos.length === 3 && a.juntadas === 1 && (j.codigos || []).length === 2 && j.valor_previsto === 300 &&
+      j.senha === '8000001' && (j.senhas_extras || []).indexOf('8000002') >= 0 && /EDA \+ Colonoscopia/.test(j.procedimento) && (j._importPartes || []).length === 2;
+    /* reimportar a mesma planilha não duplica */
+    a.novos.forEach(x => store.save('financeiro', Object.assign({}, x)));
+    const b = importProd.analisar(csv);
+    out.reimporta = b.novos.length === 0 && b.jaImportados === 3;
+    /* o que já tinha entrado separado: Juntar atendimentos */
+    store.setList('financeiro', []);
+    const f1 = store.save('financeiro', { paciente: 'Aline Sintetica Teste', data_proc: '2026-09-24', hospital: 'Medcenter', convenio: 'Cassi', procedimento: 'EDA com Magnificacao', senha: '111111', valor_previsto: 100, status: 'pendente', codigos: [{ codigo: '40201120', descricao: 'EDA com Magnificacao' }] });
+    store.save('financeiro', { paciente: 'Aline Sintetica Teste', data_proc: '2026-09-24', hospital: 'Medcenter', convenio: 'Cassi', procedimento: 'EDA + Biopsia', senha: '222222', valor_previsto: 50, status: 'pendente' });
+    store.save('financeiro', { paciente: 'Aline Sintetica Teste', data_proc: '2026-09-24', hospital: 'Medcenter', convenio: 'Cassi', procedimento: 'EDA com Cromoscopia', valor_previsto: 25, status: 'pendente' });
+    store.save('financeiro', { paciente: 'Recebido Sintetico Teste', data_proc: '2026-09-25', hospital: 'Medcenter', procedimento: 'EDA', valor_previsto: 10, valor_recebido: 10, status: 'recebido' });
+    store.save('financeiro', { paciente: 'Recebido Sintetico Teste', data_proc: '2026-09-25', hospital: 'Medcenter', procedimento: 'Colono', valor_previsto: 20, status: 'pendente' });
+    ui.navegar('financeiro'); await new Promise(res => setTimeout(res, 200));
+    juntarFin.abrir();
+    const caixas = Array.from(document.querySelectorAll('[data-juntar]'));
+    out.tela = caixas.length === 2 && caixas.filter(c => c.checked).length === 1;
+    const n = await juntarFin.aplicar();
+    const ativos = financeiro.ativos(store.list('financeiro'));
+    const aline = ativos.filter(x => /Aline/.test(x.paciente));
+    const m = aline[0] || {};
+    out.juntou = n === 1 && aline.length === 1 && m.valor_previsto === 175 && ['EDA com Magnificacao', 'EDA + Biopsia', 'EDA com Cromoscopia'].every(t => m.procedimento.indexOf(t) >= 0) && (m.procedimento.match(/ \+ /g) || []).length >= 3 &&
+      ['111111', '222222'].every(k => [m.senha].concat(m.senhas_extras || []).indexOf(k) >= 0) && (m._juntados || []).length === 2;
+    if (!out.juntou) out.dbg = JSON.stringify({ n, len: aline.length, v: m.valor_previsto, p: m.procedimento, s: m.senha, se: m.senhas_extras, j: m._juntados });
+    const canc = store.list('financeiro').filter(x => x._juntadoEm === m._id);
+    out.naoApagou = canc.length === 2 && canc.every(x => x.status === 'cancelado' && /Juntado no lançamento/.test(x.observacoes));
+    out.sensivelIntacto = ativos.filter(x => /Recebido/.test(x.paciente)).length === 2;
+    out.listaEsconde = financeiro.filtrar().filter(x => /Aline/.test(x.paciente)).length === 1;
+    try { modal.close(); } catch (e) {}
+    store.setList('financeiro', []);
+    return out;
+  });
+  assert(r.importa && r.reimporta, 'importação: ' + JSON.stringify(r));
+  assert(r.tela && r.juntou && r.naoApagou && r.sensivelIntacto && r.listaEsconde, 'juntar: ' + JSON.stringify(r));
+  await page.close();
+});
+
 await test('Conciliação completa a data do procedimento pelo extrato; relatórios com período e lista dos sem data', async () => {
   const page = await novaPagina();
   const r = await page.evaluate(async () => {

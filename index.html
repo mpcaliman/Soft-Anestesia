@@ -8872,6 +8872,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     <button class="btn" onclick="financeiro.caixa.abrir()" title="Fechamento de caixa do dia: recebido, realizado e a receber, por convênio e forma de pagamento"><span class="icon">🧾</span> Fechar caixa</button>
     <button class="btn" onclick="importFin.abrir()" title="Importar a aba Consolidado da conciliação (CSV) como lançamentos do Financeiro"><span class="icon">📥</span> Importar planilha</button>
     <button class="btn" onclick="importUnimed.abrir()" title="Importar o pacote da conciliação catálogo × Unimed (.zip) e revisar os vínculos"><span class="icon">🧾</span> Conciliação Unimed</button>
+    <button class="btn" onclick="juntarFin.abrir()" title="Mesmo paciente, mesmo dia e mesmo hospital em lançamentos separados: junta num lançamento só, com todos os códigos"><span class="icon">🔗</span> Juntar atendimentos</button>
     <button class="btn btn-primary" onclick="extratoConc.abrir()" title="Lê o PDF de pagamento da Coopanest ou da Unimed neste aparelho e concilia com os lançamentos"><span class="icon">📑</span> Conciliar extrato (PDF)</button>
     <button class="btn" onclick="extratoConc.abrirValores()" title="Quanto cada convênio pagou por código: porte cirúrgico × porte anestésico × valor — e usar no Gerar financeiro"><span class="icon">📈</span> Valores pagos</button>
     <!-- UM RELATÓRIO SÓ. "Relatório do período" e "Relatório mensal" faziam a
@@ -12673,11 +12674,15 @@ const importProd = {
     if (iCab < 0) return { erro: 'Não achei o cabeçalho da planilha de produtividade (colunas Data, Nome e Senha/Convênio).' };
     const C = importProd._colunas(linhas[iCab]);
     const cabTxt = linhas[iCab].map(importProd._norm).join('|');
-    const r = { novos: [], repetidos: [], jaImportados: 0, iguaisNaPlanilha: 0, pulados: {}, ilegiveis: [], porAno: {}, porConvenio: {} };
+    const r = { novos: [], repetidos: [], jaImportados: 0, iguaisNaPlanilha: 0, juntadas: 0, pulados: {}, ilegiveis: [], porAno: {}, porConvenio: {} };
     /* o que já existe: TODOS os lançamentos (inclusive os da conciliação),
        por paciente+dia, por senha e por ID */
     const ex = (store.list('financeiro') || []).filter(x => x && x._id && x.status !== 'cancelado');
     const porId = new Set(ex.map(x => x._id));
+    /* linhas da planilha que já entraram — também as que foram juntadas
+       num lançamento só (o lançamento guarda de quais linhas veio) */
+    const porImport = new Set();
+    ex.forEach(x => { if (x._importId) porImport.add(x._importId); (x._importPartes || []).forEach(k => porImport.add(k)); });
     const porDia = new Map(), porSenha = new Map();
     ex.forEach(x => {
       const d = String(x.data_proc || '').slice(0, 10);
@@ -12687,6 +12692,7 @@ const importProd = {
       }));
     });
     const vistos = new Set();
+    const lidos = [];
     linhas.slice(iCab + 1).forEach((cel, i) => {
       const nLinha = iCab + 2 + i;
       if (!cel || cel.every(c => !String(c || '').trim())) return;
@@ -12700,7 +12706,33 @@ const importProd = {
       const it = x.it;
       if (vistos.has(it._id)) { r.iguaisNaPlanilha++; return; }
       vistos.add(it._id);
-      if (porId.has(it._id)) { r.jaImportados++; return; }
+      lidos.push(x);
+    });
+    /* MESMO PACIENTE, MESMO DIA, MESMO HOSPITAL = UM ATENDIMENTO. A planilha
+       põe cada procedimento numa linha (EDA numa, colonoscopia noutra); no
+       sistema é um lançamento só, com todos os códigos. */
+    const grupos = new Map();
+    lidos.forEach(x => {
+      const k = juntarFin.chave(x.it) || ('id|' + x.it._id);
+      if (!grupos.has(k)) grupos.set(k, []);
+      grupos.get(k).push(x);
+    });
+    const unidos = [];
+    grupos.forEach(g => {
+      if (g.length === 1) { unidos.push(g[0]); return; }
+      const partes = g.map(x => x.it._importId).sort();
+      const idG = 'PRD-' + importProd._hash(partes.join('|'));
+      const m = juntarFin.mesclar(g.map(x => x.it));
+      delete m._juntados;
+      m._id = 'prd_' + idG.slice(4); m._importId = idG; m._importPartes = partes;
+      m.observacoes = '🔗 ' + g.length + ' linhas da planilha juntadas (mesmo paciente, dia e hospital) — ' + idG + '\n' + m.observacoes;
+      r.juntadas += g.length - 1;
+      unidos.push({ it: m, senhas: Array.from(new Set([].concat(...g.map(x => x.senhas)))) });
+    });
+    unidos.forEach(x => {
+      const it = x.it;
+      const partes = it._importPartes || [it._importId];
+      if (porId.has(it._id) || partes.every(k => porImport.has(k))) { r.jaImportados++; return; }
       /* procura o mesmo atendimento já lançado */
       const nn = importProd._nn(it.paciente);
       let achado = null, como = '';
@@ -12792,6 +12824,7 @@ const importProd = {
       '<p>👤 Pacientes novos no cadastro: <b>' + pacs.length + '</b>' +
       (r.jaImportados ? '<br>✔️ Já importados desta planilha antes (não duplica): <b>' + r.jaImportados + '</b>' : '') +
       (r.iguaisNaPlanilha ? '<br>Linhas idênticas dentro da planilha (entra uma só): <b>' + r.iguaisNaPlanilha + '</b>' : '') +
+      (r.juntadas ? '<br>🔗 Procedimentos do mesmo paciente, dia e hospital juntados num lançamento só (com todos os códigos): <b>' + r.juntadas + '</b> linha(s)' : '') +
       (pul ? '<br>Fora da importação: ' + pul : '') + '</p>' +
       (r.ilegiveis.length ? '<details style="margin:0 0 8px"><summary style="cursor:pointer">📝 Linhas que não consegui ler (' + r.ilegiveis.length + ') — corrija na planilha e importe de novo</summary>' +
         '<ul style="margin:6px 0 0 18px;font-size:.78rem;max-height:180px;overflow:auto">' +
@@ -12850,6 +12883,178 @@ const importProd = {
       try { if (state.currentModule === 'financeiro') financeiro.render(); } catch (e) {}
       return res;
     } finally { importProd._rodando = false; }
+  }
+};
+
+/* ============================================================================
+   JUNTAR ATENDIMENTOS — mesmo paciente, mesmo dia, mesmo hospital
+   A planilha de produção punha cada procedimento numa linha; o atendimento é
+   um só e a cobrança também: UM lançamento com todos os códigos. Serve à
+   importação (já entra junto) e ao botão "🔗 Juntar atendimentos" do
+   Financeiro (para o que já foi importado separado). Os lançamentos que
+   somem da lista não são apagados: ficam cancelados, com "juntado em" e o
+   id do lançamento que os recebeu — dá para conferir e desfazer à mão.
+============================================================================ */
+const juntarFin = {
+  chave(x) {
+    if (!x || !x.paciente || !x.data_proc) return '';
+    return importProd._nn(x.paciente) + '|' + String(x.data_proc).slice(0, 10) + '|' + utils.semAcento(x.hospital || '').replace(/\s+/g, ' ').trim();
+  },
+  /* descrição sem o código na frente ("40201120 - 40201120 EDA" → "EDA") */
+  _desc(x) {
+    let d = String((x && x.procedimento) || '').trim(), antes;
+    do { antes = d; d = d.replace(/^(\d{8}|\d\.\d{2}\.\d{2}\.\d{2}-\d)\s*-?\s*/, '').trim(); } while (d !== antes);
+    return d;
+  },
+  _dig(v) { return String(v == null ? '' : v).replace(/\D/g, ''); },
+  mesclar(itens) {
+    const ord = itens.slice().sort((a, b) =>
+      String(a.hora_proc || '99').localeCompare(String(b.hora_proc || '99')) ||
+      String(a._createdAt || '').localeCompare(String(b._createdAt || '')));
+    const base = Object.assign({}, ord[0]);
+    const descs = [], cods = [], vistosCod = new Set();
+    ord.forEach(x => {
+      const d = juntarFin._desc(x);
+      if (d && descs.indexOf(d) < 0) descs.push(d);
+      const lc = Array.isArray(x.codigos) && x.codigos.length ? x.codigos
+        : (x.cbhpm_codigo ? [{ codigo: x.cbhpm_codigo, descricao: d, qtd: 1, grau: 100 }] : []);
+      lc.forEach((c, i) => {
+        const k = juntarFin._dig(c && c.codigo);
+        if (k && vistosCod.has(k)) return;
+        if (k) vistosCod.add(k);
+        cods.push(Object.assign({}, c, { descricao: (c && c.descricao) || (i === 0 ? d : '') }));
+      });
+    });
+    /* o que um tem e o outro não: preenche, nunca sobrescreve */
+    ord.slice(1).forEach(x => Object.keys(x).forEach(k => {
+      if (k.charAt(0) === '_' || k === 'observacoes') return;
+      const vazio = base[k] === undefined || base[k] === null || base[k] === '';
+      if (vazio && x[k] !== undefined && x[k] !== null && x[k] !== '') base[k] = x[k];
+    }));
+    base.codigos = cods;
+    base.cbhpm_codigo = (cods[0] && cods[0].codigo) || base.cbhpm_codigo || '';
+    base.procedimento = (base.cbhpm_codigo ? base.cbhpm_codigo + ' - ' : '') + descs.join(' + ');
+    const soma = k => {
+      const v = ord.map(x => parseFloat(x[k])).filter(Number.isFinite);
+      return v.length ? Math.round(v.reduce((a, b) => a + b, 0) * 100) / 100 : '';
+    };
+    ['valor_previsto', 'valor_recebido', 'glosa'].forEach(k => { base[k] = soma(k); });
+    /* senhas: a principal fica em "senha"; as outras não se perdem (a
+       conciliação do extrato também procura nelas) */
+    const senhas = [];
+    ord.forEach(x => [x.senha, x.senha_nova].concat(x.senhas_extras || []).forEach(v => {
+      const d = String(v == null ? '' : v).trim();
+      if (d && !senhas.some(s => juntarFin._dig(s) === juntarFin._dig(d))) senhas.push(d);
+    }));
+    if (!base.senha && senhas.length) base.senha = senhas[0];
+    const extras = senhas.filter(sn => juntarFin._dig(sn) !== juntarFin._dig(base.senha) && juntarFin._dig(sn) !== juntarFin._dig(base.senha_nova));
+    if (extras.length) base.senhas_extras = extras; else delete base.senhas_extras;
+    const st = ord.map(x => x.status || 'pendente');
+    const uniq = Array.from(new Set(st));
+    if (uniq.length === 1) base.status = uniq[0];
+    else if (st.some(x => x === 'recebido' || x === 'parcial') && st.some(x => !financeiro.ehQuitado(x))) base.status = 'parcial';
+    else base.status = ['pendente', 'glosado', 'faturado', 'parcial', 'recebido', 'finalizado', 'cortesia'].find(x => uniq.indexOf(x) >= 0) || uniq[0];
+    base.pago = financeiro.ehQuitado(base.status);
+    const datasRec = ord.map(x => String(x.data_recebimento || '')).filter(Boolean).sort();
+    if (datasRec.length) { base.data_recebimento = datasRec[datasRec.length - 1]; base.data_pagamento = base.data_pagamento || base.data_recebimento; }
+    if (ord.some(x => x.tipo_atendimento === 'procedimento')) base.tipo_atendimento = 'procedimento';
+    if (ord.some(x => x.urgencia)) base.urgencia = true;
+    const maj = Math.max(...ord.map(x => parseFloat(x.fator_majoracao) || 1));
+    if (maj > 1) base.fator_majoracao = maj;
+    const obs = [];
+    ord.forEach(x => String(x.observacoes || '').split('\n').forEach(l => { if (l.trim() && obs.indexOf(l) < 0) obs.push(l); }));
+    base.observacoes = obs.join('\n');
+    base._juntados = (base._juntados || []).concat(ord.slice(1).map(x => x._id).filter(Boolean));
+    const partes = new Set();
+    ord.forEach(x => { if (x._importId) partes.add(x._importId); (x._importPartes || []).forEach(k => partes.add(k)); });
+    if (partes.size > 1) base._importPartes = Array.from(partes);
+    base._updatedAt = new Date().toISOString();
+    return base;
+  },
+  /* já recebido ou conciliado: junta só se a pessoa marcar */
+  _sensivel(x) {
+    return !!x && ((Array.isArray(x._conciliacoes) && x._conciliacoes.length > 0) || !!x._conciliacaoUnimed ||
+      x.status === 'recebido' || x.status === 'parcial' || parseFloat(x.valor_recebido) > 0);
+  },
+  grupos() {
+    const m = new Map();
+    (store.list('financeiro') || []).forEach(x => {
+      if (!x || !x._id || x.status === 'cancelado' || x._juntadoEm) return;
+      const k = juntarFin.chave(x);
+      if (!k) return;
+      if (!m.has(k)) m.set(k, []);
+      m.get(k).push(x);
+    });
+    return Array.from(m.values()).filter(g => g.length > 1)
+      .sort((a, b) => String(b[0].data_proc || '').localeCompare(String(a[0].data_proc || '')));
+  },
+  _grupos: [],
+  abrir() {
+    const g = juntarFin.grupos();
+    juntarFin._grupos = g;
+    const e = utils.escapeHTML;
+    const brl = v => (v === '' || v == null) ? '—' : 'R$ ' + (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (!g.length) {
+      modal.open('🔗 Juntar atendimentos', '<p>Nenhum paciente com mais de um lançamento no mesmo dia e hospital. Está tudo junto.</p>',
+        '<button type="button" class="btn" onclick="modal.close()">Fechar</button>');
+      return;
+    }
+    const html = '<p style="font-size:.86rem;margin:0 0 6px">Mesmo paciente, mesmo dia e mesmo hospital: <b>' + g.length + '</b> atendimento(s) com mais de um lançamento. ' +
+      'Marcados viram <b>um lançamento só</b>, com todos os códigos e os valores somados. Os que sobram ficam cancelados com "juntado em" — nada é apagado.</p>' +
+      '<p style="font-size:.8rem;color:var(--text-mute);margin:0 0 6px">⚠️ = já recebido ou conciliado: vem desmarcado, confira antes.</p>' +
+      '<div style="display:flex;gap:6px;margin:0 0 6px"><button type="button" class="btn btn-xs" onclick="juntarFin.marcarTodos(true)">Marcar todos</button>' +
+      '<button type="button" class="btn btn-xs" onclick="juntarFin.marcarTodos(false)">Desmarcar todos</button></div>' +
+      '<div style="max-height:52vh;overflow:auto;border:1px solid var(--border);border-radius:8px">' +
+      g.map((grp, i) => {
+        const sens = grp.some(juntarFin._sensivel);
+        return '<label style="display:flex;gap:8px;align-items:flex-start;padding:8px;border-top:1px solid var(--border)' + (sens ? ';background:rgba(245,158,11,.08)' : '') + '">' +
+          '<input type="checkbox" data-juntar="' + i + '"' + (sens ? '' : ' checked') + ' style="margin-top:3px">' +
+          '<span style="font-size:.82rem;line-height:1.4"><b>' + e(grp[0].paciente || '') + '</b> · ' + e(utils.formatarData(String(grp[0].data_proc || '').slice(0, 10))) +
+          ' · ' + e(grp[0].hospital || 'sem hospital') + ' · ' + e(grp[0].convenio || '') + (sens ? ' · ⚠️' : '') + '<br>' +
+          grp.map(x => '— ' + e(juntarFin._desc(x) || '(sem procedimento)') + (x.senha ? ' · senha ' + e(x.senha) : '') + ' · ' + brl(x.valor_previsto) + ' · <i>' + e(x.status || 'pendente') + '</i>').join('<br>') +
+          '</span></label>';
+      }).join('') + '</div><div id="juntar-progresso" style="font-weight:600;margin-top:6px"></div>';
+    modal.open('🔗 Juntar atendimentos', html,
+      '<button type="button" class="btn" onclick="modal.close()">Cancelar</button>' +
+      '<button type="button" class="btn btn-primary" id="juntar-confirmar" onclick="juntarFin.aplicar()">🔗 Juntar marcados</button>');
+  },
+  marcarTodos(v) { document.querySelectorAll('[data-juntar]').forEach(c => { c.checked = !!v; }); },
+  _rodando: false,
+  async aplicar(indices) {
+    if (juntarFin._rodando) return 0;
+    const sel = Array.isArray(indices) ? indices
+      : Array.from(document.querySelectorAll('[data-juntar]')).filter(c => c.checked).map(c => +c.getAttribute('data-juntar'));
+    const grupos = sel.map(i => juntarFin._grupos[i]).filter(Boolean);
+    if (!grupos.length) { toast('Nenhum atendimento marcado', 'warn'); return 0; }
+    juntarFin._rodando = true;
+    const btn = document.getElementById('juntar-confirmar'); if (btn) btn.disabled = true;
+    const prog = m => { const el = document.getElementById('juntar-progresso'); if (el) el.textContent = m; };
+    let n = 0;
+    try {
+      for (const grp of grupos) {
+        const atuais = grp.map(x => store.getById('financeiro', x._id)).filter(x => x && x.status !== 'cancelado' && !x._juntadoEm);
+        if (atuais.length < 2) continue;
+        const m = juntarFin.mesclar(atuais);
+        const salvo = store.save('financeiro', m);
+        try { await store.aguardarNuvem(salvo || m); } catch (e) {}
+        for (const x of atuais) {
+          if (x._id === m._id) continue;
+          const c = Object.assign({}, x, { status: 'cancelado', pago: false, _juntadoEm: m._id,
+            observacoes: (x.observacoes ? x.observacoes + '\n' : '') + '🔗 Juntado no lançamento ' + m._id + ' (mesmo paciente, dia e hospital) em ' + new Date().toLocaleString('pt-BR'),
+            _updatedAt: new Date().toISOString() });
+          const s2 = store.save('financeiro', c);
+          try { await store.aguardarNuvem(s2 || c); } catch (e) {}
+        }
+        n++;
+        prog('Juntando: ' + n + ' de ' + grupos.length + '…');
+        try { await importFin._pausa(); } catch (e) {}
+      }
+    } finally { juntarFin._rodando = false; }
+    prog('✅ ' + n + ' atendimento(s) juntado(s).');
+    try { toast('🔗 ' + n + ' atendimento(s) juntado(s) num lançamento só', 'success'); } catch (e) {}
+    try { financeiro.render(); } catch (e) {}
+    setTimeout(() => { try { modal.close(); } catch (e) {} }, 900);
+    return n;
   }
 };
 
@@ -51952,6 +52157,7 @@ const financeiro = {
     const fForma = getVal('fin-f-forma');
     const ctx = financeiro._contexto;
     return list.filter(x => {
+      if (x && x._juntadoEm && fStatus !== 'cancelado') return false;
       /* CONTEXTO DA AÇÃO. "Ao clicar em lançamento, esses registros abaixo
          devem ser o lançamento que fiz, para eu saber o que fiz e até usar
          como conferência."
