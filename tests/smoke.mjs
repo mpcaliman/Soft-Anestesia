@@ -26812,6 +26812,28 @@ await test('Pacote 02/12c: O₂ com fluxo na lista de medicações, Diazepam, SR
   await page.close();
 });
 
+await test('Financeiro: botões de ação alinhados à linha (célula de tabela, mesma altura)', async () => {
+  const page = await novaPagina();
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const r = await page.evaluate(async () => {
+    store.setList('financeiro', [
+      { paciente: 'Fulano Sintetico de Teste Com Nome Comprido', data_proc: '2026-10-07', convenio: 'Unimed', procedimento: 'Biopsia + recobrimento', valor_previsto: 312.98, status: 'pendente' },
+      { paciente: 'Beltrano Sintetico', data_proc: '2026-07-21', convenio: 'Unimed', procedimento: 'EDA', valor_previsto: 802.63, valor_recebido: 802.63, status: 'recebido' }]);
+    ui.navegar('financeiro'); await new Promise(res => setTimeout(res, 300));
+    const linhas = Array.from(document.querySelectorAll('#financeiro-table tbody tr')).filter(tr => tr.querySelector('td.actions-cell'));
+    const ok = linhas.length === 2 && linhas.every(tr => {
+      const td = tr.querySelector('td.actions-cell'), a = td.getBoundingClientRect(), t = tr.getBoundingClientRect();
+      const bs = Array.from(td.querySelectorAll('.btn')).map(b => Math.round(b.getBoundingClientRect().top));
+      return getComputedStyle(td).display === 'table-cell' && Math.abs(a.top - t.top) < 1 && Math.abs(a.height - t.height) < 1 &&
+        bs.length === 3 && Math.max(...bs) - Math.min(...bs) <= 1;
+    });
+    store.setList('financeiro', []);
+    return ok;
+  });
+  assert(r, 'ações desalinhadas');
+  await page.close();
+});
+
 await test('Mesmo paciente, dia e hospital vira um lançamento só: na importação e pelo "Juntar atendimentos"', async () => {
   const page = await novaPagina();
   const r = await page.evaluate(async () => {
