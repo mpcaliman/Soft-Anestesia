@@ -365,6 +365,16 @@ const extratoConc = {
     return Number.isFinite(da) && Number.isFinite(db) ? Math.abs(da - db) / 864e5 : 99;
   },
   _chaveConc(ext) { return ext.fonte + '|' + (ext.competencia || ''); },
+  /* lançamento sem data do procedimento recebe a data de realização do
+     extrato; o que já tem data não é tocado */
+  _completarData(f, linhas, ext) {
+    if (!f || String(f.data_proc || '').trim()) return false;
+    const d = (linhas || []).map(l => l && l.data).filter(Boolean).sort()[0];
+    if (!d) return false;
+    f.data_proc = d;
+    f.observacoes = [f.observacoes, 'Data do procedimento tirada do extrato ' + (ext.fonte || '') + (ext.competencia ? ', competência ' + ext.competencia : '') + '.'].filter(Boolean).join(' · ');
+    return true;
+  },
   conciliar(ext) {
     const fins = (store.list('financeiro') || []).filter(f => f && f._id && f.status !== 'cancelado');
     const resultado = { confere: [], diferenca: [], jaAplicado: [], semLancamento: [], naoVeio: [] };
@@ -373,13 +383,18 @@ const extratoConc = {
     ext.linhas.forEach(l => {
       let melhor = null, nota = 0;
       fins.forEach(f => {
-        const dd = extratoConc._diaDif(String(f.data_proc || '').slice(0, 10), l.data);
-        if (dd > 1) return;
+        /* LANÇAMENTO SEM DATA: não dá para comparar dia — só casa pela senha,
+           guia ou carteirinha (identidade do atendimento), nunca só pelo nome.
+           É assim que ele recebe a data do extrato ao aplicar. */
+        const semData = !String(f.data_proc || '').trim();
+        const dd = semData ? 99 : extratoConc._diaDif(String(f.data_proc || '').slice(0, 10), l.data);
+        if (!semData && dd > 1) return;
         const dig = v => String(v || '').replace(/\D/g, '');
         /* senha / nº da guia identificam o atendimento sem depender do nome */
         const alvos = [dig(l.senha), dig(l.guia)].filter(Boolean);
         const mesmaSenha = alvos.length > 0 && [f.senha, f.senha_nova, f.guia_operadora].some(x => dig(x) && alvos.indexOf(dig(x)) >= 0);
         const mesmaCarteira = !!l.carteira && !!dig(f.carteirinha) && dig(f.carteirinha) === dig(l.carteira);
+        if (semData && !mesmaSenha && !mesmaCarteira) return;
         let sim = extratoConc._semelhanca(l.paciente, f.paciente);
         if (mesmaCarteira) sim = Math.max(sim, 1);
         if (sim < 0.6 && !mesmaSenha) return;
@@ -755,7 +770,7 @@ const extratoConc = {
       ? '<ul style="font-size:.8rem;margin:0;padding-left:18px">' + res.naoVeio.map(n => '<li>' + E(n.fin.paciente || '') + ' · ' + E(utils.formatarData(String(n.fin.data_proc || '').slice(0, 10))) +
           ' · ' + E(n.fin.cbhpm_codigo || '') + ' · previsto R$ ' + F(n.fin.valor_previsto) + '</li>').join('') + '</ul>'
       : '<p style="font-size:.8rem;color:var(--text-mute)">—</p>');
-    if (res.jaAplicado.length) corpo += '<p style="font-size:.8rem;color:var(--text-mute);margin-top:10px">' + res.jaAplicado.length + ' lançamento(s) já tinham sido conciliados com este extrato — ficam como estão.</p>';
+    if (res.jaAplicado.length) corpo += '<p style="font-size:.8rem;color:var(--text-mute);margin-top:10px">' + res.jaAplicado.length + ' lançamento(s) já tinham sido conciliados com este extrato — ficam como estão (só a data do procedimento, se faltar, é completada pelo extrato).</p>';
     if (ext.glosas && ext.glosas.length) corpo += cab('🚫 Glosas informadas no extrato', ext.glosas.length, '#a33') +
       '<ul style="font-size:.8rem;margin:0;padding-left:18px">' + ext.glosas.map(g => '<li>' + E(g.paciente) + ' · ' + E(utils.formatarData(g.data)) + ' · ' + E(g.motivo) + (g.situacao ? ' (' + E(g.situacao) + ')' : '') + '</li>').join('') + '</ul>';
     corpo += '<label style="display:flex;gap:8px;align-items:flex-start;margin-top:14px;font-size:.84rem"><input type="checkbox" id="extrato-aprender" checked> ' +
@@ -788,8 +803,9 @@ const extratoConc = {
       const prev = Number(f.valor_previsto) || 0;
       f.status = (!prev || recebido >= prev - 0.05) ? 'recebido' : (recebido <= 0.005 && it.glosa > 0.005 ? 'glosado' : 'parcial');
       try { f.pago = financeiro.ehQuitado(f.status); } catch (e) { f.pago = f.status === 'recebido'; }
+      extratoConc._completarData(f, it.linhas, ext);
       f._conciliacoes = (f._conciliacoes || []).concat([{ chave, fonte: ext.fonte, competencia: ext.competencia, refs: it.linhas.map(l => l.ref),
-        valor: it.pago, glosa: it.glosa, data, em: new Date().toISOString(), arquivo: ext.arquivo || '' }]);
+        valor: it.pago, glosa: it.glosa, data, datas: it.linhas.map(l => l.data).filter(Boolean), em: new Date().toISOString(), arquivo: ext.arquivo || '' }]);
       f.observacoes = [f.observacoes, 'Conciliado pelo extrato ' + ext.fonte + ' ' + (ext.competencia || '') + ': R$ ' + extratoConc._fmt(it.pago) +
         (Math.abs(it.dif) > 0.05 ? ' (previsto R$ ' + extratoConc._fmt(prev) + ')' : '')].filter(Boolean).join(' · ');
       const salvo = store.save('financeiro', f);
@@ -814,6 +830,16 @@ const extratoConc = {
       try { store.notificarNuvem(salvo, 'Lançamento do extrato ' + ext.fonte, { silencioso: true }); } catch (e) {}
       criados++;
     });
+    /* conciliar de novo o mesmo extrato não soma nada de novo, mas completa a
+       data dos lançamentos que ficaram sem ela */
+    let datas = 0;
+    (res.jaAplicado || []).forEach(it => {
+      const f = store.getById('financeiro', it.fin._id);
+      if (!f || !extratoConc._completarData(f, it.linhas, ext)) return;
+      const salvo = store.save('financeiro', f);
+      try { store.notificarNuvem(salvo, 'Conciliação ' + ext.fonte, { silencioso: true }); } catch (e) {}
+      datas++;
+    });
     let aprendidos = 0, usados = 0, duvidas = [];
     if (aprender) {
       const an = extratoConc.analisar(ext);
@@ -823,7 +849,7 @@ const extratoConc = {
     }
     modal.close();
     try { if (state.currentModule === 'financeiro') financeiro.render(); } catch (e) {}
-    toast('✅ Conciliação ' + ext.fonte + ': ' + atualizados + ' recebido(s), ' + criados + ' lançado(s)' +
+    toast('✅ Conciliação ' + ext.fonte + ': ' + atualizados + ' recebido(s), ' + criados + ' lançado(s)' + (datas ? ', ' + datas + ' data(s) completada(s)' : '') +
       (aprender ? ' · ' + aprendidos + ' valor(es) aprendido(s), ' + usados + ' novo(s) no Gerar financeiro' : '') +
       (duvidas.length ? ' · ' + duvidas.length + ' dúvida(s) para você confirmar' : ''), 'success');
     extratoConc._ext = null; extratoConc._res = null;

@@ -26677,6 +26677,52 @@ await test('Meu paciente: busca, ícones abrindo o módulo de verdade dentro da 
   await page.close();
 });
 
+await test('Conciliação completa a data do procedimento pelo extrato; relatórios com período e lista dos sem data', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    window.confirm = () => true;
+    store.setList('financeiro', [
+      { _id: 's1', paciente: 'Sem Data Teste', senha: '777001', cbhpm_codigo: '31009000', valor_previsto: 100, status: 'pendente', convenio: 'Unimed' },
+      { _id: 's2', paciente: 'Sem Data Nome So', cbhpm_codigo: '31009000', valor_previsto: 50, status: 'pendente', convenio: 'Unimed' },
+      { _id: 'c1', paciente: 'Com Data Teste', data_proc: '2026-03-10', valor_previsto: 80, status: 'pendente', convenio: 'Unimed' },
+      { _id: 'c2', paciente: 'Fora Periodo Teste', data_proc: '2025-01-10', valor_previsto: 90, status: 'pendente', convenio: 'Unimed' }
+    ]);
+    const ext = { fonte: 'Unimed (teste)', competencia: '2026-10', linhas: [
+      { ref: 'r1', paciente: 'Nome Diferente', data: '2026-10-05', senha: '777001', codigo: '31009000', descricao: 'x', pago: 100, glosa: 0, convenio: 'Unimed' },
+      { ref: 'r2', paciente: 'Sem Data Nome So', data: '2026-10-06', codigo: '31009000', descricao: 'y', pago: 50, glosa: 0, convenio: 'Unimed' }
+    ] };
+    const res = extratoConc.conciliar(ext);
+    out.casouPelaSenha = res.confere.some(i => i.fin._id === 's1');
+    out.naoCasouSoNome = !res.confere.concat(res.diferenca).some(i => i.fin._id === 's2');
+    extratoConc.revisar(ext);
+    document.querySelectorAll('.extrato-lancar').forEach(x => { x.checked = false; });
+    extratoConc.aplicar();
+    try { modal.close(); } catch (e) {}
+    const s1 = store.getById('financeiro', 's1');
+    out.dataDoExtrato = s1.data_proc === '2026-10-05' && /Data do procedimento tirada do extrato/.test(s1.observacoes) && s1.status === 'recebido';
+    out.semDataContinua = !store.getById('financeiro', 's2').data_proc;
+    /* relatório: período e lista dos sem data */
+    financeiro._concPeriodo = { de: '2026-01-01', ate: '2026-12-31' };
+    financeiro.relatorioConciliacao('todos');
+    const txt = document.getElementById('modal-body').textContent;
+    out.periodo = /Período: 01\/01\/2026 a 31\/12\/2026/.test(txt) && /Com Data Teste/.test(txt) && !/Fora Periodo Teste/.test(txt);
+    out.listaSemData = /Sem data do procedimento — 1 lançamento/.test(txt) && /Sem Data Nome So/.test(txt);
+    try { modal.close(); } catch (e) {}
+    financeiro.relatorios();
+    out.menu = !!document.getElementById('conc-de') && document.getElementById('conc-de').value === '2026-01-01';
+    financeiro._concRapido('');
+    out.limpou = financeiro._concPeriodo === null;
+    try { modal.close(); } catch (e) {}
+    store.setList('financeiro', []);
+    orcamento.salvarCfg({ valoresPagos: {}, valoresPagosDuvidas: [] });
+    return out;
+  });
+  assert(r.casouPelaSenha && r.naoCasouSoNome && r.dataDoExtrato && r.semDataContinua, 'data pelo extrato: ' + JSON.stringify(r));
+  assert(r.periodo && r.listaSemData && r.menu && r.limpou, 'relatório com período: ' + JSON.stringify(r));
+  await page.close();
+});
+
 await browser.close();
 
 /* Resumo */

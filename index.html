@@ -4979,7 +4979,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-02a</b><br>
+    v7.1 · build <b id="build-tag">2026-12-02b</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -51112,10 +51112,35 @@ const financeiro = {
   },
 
   /* === RELATÓRIOS DE CONCILIAÇÃO === */
+  _concPeriodo: null,
+  _concDefinir() {
+    const de = (document.getElementById('conc-de') || {}).value || '';
+    const ate = (document.getElementById('conc-ate') || {}).value || '';
+    financeiro._concPeriodo = (de || ate) ? { de, ate } : null;
+  },
+  _concRapido(tipo) {
+    const r = tipo ? financeiro._intervaloRapido(tipo) : { de: '', ate: '' };
+    const de = document.getElementById('conc-de'), ate = document.getElementById('conc-ate');
+    if (de) de.value = r.de; if (ate) ate.value = r.ate;
+    financeiro._concDefinir();
+  },
   relatorios() {
     const html = `
       <div style="padding:6px 0">
-        <p style="font-size:.88rem;margin-bottom:14px">Escolha o tipo de relatório de conciliação:</p>
+        <div class="conc-periodo">
+          <div style="font-size:.84rem;font-weight:600;margin-bottom:4px">Período (data do procedimento)</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+            <input type="date" id="conc-de" value="${utils.escapeAttr((financeiro._concPeriodo || {}).de || '')}" onchange="financeiro._concDefinir()">
+            <span>até</span>
+            <input type="date" id="conc-ate" value="${utils.escapeAttr((financeiro._concPeriodo || {}).ate || '')}" onchange="financeiro._concDefinir()">
+            <button type="button" class="btn btn-xs" onclick="financeiro._concRapido('mes')">Mês</button>
+            <button type="button" class="btn btn-xs" onclick="financeiro._concRapido('semestre')">Semestre</button>
+            <button type="button" class="btn btn-xs" onclick="financeiro._concRapido('ano')">Ano</button>
+            <button type="button" class="btn btn-xs" onclick="financeiro._concRapido('')">Tudo</button>
+          </div>
+          <small style="color:var(--text-mute)">Lançamentos sem data do procedimento aparecem numa lista separada, no fim de cada relatório.</small>
+        </div>
+        <p style="font-size:.88rem;margin:12px 0 14px">Escolha o tipo de relatório de conciliação:</p>
         <div style="display:grid;grid-template-columns:1fr;gap:10px">
           <button class="btn" onclick="modal.close(); financeiro.relatorioConciliacao('todos')" style="text-align:left;padding:14px">
             <strong>📋 Conciliação geral</strong><br>
@@ -51480,7 +51505,30 @@ const financeiro = {
 
   /* Gera relatório expandido — "explode" cada registro em suas linhas de códigos */
   relatorioConciliacao(tipo) {
-    const todos = financeiro.ativos(store.list('financeiro'));
+    /* PERÍODO e SEM DATA. O período vale pela data do procedimento; o que
+       não tem data não cabe em período nenhum — sai numa lista própria, para
+       ser completado (a conciliação com o extrato preenche a data). */
+    const per = financeiro._concPeriodo || {};
+    const temData = r => !!String(r.data_proc || '').trim();
+    const ativosTodos = financeiro.ativos(store.list('financeiro'));
+    const semData = ativosTodos.filter(r => !temData(r));
+    const todos = ativosTodos.filter(r => {
+      if (!temData(r)) return false;
+      const d = String(r.data_proc).slice(0, 10);
+      return (!per.de || d >= per.de) && (!per.ate || d <= per.ate);
+    });
+    if (per.de) { try { financeiro._garantirNuvem(per.de, per.ate || '', () => financeiro.relatorioConciliacao(tipo)); } catch (e) {} }
+    const rotPer = (per.de || per.ate)
+      ? 'Período: ' + (per.de ? utils.formatarData(per.de) : 'início') + ' a ' + (per.ate ? utils.formatarData(per.ate) : 'hoje')
+      : 'Período: tudo';
+    const blocoSemData = semData.length ? `
+      <h4 style="margin:16px 0 6px">📅 Sem data do procedimento — ${semData.length} lançamento(s)</h4>
+      <p style="font-size:.78rem;color:var(--text-mute);margin:0 0 6px">Fora dos totais acima. Conciliar o extrato do mês preenche a data pela senha, guia ou carteirinha; ou edite o lançamento.</p>
+      <table class="dash-detail-table"><thead><tr><th>Paciente</th><th>Convênio</th><th>Senha</th><th>Procedimento</th><th class="dash-detail-num">Previsto</th><th>Status</th><th></th></tr></thead><tbody>${
+        semData.map(r => `<tr><td>${utils.escapeHTML(r.paciente || '')}</td><td>${utils.escapeHTML(r.convenio || '')}</td><td>${utils.escapeHTML(r.senha || '')}</td>
+          <td>${utils.escapeHTML(String(r.procedimento || '').slice(0, 60))}</td><td class="dash-detail-num">R$ ${utils.formatarBR(financeiro.valores(r).prev || 0)}</td>
+          <td>${utils.escapeHTML(r.status || 'pendente')}</td><td><button type="button" class="btn btn-xs" onclick="modal.close(); setTimeout(() => financeiro.editar(${utils.jsArg(r._id)}), 100)">Editar</button></td></tr>`).join('')
+      }</tbody></table>` : '';
     const linhas = [];
     const n = v => { const k = parseFloat(v); return Number.isFinite(k) ? k : 0; };
     const stReg = reg => financeiro.ehQuitado(reg.status) ? 'pago' :
@@ -51568,7 +51616,8 @@ const financeiro = {
     const sumR = filtradas.reduce((s, l) => s + (l.valor_recebido || 0), 0);
     const sumG = filtradas.reduce((s, l) => s + (l.glosa || 0), 0);
     const html = `
-      <p style="font-size:.82rem;color:var(--text-soft);margin-bottom:10px">${descricao}</p>
+      <p style="font-size:.82rem;color:var(--text-soft);margin-bottom:4px">${descricao}</p>
+      <p style="font-size:.8rem;font-weight:600;margin-bottom:10px">${utils.escapeHTML(rotPer)} · <a href="#" onclick="event.preventDefault(); modal.close(); financeiro.relatorios()">alterar</a></p>
       <div class="dash-modal-summary">
         <div class="totalizador"><div class="lbl">Códigos</div><div class="val">${filtradas.length}</div></div>
         <div class="totalizador"><div class="lbl">Previsto</div><div class="val">R$ ${utils.formatarBR(sumP)}</div></div>
@@ -51602,7 +51651,7 @@ const financeiro = {
           </tr>
         `).join('')}</tbody>
       </table>
-      `}`;
+      `}${blocoSemData}`;
     modal.open(titulo, html, '');
   },
 
