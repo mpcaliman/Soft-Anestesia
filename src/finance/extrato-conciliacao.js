@@ -392,7 +392,7 @@ const extratoConc = {
         const dig = v => String(v || '').replace(/\D/g, '');
         /* senha / nº da guia identificam o atendimento sem depender do nome */
         const alvos = [dig(l.senha), dig(l.guia)].filter(Boolean);
-        const mesmaSenha = alvos.length > 0 && [f.senha, f.senha_nova, f.guia_operadora].some(x => dig(x) && alvos.indexOf(dig(x)) >= 0);
+        const mesmaSenha = alvos.length > 0 && [f.senha, f.senha_nova, f.guia_operadora].concat(Array.isArray(f.senhas_extras) ? f.senhas_extras : []).some(x => dig(x) && alvos.indexOf(dig(x)) >= 0);
         const mesmaCarteira = !!l.carteira && !!dig(f.carteirinha) && dig(f.carteirinha) === dig(l.carteira);
         if (semData && !mesmaSenha && !mesmaCarteira) return;
         let sim = extratoConc._semelhanca(l.paciente, f.paciente);

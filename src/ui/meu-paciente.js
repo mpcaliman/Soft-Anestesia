@@ -124,16 +124,52 @@ const meuPaciente = {
     meuPaciente._pintar();
     setTimeout(() => { const inp = meuPaciente._host('mp-busca'); if (inp) inp.focus(); }, 50);
   },
+  /* Paciente que ainda não existe: abre o MESMO formulário completo do
+     cadastro, numa janela por cima do Meu paciente (sem trocar de tela). O
+     cartão é emprestado do módulo Pacientes e devolvido ao fechar ou salvar;
+     salvou, a janela fecha e o paciente novo já fica escolhido. */
   cadastrarNovo() {
     const nome = ((meuPaciente._host('mp-busca') || {}).value || '').trim();
     meuPaciente._fecharSugestoes();
-    meuPaciente._abrirModulo('pacientes', () => {
-      pacientes.editar(null, salvo => { if (salvo && salvo._id) setTimeout(() => meuPaciente.escolher(salvo._id), 80); });
-      setTimeout(() => {
-        const inp = document.querySelector('#' + pacientes.formId + ' [name="nome"]');
-        if (inp && nome) { inp.value = nome; inp.dispatchEvent(new Event('input', { bubbles: true })); }
-      }, 100);
+    try { if (auth.estaLogado && auth.estaLogado() && !auth.podeAcessar('pacientes')) { toast('Você não tem permissão para cadastrar pacientes.', 'warn'); return; } } catch (e) {}
+    const card = document.getElementById(pacientes.cardId);
+    if (!card) return;
+    meuPaciente._fecharJanelaCadastro();
+    const fundo = document.createElement('div');
+    fundo.id = 'mp-cad-janela';
+    fundo.className = 'mp-cad-janela';
+    fundo.setAttribute('role', 'dialog');
+    fundo.setAttribute('aria-modal', 'true');
+    meuPaciente._cadOrigem = { pai: card.parentNode, depois: card.nextSibling };
+    document.body.appendChild(fundo);
+    fundo.appendChild(card);
+    document.body.classList.add('tem-modal');
+    /* fechou (✕, Cancelar ou salvou): o cartão some — devolve e tira a janela */
+    meuPaciente._cadObs = new MutationObserver(() => { if (card.style.display === 'none') meuPaciente._fecharJanelaCadastro(); });
+    meuPaciente._cadObs.observe(card, { attributes: true, attributeFilter: ['style'] });
+    pacientes.editar(null, salvo => {
+      meuPaciente._fecharJanelaCadastro();
+      if (salvo && salvo._id) setTimeout(() => meuPaciente.escolher(salvo._id), 80);
     });
+    setTimeout(() => {
+      const inp = document.querySelector('#' + pacientes.formId + ' [name="nome"]');
+      if (inp && nome) { inp.value = nome; inp.dispatchEvent(new Event('input', { bubbles: true })); }
+      try { fundo.scrollTop = 0; } catch (e) {}
+    }, 100);
+  },
+  _cadOrigem: null,
+  _cadObs: null,
+  _fecharJanelaCadastro() {
+    if (meuPaciente._cadObs) { try { meuPaciente._cadObs.disconnect(); } catch (e) {} meuPaciente._cadObs = null; }
+    const card = document.getElementById(pacientes.cardId);
+    const o = meuPaciente._cadOrigem;
+    if (card && o && o.pai) {
+      if (o.depois && o.depois.parentNode === o.pai) o.pai.insertBefore(card, o.depois); else o.pai.appendChild(card);
+    }
+    meuPaciente._cadOrigem = null;
+    const fundo = document.getElementById('mp-cad-janela');
+    if (fundo) fundo.remove();
+    if (!document.getElementById('modal-backdrop') || !document.getElementById('modal-backdrop').classList.contains('show')) document.body.classList.remove('tem-modal');
   },
 
   /* ===================== página do paciente ===================== */
@@ -289,27 +325,66 @@ const meuPaciente = {
     const mod = k === 'dor' ? 'consulta' : k;
     const docs = meuPaciente.docs(mod).filter(d => k !== 'dor' || d.tipo_atendimento === 'consulta_dor')
       .filter(d => k !== 'consulta' || d.tipo_atendimento !== 'consulta_dor');
-    if (!docs.length) return meuPaciente.novoDoc(k);
+    /* rascunhos abertos (abas) deste paciente: continuar em vez de abrir outro */
+    const rasc = meuPaciente.rascunhosDoPaciente(mod).filter(r => {
+      const t = r.dados && r.dados.tipo_atendimento;
+      return k === 'dor' ? t === 'consulta_dor' : (k !== 'consulta' || t !== 'consulta_dor');
+    });
+    if (!docs.length && !rasc.length) return meuPaciente.novoDoc(k);
     const e = meuPaciente._e;
     docs.sort((a, b) => (!b._finalizado - !a._finalizado) || meuPaciente._data(mod, b).localeCompare(meuPaciente._data(mod, a)));
     meuPaciente._painelProprio(meuPaciente.ACOES.find(a => a[0] === k).slice(1).join(' '),
       '<p><button type="button" class="btn btn-primary btn-sm" data-mp-novo-doc="' + e(k) + '" onclick="meuPaciente.novoDoc(this.getAttribute(\'data-mp-novo-doc\'))">➕ Novo</button></p>' +
+      (rasc.length ? '<h4 style="margin:6px 0 4px;font-size:.86rem">✏️ Rascunhos em aberto deste paciente</h4><ul class="mp-lista" data-mp-rascunhos>' + rasc.map(r =>
+        '<li><span>' + e(r.label || 'Rascunho') + ' · <small>' + e(r.updatedAt ? utils.formatarData(String(r.updatedAt).slice(0, 10)) : '') + '</small></span>' +
+        '<button type="button" class="btn btn-xs btn-primary" data-mp-mod="' + e(mod) + '" data-mp-rasc="' + e(r.id) + '" onclick="meuPaciente.continuarRascunho(this.getAttribute(\'data-mp-mod\'), this.getAttribute(\'data-mp-rasc\'))">Continuar</button></li>').join('') + '</ul>' : '') +
+      (docs.length ? '<h4 style="margin:10px 0 4px;font-size:.86rem">📄 Salvos</h4>' : '') +
       '<ul class="mp-lista">' + docs.slice(0, 50).map(d =>
         '<li><span>' + e(utils.formatarData(meuPaciente._data(mod, d)) || 'sem data') + ' · ' + (d._finalizado ? 'finalizado' : '<b>em aberto</b>') + '</span>' +
         '<button type="button" class="btn btn-xs" data-mp-mod="' + e(mod) + '" data-mp-id="' + e(d._id) + '" onclick="meuPaciente.abrirDoc(this.getAttribute(\'data-mp-mod\'), this.getAttribute(\'data-mp-id\'))">' + (d._finalizado ? 'Abrir' : 'Continuar') + '</button></li>').join('') + '</ul>');
   },
-  /* novo documento já com o paciente */
+  /* Rascunhos (abas) do módulo que são deste paciente — mesmo critério dos
+     documentos salvos (vínculo do cadastro ou nome). Rascunho vazio fica fora. */
+  rascunhosDoPaciente(mod, p) {
+    p = p || meuPaciente._pac;
+    if (!p || typeof rascunhos === 'undefined' || !rascunhos.FORMS || !rascunhos.FORMS[mod]) return [];
+    let lista = [];
+    try { lista = rascunhos.list(mod) || []; } catch (e) { return []; }
+    return lista.filter(r => r && r.id && r.dados && meuPaciente.ehDoPaciente(mod, r.dados, p))
+      .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+  },
+  continuarRascunho(mod, id) {
+    const p = meuPaciente._pac;
+    if (p && meuPaciente.bloqueado(p, 'edicao')) { meuPaciente._avisoBloqueio(p, 'edicao'); return; }
+    if (p) meuPaciente._alertados.add(p._id + '|' + mod);
+    meuPaciente._abrirModulo(mod, () => { try { rascunhos.ativar(mod, id); } catch (e) { console.error(e); } });
+  },
+  /* novo documento já com o paciente. Em módulo com abas de rascunho, o novo
+     é SEMPRE uma aba nova: limpar a aba ativa apagava o rascunho de outro
+     paciente que estivesse em andamento nela. */
+  _novoEmCurso: 0,
   novoDoc(k) {
     const p = meuPaciente._pac;
     if (!p) return;
     const mod = k === 'dor' ? 'consulta' : k;
     if (meuPaciente.bloqueado(p, 'edicao')) { meuPaciente._avisoBloqueio(p, 'edicao'); return; }
+    /* duplo toque / segundo disparo: uma ficha só */
+    if (Date.now() - meuPaciente._novoEmCurso < 1500) return;
+    meuPaciente._novoEmCurso = Date.now();
     meuPaciente._alertados.add(p._id + '|' + mod);   /* já viu o alerta ao escolher */
-    if (state.dirty && state.currentModule === mod && !confirm('Há alterações não salvas em ' + (meuPaciente.ROT[mod] || mod) + '. Descartar e começar um novo?')) return;
+    const comAbas = typeof rascunhos !== 'undefined' && rascunhos.FORMS && rascunhos.FORMS[mod];
+    if (!comAbas && state.dirty && state.currentModule === mod && !confirm('Há alterações não salvas em ' + (meuPaciente.ROT[mod] || mod) + '. Descartar e começar um novo?')) { meuPaciente._novoEmCurso = 0; return; }
     meuPaciente._abrirModulo(mod, () => {
       try {
-        if (typeof rascunhos !== 'undefined' && rascunhos.FORMS && rascunhos.FORMS[mod]) rascunhos._zerar(mod);
-        else { const alvo = meuPaciente._modulo(mod); if (alvo && typeof alvo._zerar === 'function') alvo._zerar(); else utils.clearForm('form-' + mod); }
+        if (comAbas) {
+          const ativo = rascunhos.ativo(mod);
+          const r = ativo ? (rascunhos.list(mod) || []).find(x => x.id === ativo) : null;
+          let atual = null;
+          try { atual = rascunhos._coletar(mod); } catch (e) {}
+          const vazio = !ativo || (!rascunhos.temConteudo(mod, r) && !rascunhos.temConteudo(mod, { dados: atual }));
+          if (vazio) rascunhos._zerar(mod);
+          else rascunhos.novo(mod, { silencioso: true });
+        } else { const alvo = meuPaciente._modulo(mod); if (alvo && typeof alvo._zerar === 'function') alvo._zerar(); else utils.clearForm('form-' + mod); }
       } catch (e) {}
       const f = document.getElementById('form-' + mod);
       if (!f) return;
@@ -347,12 +422,14 @@ const meuPaciente = {
     Array.from(painel.children).forEach(c => { if (c !== el) c.classList.remove('mp-visivel'); });
     painel.appendChild(el);
     el.classList.add('mp-visivel');
+    try { meuPaciente._bannerEscopo(); } catch (e) {}
     meuPaciente._abrindo = mod;
     try { ui.navegar(mod); } finally { meuPaciente._abrindo = ''; }
     if (meuPaciente._abas.indexOf(mod) < 0) meuPaciente._abas.push(mod);
     meuPaciente._abaAtiva = mod;
     meuPaciente._mostrarPainel(true);
     meuPaciente._pintarAbas();
+    try { if (typeof rascunhos !== 'undefined' && rascunhos.FORMS && rascunhos.FORMS[mod]) rascunhos.renderAbas(mod); } catch (e) {}
     if (typeof depois === 'function') setTimeout(() => { try { depois(); } catch (e) { console.error(e); } }, 60);
   },
   irAba(mod) {
@@ -409,6 +486,7 @@ const meuPaciente = {
     }, 0);
   },
   _devolverTodos() {
+    const mods = Array.from(meuPaciente._embutidos.keys());
     meuPaciente._embutidos.forEach((orig, mod) => {
       const el = document.getElementById('module-' + mod);
       if (!el || !orig.pai) return;
@@ -423,6 +501,63 @@ const meuPaciente = {
     meuPaciente._abaAtiva = '';
     const painel = meuPaciente._host('mp-painel');
     if (painel) painel.querySelectorAll(':scope > .mp-proprio').forEach(x => x.remove());
+    /* de volta ao normal: abas de rascunho de todos os pacientes */
+    mods.forEach(m => { try { if (typeof rascunhos !== 'undefined' && rascunhos.FORMS && rascunhos.FORMS[m]) rascunhos.renderAbas(m); } catch (e) {} });
+  },
+
+  /* ===================== escopo: só o paciente escolhido =====================
+     Módulo aberto AQUI DENTRO mostra só o que é deste paciente: abas de
+     rascunho, "Carregar", "Buscar / Histórico"; Financeiro, Agenda e Pacientes
+     mostram só o formulário (sem a lista dos outros nem os botões gerais —
+     fechar caixa, conciliação, importar, relatórios). Nada é apagado: fora do
+     Meu paciente tudo volta como era. */
+  escopo(mod) {
+    const p = meuPaciente._pac;
+    if (!p || !mod || !meuPaciente._embutidos.has(mod)) return null;
+    const el = document.getElementById('module-' + mod);
+    const painel = meuPaciente._host('mp-painel');
+    if (!el || !painel || el.parentNode !== painel) return null;
+    return p;
+  },
+  filtrar(mod, lista) {
+    const p = meuPaciente.escopo(mod);
+    if (!p || !Array.isArray(lista)) return lista;
+    return lista.filter(d => meuPaciente.ehDoPaciente(mod, d, p));
+  },
+  filtrarAbas(mod, wrap) {
+    const p = meuPaciente.escopo(mod);
+    if (!p || !wrap) return;
+    let ativo = '';
+    try { ativo = rascunhos.ativo(mod); } catch (e) {}
+    const lista = (() => { try { return rascunhos.list(mod) || []; } catch (e) { return []; } })();
+    let ocultas = 0;
+    wrap.querySelectorAll('.rasc-tab[data-id]').forEach(t => {
+      const r = lista.find(x => x.id === t.dataset.id);
+      const dele = r && r.dados && meuPaciente.ehDoPaciente(mod, r.dados, p);
+      if (!dele && t.dataset.id !== ativo) { t.style.display = 'none'; ocultas++; }
+    });
+    const cont = wrap.querySelector('.rasc-tab-count');
+    if (cont) cont.remove();
+    if (ocultas) {
+      const s = document.createElement('span');
+      s.className = 'rasc-tab-count';
+      s.textContent = 'só de ' + (p.nome || 'este paciente') + ' · ' + ocultas + ' de outros pacientes ocultas aqui';
+      wrap.appendChild(s);
+    }
+  },
+  _bannerEscopo() {
+    const painel = meuPaciente._host('mp-painel');
+    const p = meuPaciente._pac;
+    if (!painel) return;
+    let b = painel.querySelector(':scope > .mp-escopo-banner');
+    if (!p) { if (b) b.remove(); painel.classList.remove('mp-escopo'); return; }
+    if (!b) { b = document.createElement('div'); b.className = 'mp-escopo-banner'; painel.insertBefore(b, painel.firstChild); }
+    b.textContent = '👤 Mostrando só: ' + (p.nome || '') + ' — fora do Meu paciente, tudo volta ao normal. ';
+    const v = document.createElement('button');
+    v.type = 'button'; v.className = 'btn btn-xs'; v.textContent = '↩ Voltar ao paciente';
+    v.addEventListener('click', () => { try { meuPaciente.voltar(); } catch (e) {} });
+    b.appendChild(v);
+    painel.classList.add('mp-escopo');
   },
 
   /* ===================== painéis próprios ===================== */
@@ -458,17 +593,175 @@ const meuPaciente = {
     if (!p.length) return '<p class="mp-vazio">Nenhuma pendência deste paciente. 🎉</p>';
     return '<ul class="mp-lista">' + p.map(x => '<li><span>' + e(x.data ? utils.formatarData(x.data) : 'sem data') + ' · ' + e(x.texto) + '</span>' + meuPaciente._botaoAbrir(x.mod, x.id) + '</li>').join('') + '</ul>';
   },
+  /* ===================== anexos =====================
+     Tudo o que foi anexado para o paciente, de qualquer módulo (clínicos,
+     financeiro, orçamento) e do próprio cadastro. Incluir aqui (📷 foto ou
+     📄 PDF) guarda no CADASTRO do paciente: o arquivo sobe para a nuvem da
+     clínica (mesmo caminho e mesmas regras do prontuário) e o cadastro leva
+     só a referência — nunca o arquivo dentro do registro. */
+  MODS_ANEXO: ['pre', 'consulta', 'anestesia', 'recuperacao', 'termo', 'prescricao', 'documentos', 'risco', 'financeiro', 'orcamento'],
+  _todosAnexos() {
+    const p = meuPaciente._pac;
+    const itens = [];
+    if (!p) return itens;
+    const cad = store.getById('pacientes', p._id) || p;
+    try { prontuario._anexosDo(cad).forEach(r => itens.push({ mod: 'pacientes', id: cad._id, campo: r.campo, indice: r.indice, doc: r.doc, data: r.doc.data || '' })); } catch (e) {}
+    meuPaciente.MODS_ANEXO.forEach(mod => {
+      let docs = [];
+      try { docs = meuPaciente.docs(mod); } catch (e) {}
+      docs.forEach(d => {
+        let refs = [];
+        try { refs = prontuario._anexosDo(d); } catch (e) {}
+        refs.forEach(r => itens.push({ mod, id: d._id, campo: r.campo, indice: r.indice, doc: r.doc, data: r.doc.data || meuPaciente._data(mod, d) }));
+      });
+    });
+    itens.sort((a, b) => String(b.data || '').localeCompare(String(a.data || '')));
+    return itens;
+  },
   _htmlAnexos() {
     const e = meuPaciente._e;
-    const itens = [];
-    meuPaciente.CLINICOS.concat(['financeiro']).forEach(mod => meuPaciente.docs(mod).forEach(d => {
-      const anexos = [].concat(Array.isArray(d._docs) ? d._docs : [], Array.isArray(d.anexos) ? d.anexos : [], Array.isArray(d._docsOrigem) ? d._docsOrigem : []);
-      anexos.forEach(a => { if (a) itens.push({ mod, id: d._id, nome: a.nome || a.name || a.categoria || 'anexo', cat: a.categoria || '', data: meuPaciente._data(mod, d) }); });
-    }));
-    if (!itens.length) return '<p class="mp-vazio">Nenhum anexo nos documentos deste paciente.</p>';
-    return '<p style="font-size:.8rem;color:var(--text-mute)">O anexo abre dentro do documento em que foi guardado.</p><ul class="mp-lista">' +
-      itens.map(x => '<li><span>📎 ' + e(x.nome) + (x.cat ? ' <small>(' + e(x.cat) + ')</small>' : '') + ' · ' + e(meuPaciente.ROT[x.mod] || x.mod) + ' de ' + e(x.data ? utils.formatarData(x.data) : '—') + '</span>' +
-        meuPaciente._botaoAbrir(x.mod, x.id, 'Abrir documento') + '</li>').join('') + '</ul>';
+    const itens = meuPaciente._todosAnexos();
+    meuPaciente._anexosVistos = itens;
+    const cats = (typeof prontuario !== 'undefined' && prontuario.CATS) || ['Exame', 'Documento', 'Outro'];
+    const podeExcluir = meuPaciente.podeExcluirAnexo();
+    const topo = '<div class="mp-anexo-novo">' +
+      '<label style="font-size:.8rem">Categoria <select id="mp-anexo-cat">' + cats.map(c => '<option>' + e(c) + '</option>').join('') + '</select></label> ' +
+      '<label class="btn btn-primary btn-sm">📷 Foto<input type="file" id="mp-anexo-foto" accept="image/*" capture="environment" hidden onchange="meuPaciente.incluirAnexos(this)"></label> ' +
+      '<label class="btn btn-primary btn-sm">📄 PDF / arquivo<input type="file" id="mp-anexo-arq" accept="image/*,application/pdf" multiple hidden onchange="meuPaciente.incluirAnexos(this)"></label>' +
+      '<p style="font-size:.76rem;color:var(--text-mute);margin:4px 0 0">Fica no cadastro do paciente, na nuvem da clínica. Fotos e PDF (até 10 MB).</p></div>';
+    if (!itens.length) return topo + '<p class="mp-vazio">Nenhum anexo deste paciente ainda.</p>';
+    return topo + '<ul class="mp-lista">' + itens.map((x, i) => {
+      const d = x.doc || {};
+      const ic = d.tipo === 'pdf' ? '📄' : (d.tipo === 'imagem' ? '🖼️' : '📎');
+      const onde = x.mod === 'pacientes' ? 'Cadastro' : (meuPaciente.ROT[x.mod] || x.mod);
+      return '<li><span>' + ic + ' ' + e(d.nome || d.name || 'anexo') + (d.categoria ? ' <small>(' + e(d.categoria) + ')</small>' : '') +
+        ' · ' + e(onde) + ' · ' + e(x.data ? utils.formatarData(String(x.data).slice(0, 10)) : '—') + '</span><span style="display:flex;gap:4px">' +
+        '<button type="button" class="btn btn-xs" data-mp-anexo="' + i + '" onclick="meuPaciente.verAnexo(+this.getAttribute(\'data-mp-anexo\'))">👁 Abrir</button>' +
+        (x.mod !== 'pacientes' ? meuPaciente._botaoAbrir(x.mod, x.id, 'Documento') : '') +
+        (x.mod === 'pacientes' && podeExcluir ? '<button type="button" class="btn btn-xs btn-danger" data-mp-anexo="' + i + '" onclick="meuPaciente.excluirAnexo(+this.getAttribute(\'data-mp-anexo\'))">✕</button>' : '') +
+        '</span></li>';
+    }).join('') + '</ul>';
+  },
+  _anexosVistos: [],
+  verAnexo(i) {
+    const x = meuPaciente._anexosVistos[i];
+    if (!x) return;
+    try { prontuario.verDoc(x.doc); } catch (e) { toast('Não consegui abrir o anexo', 'warn'); }
+  },
+  /* quem pode excluir (Ajustes → Bloqueio de tela): só gestor (padrão),
+     gestor e médicos, ou todos */
+  KEY_EXCLUSAO: 'medsys.v7.anexos_exclusao',
+  regraExclusao() {
+    try { const v = localStorage.getItem(meuPaciente.KEY_EXCLUSAO); if (v === 'medicos' || v === 'todos') return v; } catch (e) {}
+    return 'gestor';
+  },
+  _perfil() {
+    try { const u = auth.usuarioAtual && auth.usuarioAtual(); return u ? (u.perfil || '') : 'admin'; } catch (e) { return ''; }
+  },
+  podeExcluirAnexo() {
+    const r = meuPaciente.regraExclusao(), pf = meuPaciente._perfil();
+    if (pf === 'admin') return true;
+    if (r === 'todos') return true;
+    return r === 'medicos' && pf === 'medico';
+  },
+  definirExclusaoAnexos(v) {
+    if (meuPaciente._perfil() !== 'admin') {
+      toast('Só o gestor muda quem pode excluir anexos.', 'warn');
+      meuPaciente.pintarAjusteExclusao();
+      return;
+    }
+    try { localStorage.setItem(meuPaciente.KEY_EXCLUSAO, (v === 'medicos' || v === 'todos') ? v : 'gestor'); } catch (e) {}
+    toast('Exclusão de anexos: ' + ({ gestor: 'só o gestor', medicos: 'gestor e médicos', todos: 'todos' }[meuPaciente.regraExclusao()]));
+  },
+  pintarAjusteExclusao() {
+    const sel = document.getElementById('anexos-exclusao');
+    if (!sel) return;
+    sel.value = meuPaciente.regraExclusao();
+    sel.disabled = meuPaciente._perfil() !== 'admin';
+  },
+  _lerArquivo(file) {
+    return new Promise((ok, falha) => {
+      const ehPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+      const r = new FileReader();
+      r.onerror = () => falha(new Error('não consegui ler ' + file.name));
+      r.onload = () => {
+        if (ehPdf) { ok({ dataurl: r.result, mime: 'application/pdf', tipo: 'pdf', bytes: file.size }); return; }
+        const img = new Image();
+        img.onerror = () => falha(new Error('não consegui ler a imagem ' + file.name));
+        img.onload = () => {
+          const max = prontuario.MAX_DIM || 1600;
+          const esc = Math.min(1, max / Math.max(img.width, img.height));
+          const w = Math.round(img.width * esc), h = Math.round(img.height * esc);
+          const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+          cv.getContext('2d').drawImage(img, 0, 0, w, h);
+          const du = cv.toDataURL('image/jpeg', 0.82);
+          ok({ dataurl: du, mime: 'image/jpeg', tipo: 'imagem', bytes: Math.round(du.length * 0.75) });
+        };
+        img.src = r.result;
+      };
+      r.readAsDataURL(file);
+    });
+  },
+  async incluirAnexos(input) {
+    const p = meuPaciente._pac;
+    const files = Array.from((input && input.files) || []);
+    if (input) input.value = '';
+    if (!p || !files.length) return;
+    if (meuPaciente.bloqueado(p, 'edicao')) { meuPaciente._avisoBloqueio(p, 'edicao'); return; }
+    if (!prontuario._nuvemOk()) { toast('📴 Anexo do cadastro precisa da nuvem: entre na conta e tente de novo.', 'warn'); return; }
+    const cat = ((document.getElementById('mp-anexo-cat') || {}).value) || 'Exame';
+    const pacId = p._id;
+    let ok = 0;
+    for (const file of files) {
+      const ehImg = String(file.type || '').indexOf('image/') === 0;
+      const ehPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+      if (!ehImg && !ehPdf) { toast('Só foto ou PDF: ' + file.name, 'warn'); continue; }
+      if (ehPdf && file.size > prontuario.MAX_PDF_NUVEM) { toast('PDF "' + file.name + '" acima de ' + Math.round(prontuario.MAX_PDF_NUVEM / 1048576) + ' MB', 'warn'); continue; }
+      try {
+        toast('☁️ Enviando ' + file.name + '…');
+        const lido = await meuPaciente._lerArquivo(file);
+        const attachmentId = prontuario._novoId();
+        const up = await prontuario._upload(prontuario._dataurlParaBlob(lido.dataurl, lido.mime), file.name, lido.mime, { attachmentId });
+        /* trocou de paciente no meio do envio: não grava no paciente errado */
+        if (!meuPaciente._pac || meuPaciente._pac._id !== pacId) return;
+        const atual = store.getById('pacientes', pacId);
+        if (!atual) return;
+        let quem = '';
+        try { const u = auth.usuarioAtual && auth.usuarioAtual(); quem = (u && (u.nome || u.email)) || ''; } catch (e) {}
+        const doc = { attachment_id: up.attachmentId || attachmentId, nome: file.name, tipo: lido.tipo, mime_type: lido.mime,
+          categoria: cat, tamanho: lido.bytes, data: utils.hojeISO(), storage_path: up.path, hash: up.hash || null,
+          origem: 'Meu paciente', incluido_por: quem, incluido_em: new Date().toISOString() };
+        const docs = (Array.isArray(atual._docs) ? atual._docs : []).concat([doc]);
+        const salvo = store.save('pacientes', Object.assign({}, atual, { _docs: docs }));
+        try { store.notificarNuvem(salvo, 'Paciente', { silencioso: true }); } catch (e) {}
+        if (salvo) meuPaciente._pac = salvo;
+        ok++;
+      } catch (er) {
+        toast('⚠️ Não foi possível anexar ' + file.name + ': ' + (er && er.message || er), 'warn');
+      }
+    }
+    if (ok) {
+      toast('📎 ' + ok + ' anexo(s) incluído(s) no cadastro de ' + (p.nome || 'paciente'));
+      meuPaciente._painelProprio('📎 Anexos', meuPaciente._htmlAnexos());
+      try { meuPaciente.renderTempo(); } catch (e) {}
+    }
+  },
+  excluirAnexo(i) {
+    const x = meuPaciente._anexosVistos[i];
+    const p = meuPaciente._pac;
+    if (!x || !p || x.mod !== 'pacientes') return;
+    if (!meuPaciente.podeExcluirAnexo()) { toast('Você não tem permissão para excluir anexos (Ajustes).', 'warn'); return; }
+    if (meuPaciente.bloqueado(p, 'edicao')) { meuPaciente._avisoBloqueio(p, 'edicao'); return; }
+    if (!confirm('Excluir o anexo "' + ((x.doc && x.doc.nome) || 'anexo') + '" do cadastro?')) return;
+    const atual = store.getById('pacientes', p._id);
+    if (!atual) return;
+    const alvo = x.doc || {};
+    const docs = (Array.isArray(atual._docs) ? atual._docs : []).filter(d => !(d && ((alvo.attachment_id && d.attachment_id === alvo.attachment_id) || (alvo.storage_path && d.storage_path === alvo.storage_path))));
+    const salvo = store.save('pacientes', Object.assign({}, atual, { _docs: docs }));
+    try { store.notificarNuvem(salvo, 'Paciente', { silencioso: true }); } catch (e) {}
+    if (salvo) meuPaciente._pac = salvo;
+    toast('Anexo retirado do cadastro');
+    meuPaciente._painelProprio('📎 Anexos', meuPaciente._htmlAnexos());
   },
   _htmlFinanceiro() {
     const e = meuPaciente._e;

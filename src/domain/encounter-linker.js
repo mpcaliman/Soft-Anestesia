@@ -1170,6 +1170,8 @@ const rascunhos = {
       html += `<span class="rasc-tab-count">${list.length} fichas em paralelo</span>`;
     }
     wrap.innerHTML = html;
+    /* dentro do Meu paciente: só as abas daquele paciente */
+    try { if (typeof meuPaciente !== 'undefined') meuPaciente.filtrarAbas(mod, wrap); } catch (e) {}
     /* Liga handler único via delegation — mais confiável que onclick inline */
     if (!wrap.dataset.handlerLigado) {
       wrap.addEventListener('click', (ev) => {

@@ -713,6 +713,8 @@ html[data-theme="dark"] .theme-toggle:hover {
 .mp-lista { list-style: none; margin: 0; padding: 0; }
 .mp-lista li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid var(--border); font-size: .86rem; }
 .mp-vazio { color: var(--text-mute); font-size: .86rem; }
+.mp-anexo-novo { padding: 8px 10px; margin-bottom: 8px; border: 1px dashed var(--border); border-radius: 8px; }
+.mp-anexo-novo label.btn { cursor: pointer; }
 .mp-tempo-filtros { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
 .mp-tempo-lista { list-style: none; margin: 0; padding: 0 0 0 4px; border-left: 2px solid var(--border); }
 .mp-tempo-item { display: flex; gap: 8px; padding: 6px 6px 6px 10px; margin-left: -1px; cursor: pointer; border-radius: 0 8px 8px 0; font-size: .82rem; }
@@ -723,6 +725,17 @@ html[data-theme="dark"] .theme-toggle:hover {
 .mp-tempo-estado.aberto { background: #fff4e5; color: #7a4b12; }
 .mp-bl-linha { display: grid; gap: 4px; padding: 8px 0; border-top: 1px solid var(--border); }
 .mp-bl-linha small { color: var(--text-mute); font-size: .76rem; }
+.mp-escopo-banner { margin: 0 0 8px; padding: 6px 10px; border-radius: 8px; background: var(--primary-soft); color: var(--primary-darker); font-size: .84rem; font-weight: 600; }
+/* Financeiro, Agenda e Pacientes abertos no Meu paciente: só o formulário
+   (sem a lista dos outros pacientes nem os botões gerais) */
+#mp-painel.mp-escopo > #module-financeiro > .action-bar,
+#mp-painel.mp-escopo > #module-agenda > .action-bar,
+#mp-painel.mp-escopo > #module-pacientes > .action-bar,
+#mp-painel.mp-escopo > #module-financeiro > .container > :not(#financeiro-form-card),
+#mp-painel.mp-escopo > #module-agenda > .container > :not(#agenda-form-card),
+#mp-painel.mp-escopo > #module-pacientes > .container > :not(#pacientes-form-card) { display: none !important; }
+.mp-cad-janela { position: fixed; inset: 0; z-index: 1280; background: rgba(15, 37, 64, .55); overflow: auto; padding: 24px 12px; }
+.mp-cad-janela > .card { max-width: 980px; margin: 0 auto; box-shadow: 0 12px 40px rgba(0,0,0,.25); }
 @media (max-width: 900px) {
   .mp-pagina { grid-template-columns: 1fr; }
   .mp-lateral { position: static; max-height: none; }
@@ -4979,7 +4992,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-02b</b><br>
+    v7.1 · build <b id="build-tag">2026-12-02c</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -6454,6 +6467,8 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
                 <option>Ventilação espontânea (sem dispositivo)</option>
                 <option>Cânula/cateter nasal de O₂</option>
                 <option>Máscara facial</option>
+                <option>Máscara com reservatório</option>
+                <option>Máscara de Venturi</option>
                 <option>Máscara laríngea</option>
                 <option>Intubação orotraqueal</option>
                 <option>Intubação nasotraqueal</option>
@@ -8857,6 +8872,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     <button class="btn" onclick="financeiro.caixa.abrir()" title="Fechamento de caixa do dia: recebido, realizado e a receber, por convênio e forma de pagamento"><span class="icon">🧾</span> Fechar caixa</button>
     <button class="btn" onclick="importFin.abrir()" title="Importar a aba Consolidado da conciliação (CSV) como lançamentos do Financeiro"><span class="icon">📥</span> Importar planilha</button>
     <button class="btn" onclick="importUnimed.abrir()" title="Importar o pacote da conciliação catálogo × Unimed (.zip) e revisar os vínculos"><span class="icon">🧾</span> Conciliação Unimed</button>
+    <button class="btn" onclick="juntarFin.abrir()" title="Mesmo paciente, mesmo dia e mesmo hospital em lançamentos separados: junta num lançamento só, com todos os códigos"><span class="icon">🔗</span> Juntar atendimentos</button>
     <button class="btn btn-primary" onclick="extratoConc.abrir()" title="Lê o PDF de pagamento da Coopanest ou da Unimed neste aparelho e concilia com os lançamentos"><span class="icon">📑</span> Conciliar extrato (PDF)</button>
     <button class="btn" onclick="extratoConc.abrirValores()" title="Quanto cada convênio pagou por código: porte cirúrgico × porte anestésico × valor — e usar no Gerar financeiro"><span class="icon">📈</span> Valores pagos</button>
     <!-- UM RELATÓRIO SÓ. "Relatório do período" e "Relatório mensal" faziam a
@@ -10304,6 +10320,17 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
             <option value="360">6 horas</option>
           </select>
           <button type="button" class="btn btn-sm" onclick="auth.bloquearAgora()" title="Sair e pedir a senha imediatamente">🔒 Bloquear agora</button>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:14px;padding:11px 12px;background:var(--surface-alt);border-radius:8px">
+          <div style="flex:1;min-width:180px">
+            <label for="anexos-exclusao" style="font-size:.8rem;font-weight:600;display:block;margin-bottom:3px">📎 Quem pode excluir anexos do paciente</label>
+            <small style="font-size:.72rem;color:var(--text-mute)">Vale para os anexos incluídos no <b>Meu paciente</b>. Excluir tira o anexo do cadastro; o arquivo na nuvem só o gestor apaga. Só o gestor muda esta opção. <b>Vale neste aparelho.</b></small>
+          </div>
+          <select id="anexos-exclusao" onchange="meuPaciente.definirExclusaoAnexos(this.value)" style="font-size:.85rem;padding:6px 8px">
+            <option value="gestor">Só o gestor</option>
+            <option value="medicos">Gestor e médicos</option>
+            <option value="todos">Todos com acesso ao paciente</option>
+          </select>
         </div>
 
       </div>
@@ -12647,11 +12674,15 @@ const importProd = {
     if (iCab < 0) return { erro: 'Não achei o cabeçalho da planilha de produtividade (colunas Data, Nome e Senha/Convênio).' };
     const C = importProd._colunas(linhas[iCab]);
     const cabTxt = linhas[iCab].map(importProd._norm).join('|');
-    const r = { novos: [], repetidos: [], jaImportados: 0, iguaisNaPlanilha: 0, pulados: {}, ilegiveis: [], porAno: {}, porConvenio: {} };
+    const r = { novos: [], repetidos: [], jaImportados: 0, iguaisNaPlanilha: 0, juntadas: 0, pulados: {}, ilegiveis: [], porAno: {}, porConvenio: {} };
     /* o que já existe: TODOS os lançamentos (inclusive os da conciliação),
        por paciente+dia, por senha e por ID */
     const ex = (store.list('financeiro') || []).filter(x => x && x._id && x.status !== 'cancelado');
     const porId = new Set(ex.map(x => x._id));
+    /* linhas da planilha que já entraram — também as que foram juntadas
+       num lançamento só (o lançamento guarda de quais linhas veio) */
+    const porImport = new Set();
+    ex.forEach(x => { if (x._importId) porImport.add(x._importId); (x._importPartes || []).forEach(k => porImport.add(k)); });
     const porDia = new Map(), porSenha = new Map();
     ex.forEach(x => {
       const d = String(x.data_proc || '').slice(0, 10);
@@ -12661,6 +12692,7 @@ const importProd = {
       }));
     });
     const vistos = new Set();
+    const lidos = [];
     linhas.slice(iCab + 1).forEach((cel, i) => {
       const nLinha = iCab + 2 + i;
       if (!cel || cel.every(c => !String(c || '').trim())) return;
@@ -12674,7 +12706,33 @@ const importProd = {
       const it = x.it;
       if (vistos.has(it._id)) { r.iguaisNaPlanilha++; return; }
       vistos.add(it._id);
-      if (porId.has(it._id)) { r.jaImportados++; return; }
+      lidos.push(x);
+    });
+    /* MESMO PACIENTE, MESMO DIA, MESMO HOSPITAL = UM ATENDIMENTO. A planilha
+       põe cada procedimento numa linha (EDA numa, colonoscopia noutra); no
+       sistema é um lançamento só, com todos os códigos. */
+    const grupos = new Map();
+    lidos.forEach(x => {
+      const k = juntarFin.chave(x.it) || ('id|' + x.it._id);
+      if (!grupos.has(k)) grupos.set(k, []);
+      grupos.get(k).push(x);
+    });
+    const unidos = [];
+    grupos.forEach(g => {
+      if (g.length === 1) { unidos.push(g[0]); return; }
+      const partes = g.map(x => x.it._importId).sort();
+      const idG = 'PRD-' + importProd._hash(partes.join('|'));
+      const m = juntarFin.mesclar(g.map(x => x.it));
+      delete m._juntados;
+      m._id = 'prd_' + idG.slice(4); m._importId = idG; m._importPartes = partes;
+      m.observacoes = '🔗 ' + g.length + ' linhas da planilha juntadas (mesmo paciente, dia e hospital) — ' + idG + '\n' + m.observacoes;
+      r.juntadas += g.length - 1;
+      unidos.push({ it: m, senhas: Array.from(new Set([].concat(...g.map(x => x.senhas)))) });
+    });
+    unidos.forEach(x => {
+      const it = x.it;
+      const partes = it._importPartes || [it._importId];
+      if (porId.has(it._id) || partes.every(k => porImport.has(k))) { r.jaImportados++; return; }
       /* procura o mesmo atendimento já lançado */
       const nn = importProd._nn(it.paciente);
       let achado = null, como = '';
@@ -12766,6 +12824,7 @@ const importProd = {
       '<p>👤 Pacientes novos no cadastro: <b>' + pacs.length + '</b>' +
       (r.jaImportados ? '<br>✔️ Já importados desta planilha antes (não duplica): <b>' + r.jaImportados + '</b>' : '') +
       (r.iguaisNaPlanilha ? '<br>Linhas idênticas dentro da planilha (entra uma só): <b>' + r.iguaisNaPlanilha + '</b>' : '') +
+      (r.juntadas ? '<br>🔗 Procedimentos do mesmo paciente, dia e hospital juntados num lançamento só (com todos os códigos): <b>' + r.juntadas + '</b> linha(s)' : '') +
       (pul ? '<br>Fora da importação: ' + pul : '') + '</p>' +
       (r.ilegiveis.length ? '<details style="margin:0 0 8px"><summary style="cursor:pointer">📝 Linhas que não consegui ler (' + r.ilegiveis.length + ') — corrija na planilha e importe de novo</summary>' +
         '<ul style="margin:6px 0 0 18px;font-size:.78rem;max-height:180px;overflow:auto">' +
@@ -12824,6 +12883,178 @@ const importProd = {
       try { if (state.currentModule === 'financeiro') financeiro.render(); } catch (e) {}
       return res;
     } finally { importProd._rodando = false; }
+  }
+};
+
+/* ============================================================================
+   JUNTAR ATENDIMENTOS — mesmo paciente, mesmo dia, mesmo hospital
+   A planilha de produção punha cada procedimento numa linha; o atendimento é
+   um só e a cobrança também: UM lançamento com todos os códigos. Serve à
+   importação (já entra junto) e ao botão "🔗 Juntar atendimentos" do
+   Financeiro (para o que já foi importado separado). Os lançamentos que
+   somem da lista não são apagados: ficam cancelados, com "juntado em" e o
+   id do lançamento que os recebeu — dá para conferir e desfazer à mão.
+============================================================================ */
+const juntarFin = {
+  chave(x) {
+    if (!x || !x.paciente || !x.data_proc) return '';
+    return importProd._nn(x.paciente) + '|' + String(x.data_proc).slice(0, 10) + '|' + utils.semAcento(x.hospital || '').replace(/\s+/g, ' ').trim();
+  },
+  /* descrição sem o código na frente ("40201120 - 40201120 EDA" → "EDA") */
+  _desc(x) {
+    let d = String((x && x.procedimento) || '').trim(), antes;
+    do { antes = d; d = d.replace(/^(\d{8}|\d\.\d{2}\.\d{2}\.\d{2}-\d)\s*-?\s*/, '').trim(); } while (d !== antes);
+    return d;
+  },
+  _dig(v) { return String(v == null ? '' : v).replace(/\D/g, ''); },
+  mesclar(itens) {
+    const ord = itens.slice().sort((a, b) =>
+      String(a.hora_proc || '99').localeCompare(String(b.hora_proc || '99')) ||
+      String(a._createdAt || '').localeCompare(String(b._createdAt || '')));
+    const base = Object.assign({}, ord[0]);
+    const descs = [], cods = [], vistosCod = new Set();
+    ord.forEach(x => {
+      const d = juntarFin._desc(x);
+      if (d && descs.indexOf(d) < 0) descs.push(d);
+      const lc = Array.isArray(x.codigos) && x.codigos.length ? x.codigos
+        : (x.cbhpm_codigo ? [{ codigo: x.cbhpm_codigo, descricao: d, qtd: 1, grau: 100 }] : []);
+      lc.forEach((c, i) => {
+        const k = juntarFin._dig(c && c.codigo);
+        if (k && vistosCod.has(k)) return;
+        if (k) vistosCod.add(k);
+        cods.push(Object.assign({}, c, { descricao: (c && c.descricao) || (i === 0 ? d : '') }));
+      });
+    });
+    /* o que um tem e o outro não: preenche, nunca sobrescreve */
+    ord.slice(1).forEach(x => Object.keys(x).forEach(k => {
+      if (k.charAt(0) === '_' || k === 'observacoes') return;
+      const vazio = base[k] === undefined || base[k] === null || base[k] === '';
+      if (vazio && x[k] !== undefined && x[k] !== null && x[k] !== '') base[k] = x[k];
+    }));
+    base.codigos = cods;
+    base.cbhpm_codigo = (cods[0] && cods[0].codigo) || base.cbhpm_codigo || '';
+    base.procedimento = (base.cbhpm_codigo ? base.cbhpm_codigo + ' - ' : '') + descs.join(' + ');
+    const soma = k => {
+      const v = ord.map(x => parseFloat(x[k])).filter(Number.isFinite);
+      return v.length ? Math.round(v.reduce((a, b) => a + b, 0) * 100) / 100 : '';
+    };
+    ['valor_previsto', 'valor_recebido', 'glosa'].forEach(k => { base[k] = soma(k); });
+    /* senhas: a principal fica em "senha"; as outras não se perdem (a
+       conciliação do extrato também procura nelas) */
+    const senhas = [];
+    ord.forEach(x => [x.senha, x.senha_nova].concat(x.senhas_extras || []).forEach(v => {
+      const d = String(v == null ? '' : v).trim();
+      if (d && !senhas.some(s => juntarFin._dig(s) === juntarFin._dig(d))) senhas.push(d);
+    }));
+    if (!base.senha && senhas.length) base.senha = senhas[0];
+    const extras = senhas.filter(sn => juntarFin._dig(sn) !== juntarFin._dig(base.senha) && juntarFin._dig(sn) !== juntarFin._dig(base.senha_nova));
+    if (extras.length) base.senhas_extras = extras; else delete base.senhas_extras;
+    const st = ord.map(x => x.status || 'pendente');
+    const uniq = Array.from(new Set(st));
+    if (uniq.length === 1) base.status = uniq[0];
+    else if (st.some(x => x === 'recebido' || x === 'parcial') && st.some(x => !financeiro.ehQuitado(x))) base.status = 'parcial';
+    else base.status = ['pendente', 'glosado', 'faturado', 'parcial', 'recebido', 'finalizado', 'cortesia'].find(x => uniq.indexOf(x) >= 0) || uniq[0];
+    base.pago = financeiro.ehQuitado(base.status);
+    const datasRec = ord.map(x => String(x.data_recebimento || '')).filter(Boolean).sort();
+    if (datasRec.length) { base.data_recebimento = datasRec[datasRec.length - 1]; base.data_pagamento = base.data_pagamento || base.data_recebimento; }
+    if (ord.some(x => x.tipo_atendimento === 'procedimento')) base.tipo_atendimento = 'procedimento';
+    if (ord.some(x => x.urgencia)) base.urgencia = true;
+    const maj = Math.max(...ord.map(x => parseFloat(x.fator_majoracao) || 1));
+    if (maj > 1) base.fator_majoracao = maj;
+    const obs = [];
+    ord.forEach(x => String(x.observacoes || '').split('\n').forEach(l => { if (l.trim() && obs.indexOf(l) < 0) obs.push(l); }));
+    base.observacoes = obs.join('\n');
+    base._juntados = (base._juntados || []).concat(ord.slice(1).map(x => x._id).filter(Boolean));
+    const partes = new Set();
+    ord.forEach(x => { if (x._importId) partes.add(x._importId); (x._importPartes || []).forEach(k => partes.add(k)); });
+    if (partes.size > 1) base._importPartes = Array.from(partes);
+    base._updatedAt = new Date().toISOString();
+    return base;
+  },
+  /* já recebido ou conciliado: junta só se a pessoa marcar */
+  _sensivel(x) {
+    return !!x && ((Array.isArray(x._conciliacoes) && x._conciliacoes.length > 0) || !!x._conciliacaoUnimed ||
+      x.status === 'recebido' || x.status === 'parcial' || parseFloat(x.valor_recebido) > 0);
+  },
+  grupos() {
+    const m = new Map();
+    (store.list('financeiro') || []).forEach(x => {
+      if (!x || !x._id || x.status === 'cancelado' || x._juntadoEm) return;
+      const k = juntarFin.chave(x);
+      if (!k) return;
+      if (!m.has(k)) m.set(k, []);
+      m.get(k).push(x);
+    });
+    return Array.from(m.values()).filter(g => g.length > 1)
+      .sort((a, b) => String(b[0].data_proc || '').localeCompare(String(a[0].data_proc || '')));
+  },
+  _grupos: [],
+  abrir() {
+    const g = juntarFin.grupos();
+    juntarFin._grupos = g;
+    const e = utils.escapeHTML;
+    const brl = v => (v === '' || v == null) ? '—' : 'R$ ' + (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (!g.length) {
+      modal.open('🔗 Juntar atendimentos', '<p>Nenhum paciente com mais de um lançamento no mesmo dia e hospital. Está tudo junto.</p>',
+        '<button type="button" class="btn" onclick="modal.close()">Fechar</button>');
+      return;
+    }
+    const html = '<p style="font-size:.86rem;margin:0 0 6px">Mesmo paciente, mesmo dia e mesmo hospital: <b>' + g.length + '</b> atendimento(s) com mais de um lançamento. ' +
+      'Marcados viram <b>um lançamento só</b>, com todos os códigos e os valores somados. Os que sobram ficam cancelados com "juntado em" — nada é apagado.</p>' +
+      '<p style="font-size:.8rem;color:var(--text-mute);margin:0 0 6px">⚠️ = já recebido ou conciliado: vem desmarcado, confira antes.</p>' +
+      '<div style="display:flex;gap:6px;margin:0 0 6px"><button type="button" class="btn btn-xs" onclick="juntarFin.marcarTodos(true)">Marcar todos</button>' +
+      '<button type="button" class="btn btn-xs" onclick="juntarFin.marcarTodos(false)">Desmarcar todos</button></div>' +
+      '<div style="max-height:52vh;overflow:auto;border:1px solid var(--border);border-radius:8px">' +
+      g.map((grp, i) => {
+        const sens = grp.some(juntarFin._sensivel);
+        return '<label style="display:flex;gap:8px;align-items:flex-start;padding:8px;border-top:1px solid var(--border)' + (sens ? ';background:rgba(245,158,11,.08)' : '') + '">' +
+          '<input type="checkbox" data-juntar="' + i + '"' + (sens ? '' : ' checked') + ' style="margin-top:3px">' +
+          '<span style="font-size:.82rem;line-height:1.4"><b>' + e(grp[0].paciente || '') + '</b> · ' + e(utils.formatarData(String(grp[0].data_proc || '').slice(0, 10))) +
+          ' · ' + e(grp[0].hospital || 'sem hospital') + ' · ' + e(grp[0].convenio || '') + (sens ? ' · ⚠️' : '') + '<br>' +
+          grp.map(x => '— ' + e(juntarFin._desc(x) || '(sem procedimento)') + (x.senha ? ' · senha ' + e(x.senha) : '') + ' · ' + brl(x.valor_previsto) + ' · <i>' + e(x.status || 'pendente') + '</i>').join('<br>') +
+          '</span></label>';
+      }).join('') + '</div><div id="juntar-progresso" style="font-weight:600;margin-top:6px"></div>';
+    modal.open('🔗 Juntar atendimentos', html,
+      '<button type="button" class="btn" onclick="modal.close()">Cancelar</button>' +
+      '<button type="button" class="btn btn-primary" id="juntar-confirmar" onclick="juntarFin.aplicar()">🔗 Juntar marcados</button>');
+  },
+  marcarTodos(v) { document.querySelectorAll('[data-juntar]').forEach(c => { c.checked = !!v; }); },
+  _rodando: false,
+  async aplicar(indices) {
+    if (juntarFin._rodando) return 0;
+    const sel = Array.isArray(indices) ? indices
+      : Array.from(document.querySelectorAll('[data-juntar]')).filter(c => c.checked).map(c => +c.getAttribute('data-juntar'));
+    const grupos = sel.map(i => juntarFin._grupos[i]).filter(Boolean);
+    if (!grupos.length) { toast('Nenhum atendimento marcado', 'warn'); return 0; }
+    juntarFin._rodando = true;
+    const btn = document.getElementById('juntar-confirmar'); if (btn) btn.disabled = true;
+    const prog = m => { const el = document.getElementById('juntar-progresso'); if (el) el.textContent = m; };
+    let n = 0;
+    try {
+      for (const grp of grupos) {
+        const atuais = grp.map(x => store.getById('financeiro', x._id)).filter(x => x && x.status !== 'cancelado' && !x._juntadoEm);
+        if (atuais.length < 2) continue;
+        const m = juntarFin.mesclar(atuais);
+        const salvo = store.save('financeiro', m);
+        try { await store.aguardarNuvem(salvo || m); } catch (e) {}
+        for (const x of atuais) {
+          if (x._id === m._id) continue;
+          const c = Object.assign({}, x, { status: 'cancelado', pago: false, _juntadoEm: m._id,
+            observacoes: (x.observacoes ? x.observacoes + '\n' : '') + '🔗 Juntado no lançamento ' + m._id + ' (mesmo paciente, dia e hospital) em ' + new Date().toLocaleString('pt-BR'),
+            _updatedAt: new Date().toISOString() });
+          const s2 = store.save('financeiro', c);
+          try { await store.aguardarNuvem(s2 || c); } catch (e) {}
+        }
+        n++;
+        prog('Juntando: ' + n + ' de ' + grupos.length + '…');
+        try { await importFin._pausa(); } catch (e) {}
+      }
+    } finally { juntarFin._rodando = false; }
+    prog('✅ ' + n + ' atendimento(s) juntado(s).');
+    try { toast('🔗 ' + n + ' atendimento(s) juntado(s) num lançamento só', 'success'); } catch (e) {}
+    try { financeiro.render(); } catch (e) {}
+    setTimeout(() => { try { modal.close(); } catch (e) {} }, 900);
+    return n;
   }
 };
 
@@ -16991,7 +17222,9 @@ const ui = {
     const menuId = id + '-menu';
     const menu = document.getElementById(menuId);
     if (!menu) return;
-    const list = store.list(modKey);
+    let list = store.list(modKey);
+    /* dentro do Meu paciente: só os registros daquele paciente */
+    try { if (typeof meuPaciente !== 'undefined') list = meuPaciente.filtrar(modKey, list); } catch (e) {}
     menu.innerHTML = '';
     if (list.length === 0) {
       menu.innerHTML = '<div class="dropdown-item empty">Nenhum registro salvo</div>';
@@ -17740,8 +17973,9 @@ const prontuario = {
     (pendentes ? '<div style="margin-top:8px"><button type="button" class="btn btn-xs" onclick="prontuario.subirPendentes(' + utils.jsArg(mod) + ')">☁️ Subir ' + pendentes + ' anexo(s) local(is) para a nuvem</button></div>' : '');
   },
 
-  async ver(mod, i) {
-    const d = prontuario._lista(mod)[i];
+  async ver(mod, i) { return prontuario.verDoc(prontuario._lista(mod)[i]); },
+  /* abre um anexo qualquer (também os listados no Meu paciente) */
+  async verDoc(d) {
     if (!d) return;
     if (d.storage_path) {
       toast('☁️ Abrindo…');
@@ -20560,6 +20794,7 @@ const MED_BASE = [
   { p:'Salbutamol', n:['Aerolin'], apres:['Spray 100 mcg/jato','Solução para nebulização'], via:'Inalatória', pos:'2 jatos 6/6h se broncoespasmo', ctrl:'comum' },
   { p:'Budesonida + Formoterol', n:['Symbicort','Alenia'], apres:['Inalador 6/100','6/200','12/400'], via:'Inalatória', pos:'1–2 inalações 12/12h', ctrl:'comum' },
   { p:'Beclometasona', n:['Clenil','Miflasona'], apres:['Spray 50/200/250 mcg'], via:'Inalatória', pos:'1–2 jatos 12/12h', ctrl:'comum' },
+  { p:'Oxigênio medicinal (O₂)', n:['O₂'], apres:['Cateter nasal','Máscara facial','Máscara com reservatório','Máscara de Venturi'], via:'Inalatória', pos:'Cateter nasal 1–5 L/min (máscara facial 5–10 L/min; reservatório 10–15 L/min; Venturi conforme a FiO₂) — manter SpO₂ ≥ 92%', ctrl:'comum' },
   { p:'Hioscina (Butilescopolamina)', n:['Buscopan'], apres:['Comprimido 10 mg','Gotas','Injetável','Composto c/ dipirona'], via:'VO/EV/IM', pos:'10 mg 8/8h se cólica', ctrl:'comum' },
   { p:'Sais para reidratação oral', n:['Floralyte','Pedialyte'], apres:['Sachê','Solução'], via:'VO', pos:'Conforme perdas', ctrl:'comum' },
   { p:'Polietilenoglicol', n:['Muvinlax'], apres:['Sachê'], via:'VO', pos:'1 sachê 1x/dia diluído', ctrl:'comum' },
@@ -21756,6 +21991,7 @@ const ajustesUsuarios = {
   render() {
     const sel = document.getElementById('seg-timeout');
     if (sel) sel.value = String(auth._timeoutMin());
+    try { if (typeof meuPaciente !== 'undefined') meuPaciente.pintarAjusteExclusao(); } catch (e) {}
     const cont = document.getElementById('usuarios-lista');
     if (!cont) return;
     const lista = auth._lerUsuarios();
@@ -34623,6 +34859,7 @@ const CATALOGO_MED = [
     { nome: 'Etomidato', unidade: 'mg', via: 'EV', tipo: 'Bolus' },
     { nome: 'Cetamina', unidade: 'mg', via: 'EV', tipo: 'Bolus' },
     { nome: 'Midazolam', unidade: 'mg', via: 'EV', tipo: 'Bolus' },
+    { nome: 'Diazepam', unidade: 'mg', via: 'EV', tipo: 'Bolus' },
     { nome: 'Tiopental', unidade: 'mg', via: 'EV', tipo: 'Bolus' },
     { nome: 'Dexmedetomidina', unidade: 'mcg/kg/h', via: 'EV', tipo: 'Infusão contínua (bomba)', dil: '200 mcg/50 mL (4 mcg/mL)' }
   ]},
@@ -35939,6 +36176,102 @@ const anestesia = {
      texto chegar pronto na descrição do evento de intubação. Se o anestesista
      escrever à mão, o app para de montar aquele texto — o que ele escreveu
      vale mais do que o padrão. */
+  /* OXIGÊNIO SUPLEMENTAR — cateter nasal, máscara facial, máscara com
+     reservatório e Venturi. Escolher o dispositivo na via aérea abre esta
+     janela: fluxo (L/min), início e fim. Ao confirmar entra (ou é atualizada)
+     a linha "Oxigênio (O₂) — <forma>" na lista de medicações, que vai para a
+     impressão, e a ventilação espontânea recebe o suporte e o fluxo. */
+  o2: {
+    DISPOSITIVOS: {
+      'Cânula/cateter nasal de O₂': { forma: 'cateter nasal', suporte: 'Cateter nasal', fluxos: [1, 2, 3, 4, 5] },
+      'Máscara facial': { forma: 'máscara facial', suporte: 'Máscara facial simples', fluxos: [5, 6, 8, 10] },
+      'Máscara com reservatório': { forma: 'máscara com reservatório', suporte: 'Máscara com reservatório', fluxos: [10, 12, 15] },
+      'Máscara de Venturi': { forma: 'máscara de Venturi', suporte: 'Máscara Venturi', fluxos: [3, 4, 6, 8, 10, 12, 15], venturi: true }
+    },
+    FIO2_VENTURI: [24, 28, 31, 35, 40, 50],
+    dispositivo(v) { return anestesia.o2.DISPOSITIVOS[String(v || '')] || null; },
+    nomeLinha(d) { return 'Oxigênio (O₂) — ' + d.forma; },
+    _linhaExistente(d) {
+      const tbody = document.getElementById(anestesia.graficoUI._ctxIds().medsBody);
+      if (!tbody) return null;
+      return Array.from(tbody.querySelectorAll('tr')).find(tr => {
+        const n = (tr.querySelector('[name="med_nome[]"]') || {}).value || '';
+        return /^Oxig[eê]nio\s*\(O₂\)\s*—/i.test(n) && n.toLowerCase().indexOf(d.forma.toLowerCase()) >= 0;
+      }) || null;
+    },
+    abrir(valor) {
+      const d = anestesia.o2.dispositivo(valor);
+      if (!d) return;
+      const ea = v => utils.escapeAttr(String(v == null ? '' : v));
+      const tr = anestesia.o2._linhaExistente(d);
+      const q = n => tr ? ((tr.querySelector('[name="' + n + '"]') || {}).value || '') : '';
+      const f = document.getElementById(anestesia.formId);
+      const fluxoAtual = q('med_dose[]') || ((f && f.querySelector('[name="vent_esp_fluxo"]')) || {}).value || '';
+      const ini = q('med_hora[]') || utils.horaAtual();
+      const fim = q('med_hora_fim[]');
+      const fio2 = ((f && f.querySelector('[name="vent_esp_fio2"]')) || {}).value || '';
+      const btnF = d.fluxos.map(x => '<button type="button" class="btn btn-sm" onclick="anestesia.o2.fluxoRapido(' + x + ')">' + x + '</button>').join(' ');
+      const venturi = d.venturi ? '<div class="field col-12"><label>FiO₂ da válvula (%)</label><select id="o2-fio2"><option value="">—</option>' +
+        anestesia.o2.FIO2_VENTURI.map(x => '<option' + (String(x) === String(fio2) ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>' : '';
+      modal.open('🫧 Oxigênio — ' + d.forma,
+        '<div class="grid" id="o2-janela" data-disp="' + ea(valor) + '">' +
+        '<div class="field col-12"><label>Fluxo (L/min)</label><input type="number" id="o2-fluxo" min="0" step="0.5" value="' + ea(fluxoAtual) + '">' +
+        '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">' + btnF + '</div></div>' + venturi +
+        '<div class="field col-6"><label>Início</label><input type="time" id="o2-ini" value="' + ea(ini) + '"> <button type="button" class="btn btn-sm" onclick="anestesia.o2.agora(\'o2-ini\')">Agora</button></div>' +
+        '<div class="field col-6"><label>Fim <small style="color:var(--text-mute);font-weight:400">— se já terminou</small></label><input type="time" id="o2-fim" value="' + ea(fim) + '"> <button type="button" class="btn btn-sm" onclick="anestesia.o2.agora(\'o2-fim\')">Agora</button></div>' +
+        '<p class="col-12" style="font-size:.8rem;color:var(--text-mute);margin:0">Entra na lista de medicações como "' + utils.escapeHTML(anestesia.o2.nomeLinha(d)) + '".</p>' +
+        '</div>',
+        '<button type="button" class="btn" onclick="modal.close()">Agora não</button>' +
+        '<button type="button" class="btn btn-primary" onclick="anestesia.o2.aplicar()">Lançar O₂</button>');
+      setTimeout(() => { try { document.getElementById('o2-fluxo').focus(); } catch (e) {} }, 60);
+    },
+    fluxoRapido(x) { const el = document.getElementById('o2-fluxo'); if (el) el.value = x; },
+    agora(id) { const el = document.getElementById(id); if (el) el.value = utils.horaAtual(); },
+    aplicar() {
+      const box = document.getElementById('o2-janela');
+      if (!box) return;
+      const valor = box.dataset.disp;
+      const d = anestesia.o2.dispositivo(valor);
+      if (!d) { modal.close(); return; }
+      const fluxo = String((document.getElementById('o2-fluxo') || {}).value || '').trim();
+      if (!fluxo) { toast('Informe o fluxo em L/min', 'warn'); return; }
+      const ini = (document.getElementById('o2-ini') || {}).value || '';
+      const fim = (document.getElementById('o2-fim') || {}).value || '';
+      const fio2 = d.venturi ? ((document.getElementById('o2-fio2') || {}).value || '') : '';
+      anestesia.o2.lancar(valor, { fluxo, ini, fim, fio2 });
+      modal.close();
+    },
+    lancar(valor, o) {
+      const d = anestesia.o2.dispositivo(valor);
+      if (!d) return null;
+      anestesia.graficoUI._contexto = 'anestesia';
+      let tr = anestesia.o2._linhaExistente(d);
+      if (!tr) tr = anestesia.meds.add({ nome: anestesia.o2.nomeLinha(d), unidade: 'L/min', via: 'Inalatória', tipo: 'Inalatório' });
+      if (!tr) return null;
+      const set = (n, v) => { const el = tr.querySelector('[name="' + n + '"]'); if (el) el.value = v; };
+      set('med_nome[]', anestesia.o2.nomeLinha(d));
+      set('med_dose[]', o.fluxo);
+      set('med_unidade[]', 'L/min');
+      set('med_via[]', 'Inalatória');
+      set('med_tipo[]', 'Inalatório');
+      set('med_hora[]', anestesia.graficoUI.clampHora(o.ini || ''));
+      set('med_hora_fim[]', o.fim || '');
+      if (o.fio2) set('med_obs[]', 'FiO₂ ' + o.fio2 + '%');
+      const hf = tr.querySelector('[name="med_hora_fim[]"]'); if (hf) hf.style.opacity = '1';
+      /* ventilação espontânea: suporte (se vazio), fluxo e FiO₂ */
+      const f = document.getElementById(anestesia.formId);
+      if (f) {
+        const sup = f.querySelector('[name="vent_esp_suporte"]');
+        if (sup && !sup.value) sup.value = d.suporte;
+        const fl = f.querySelector('[name="vent_esp_fluxo"]'); if (fl) fl.value = o.fluxo;
+        if (o.fio2) { const fi = f.querySelector('[name="vent_esp_fio2"]'); if (fi) fi.value = o.fio2; }
+      }
+      try { anestesia.vitais.atualizarGrafico(); } catch (e) {}
+      try { markDirty(); } catch (e) {}
+      try { toast('O₂ por ' + d.forma + ' lançado na lista de medicações.'); } catch (e) {}
+      return tr;
+    }
+  },
   viaAerea: {
     TAMANHOS: {
       tubo: ['6,0', '6,5', '7,0', '7,5', '8,0', '8,5', '9,0'],
@@ -36505,6 +36838,9 @@ const anestesia = {
         try { anestesia.eventos._sugerirVentilacao('Anestesia geral'); } catch (e) {}
       }
       try { anestesia.viaAerea.montarDetalhe(); } catch (e) {}
+      /* oxigênio por cateter ou máscara: a janela pede fluxo, início e fim e
+         a linha entra na lista de medicações já com a forma de administração */
+      try { if (anestesia.o2.dispositivo(sel.value)) { setTimeout(() => { try { anestesia.o2.abrir(sel.value); } catch (e) {} }, 260); } } catch (e) {}
       /* Mesma regra das técnicas: escolher o dispositivo abre a janela com o
          que descreve ESTE caso — tamanho, cuff, Cormack, fixação e horário.
          Só para os dispositivos que têm o que detalhar. */
@@ -43737,7 +44073,12 @@ const anestesia = {
        último vital = estado do paciente ao sair de sala */
     const ultVit = (Array.isArray(docA.sinais_vitais) ? docA.sinais_vitais : []).slice(-1)[0] || {};
     const vq = n => (ultVit[n] != null ? String(ultVit[n]) : '');
-    const nomeProf = (docA.equipe && docA.equipe.anestesiologista) || '';
+    /* QUEM ASSINOU A FICHA ASSINA A SRPA. O nome era procurado em
+       `equipe.anestesiologista`, que a ficha não grava — ela guarda em
+       `assinatura`. Sem nome, a SRPA saía sem carimbo e sem CRM. */
+    const asA = (docA.assinatura && typeof docA.assinatura === 'object') ? docA.assinatura : {};
+    let nomeProf = asA.anestesiologista || (docA.equipe && docA.equipe.anestesiologista) || '';
+    if (!nomeProf) { try { nomeProf = financeiro.anestesistaCampo.padrao() || ''; } catch (e) {} }
     window.location.hash = 'recuperacao';
     setTimeout(() => {
       recuperacao.novo();
@@ -43762,6 +44103,13 @@ const anestesia = {
         set('responsavel', nomeProf);
         try { assinatura.aplicarCarimboPorNome('sig-recuperacao', nomeProf, 'form-recuperacao'); } catch (e) {}
       }
+      if (asA.crm) set('registro', asA.crm);
+      /* sem carimbo no cadastro: a MESMA assinatura da ficha — a SRPA nunca
+         sai em branco */
+      try {
+        const dEl = f.querySelector('[name="assinatura_dataurl"]');
+        if (dEl && !dEl.value && asA.dataurl) assinatura._aplicarCarimbo('sig-recuperacao', asA.dataurl, 'form-recuperacao');
+      } catch (e) {}
       try { recuperacao.resumoTopo(); } catch (e) {}
       recuperacao.salvar({ finalizar: true });
       toast('⚡ SRPA sem intercorrências gerada e finalizada — revise se quiser');
@@ -51809,6 +52157,7 @@ const financeiro = {
     const fForma = getVal('fin-f-forma');
     const ctx = financeiro._contexto;
     return list.filter(x => {
+      if (x && x._juntadoEm && fStatus !== 'cancelado') return false;
       /* CONTEXTO DA AÇÃO. "Ao clicar em lançamento, esses registros abaixo
          devem ser o lançamento que fiz, para eu saber o que fiz e até usar
          como conferência."
