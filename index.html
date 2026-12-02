@@ -1548,7 +1548,12 @@ table.data tbody td {
   vertical-align: top;
 }
 table.data tbody tr:hover { background: var(--primary-soft); }
-table.data .actions-cell { display: flex; gap: 4px; }
+/* AÇÕES ALINHADAS À LINHA. A célula era "display:flex" — deixava de ser
+   célula de tabela, não acompanhava a altura da linha e os botões ficavam
+   deslocados das colunas. Continua célula; os botões ficam lado a lado.
+   (No celular, onde a linha vira cartão, o flex volta na regra de lá.) */
+table.data .actions-cell { white-space: nowrap; vertical-align: middle; }
+table.data td.actions-cell > .btn + .btn { margin-left: 4px; }
 table.data .empty-row td {
   text-align: center; color: var(--text-mute);
   padding: 30px; font-style: italic;
@@ -1606,6 +1611,7 @@ table.data .empty-row td {
   #financeiro-table th.fin-th-ord { cursor: pointer; user-select: none; white-space: nowrap; }
   #financeiro-table th.fin-th-ord:hover { color: var(--primary); }
   #financeiro-table { font-size: .8rem; }
+  #financeiro-table tbody td { vertical-align: middle; }
   #financeiro-table th, #financeiro-table td { padding-left: 8px; padding-right: 8px; }
   #financeiro-table thead th { position: sticky; top: 0; z-index: 2; white-space: nowrap; }
   #financeiro-table th:first-child, #financeiro-table td:first-child {
@@ -2768,6 +2774,8 @@ span.md-chip.md-nada { cursor: default; opacity: .6; font-weight: 500; }
     flex-shrink: 0;
   }
   table.data td.actions-cell {
+    display: flex;
+    white-space: normal;
     margin-top: 8px;
     padding-top: 8px;
     border-top: 1px solid var(--border);
@@ -4992,7 +5000,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-02c</b><br>
+    v7.1 · build <b id="build-tag">2026-12-02d</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
