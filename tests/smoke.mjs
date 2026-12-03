@@ -26860,6 +26860,76 @@ await test('Extrato: lançar junta mesmo paciente/dia/hospital, avisa código su
   await page.close();
 });
 
+await test('Pacote 03/12b: uso dos botões (só o nome da ação) e WhatsApp — envio, respostas na Agenda e automático', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    window.confirm = () => true;
+    const salva = { rpc: programador._rpc, req: programador._req, fetch: window.fetch, gt: cloud._garantirToken, sess: cloud.session, cfgc: cloud.config, amb: ambiente.id, disp: cloudRel.disponivel };
+    try {
+      /* ---- uso dos botões ---- */
+      usoBotoes._reset();
+      const b = document.createElement('button'); b.setAttribute('data-soft-name-click', 'financeiro.editar'); b.textContent = 'Maria Paciente Sintetica'; document.body.appendChild(b);
+      b.click(); b.click();
+      const ruim = document.createElement('button'); ruim.setAttribute('data-soft-name-click', 'x; drop table'); document.body.appendChild(ruim); ruim.click();
+      const loc = usoBotoes.local(30);
+      out.conta = loc.length === 1 && loc[0].acao === 'financeiro.editar' && loc[0].vezes === 2;
+      out.semTexto = !/Maria/.test(localStorage.getItem('medsys.v7.uso_botoes') || '');
+      let enviado = null;
+      ambiente.id = () => '10000000-0000-4000-8000-000000000001'; cloudRel.disponivel = () => true;
+      programador._rpc = async (nome, body) => { if (nome === 'app_registrar_uso_botoes') { enviado = body; return 1; } throw new Error('Could not find the function'); };
+      await usoBotoes.enviar();
+      out.sobe = !!enviado && enviado.p_itens.length === 1 && enviado.p_itens[0].acao === 'financeiro.editar' && enviado.p_itens[0].vezes === 2 && Object.keys(usoBotoes._pendente()).length === 0;
+      ui.navegar('programador'); await new Promise(res => setTimeout(res, 300));
+      const host = document.getElementById('prog-uso-botoes');
+      if (host) { const lin = await programador.carregarUsoBotoes(); out.painel = lin.length === 1 && !!document.querySelector('[data-uso-acao="financeiro.editar"]'); } else out.painel = true;
+      b.remove(); ruim.remove();
+      /* ---- WhatsApp ---- */
+      store.setList('pacientes', []); store.setList('agenda', []);
+      store.save('pacientes', { nome: 'Wagner Sintetico Teste', telefone: '(73) 98888-1111', cpf: '' });
+      const amanha = new Date(Date.now() + 20 * 3600e3);
+      const iso = amanha.getFullYear() + '-' + String(amanha.getMonth() + 1).padStart(2, '0') + '-' + String(amanha.getDate()).padStart(2, '0');
+      const hh = String(amanha.getHours()).padStart(2, '0') + ':' + String(amanha.getMinutes()).padStart(2, '0');
+      const ag = store.save('agenda', { tipo: 'Consulta', paciente: 'Wagner Sintetico Teste', data: iso, hora: hh, local: 'Consultório', status: 'agendado', observacoes: 'dado clinico nao sai' });
+      cloud._garantirToken = async () => true; cloud.session = () => ({ access_token: 'tok', user: { id: 'u' } });
+      cloud.config = () => Object.assign({}, salva.cfgc.call(cloud), { url: 'https://exemplo.supabase.co' });
+      let corpo = null, urlChamada = '';
+      window.fetch = async (u, init) => { urlChamada = String(u); corpo = JSON.parse(init.body || '{}'); return new Response(JSON.stringify({ ok: true, id: 'm1' }), { status: 200 }); };
+      const d = await whatsappConf.enviar(ag._id);
+      out.envio = !!d && /functions\/v1\/whatsapp\?op=enviar/.test(urlChamada) && corpo.telefone === '(73) 98888-1111' && corpo.hora === hh &&
+        !/clinico/.test(JSON.stringify(corpo)) && !!(store.getById('agenda', ag._id)._wa || {}).enviadaEm;
+      ui.navegar('agenda'); await new Promise(res => setTimeout(res, 300));
+      out.selo = /📲 enviada/.test(document.getElementById('agenda-tbody').textContent) && !!document.querySelector('[data-wa-enviar="' + ag._id + '"]');
+      /* resposta do paciente volta para a Agenda */
+      let aplicada = null;
+      programador._req = async (path) => /whatsapp_mensagens/.test(path) ? [{ id: 'm1', agenda_ref: ag._id, resposta: 'confirmar', estado: 'respondida', respondida_em: new Date().toISOString() }] : [];
+      programador._rpc = async (nome, body) => { if (nome === 'app_whatsapp_resposta_aplicada') aplicada = body.p_id; return true; };
+      const n = await whatsappConf.verificarRespostas();
+      const ag2 = store.getById('agenda', ag._id);
+      out.resposta = n === 1 && ag2.status === 'confirmado' && aplicada === 'm1' && /respondeu "confirmar"/.test(ag2.observacoes);
+      /* automático: só ligado, só agendado sem envio, dentro da janela */
+      const ag3 = store.save('agenda', { tipo: 'Consulta', paciente: 'Wagner Sintetico Teste', data: iso, hora: hh, status: 'agendado' });
+      whatsappConf.salvarCfg({ ativo: false, horasAntes: 24 });
+      out.desligado = whatsappConf.pendentesAutomaticos().length === 0;
+      whatsappConf.salvarCfg({ ativo: true, horasAntes: 24 });
+      const pend = whatsappConf.pendentesAutomaticos();
+      out.automatico = pend.length === 1 && pend[0]._id === ag3._id;
+      whatsappConf.salvarCfg({ ativo: true, horasAntes: 12 });
+      out.janela = whatsappConf.pendentesAutomaticos().length === 0;
+      whatsappConf.salvarCfg({ ativo: false, horasAntes: 24 });
+      out.ajustes = !!document.getElementById('wa-ajustes') && !!clinicaSync.CHAVES['medsys.v7.whatsapp_cfg'];
+    } finally {
+      programador._rpc = salva.rpc; programador._req = salva.req; window.fetch = salva.fetch; cloud._garantirToken = salva.gt; cloud.session = salva.sess;
+      cloud.config = salva.cfgc; ambiente.id = salva.amb; cloudRel.disponivel = salva.disp;
+      store.setList('agenda', []); store.setList('pacientes', []); usoBotoes._reset();
+    }
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
 await test('Pacote 03/12a: sondas com tipo/tamanho e 📝, alergias/comorbidades no Meu paciente, bloqueio "só neste aparelho" e "não bloquear" só do gestor', async () => {
   const page = await novaPagina();
   const r = await page.evaluate(async () => {

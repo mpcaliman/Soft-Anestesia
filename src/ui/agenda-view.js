@@ -5,6 +5,15 @@
 const agendaView = {
   /* Consulta com modalidade: "Consulta · Dor", "Consulta · Pré", "Consulta · Geral" */
   MODALIDADES: { pre: 'Pré', consulta_geral: 'Geral', consulta_dor: 'Dor' },
+  /* selo do WhatsApp na coluna Status: enviada / respondeu */
+  waSelo(x) {
+    const w = x && x._wa;
+    if (!w) return '';
+    const txt = w.pediuRemarcar ? '📲 pediu para remarcar' : w.resposta === 'confirmar' ? '📲 confirmou' : w.resposta === 'cancelar' ? '📲 cancelou' : w.enviadaEm ? '📲 enviada' : '';
+    if (!txt) return '';
+    const cor = w.pediuRemarcar ? '#a35b00' : w.resposta === 'cancelar' ? '#b42318' : w.resposta ? '#1e7a3c' : 'var(--text-mute)';
+    return '<br><small data-wa-selo style="color:' + cor + ';font-weight:600">' + utils.escapeHTML(txt) + '</small>';
+  },
   tipoTexto(x) {
     const t = (x && x.tipo) || '';
     const m = x && agendaView.MODALIDADES[x.modalidade];
@@ -224,9 +233,10 @@ const agendaView = {
         <td data-label="Profissional">${utils.escapeHTML(x.cirurgiao || '')}</td>
         <td data-label="Local">${utils.escapeHTML(x.local || '')}</td>
         <td data-label="Convênio">${utils.escapeHTML(x.convenio || '')}</td>
-        <td data-label="Status"><span class="status-pill ${x.status || ''}">${utils.escapeHTML(x.status || '—')}</span></td>
+        <td data-label="Status"><span class="status-pill ${x.status || ''}">${utils.escapeHTML(x.status || '—')}</span>${agendaView.waSelo(x)}</td>
         <td class="actions-cell">
           ${btnConfirmar}
+          ${(!x.status || x.status === 'agendado') ? `<button class="btn btn-xs" data-wa-enviar="${utils.escapeAttr(x._id)}" onclick="whatsappConf.enviar(${utils.jsArg(x._id)})" title="Enviar a confirmação da consulta pelo WhatsApp (Confirmar / Remarcar / Cancelar)">📲</button>` : ''}
           <button class="btn btn-xs btn-success" onclick="agenda.atender(${utils.jsArg(x._id)})" title="Iniciar atendimento (Consulta/Pré/Anestesia conforme o tipo)">▶ Atender</button>
           <button class="btn btn-xs" onclick="agenda.editar(${utils.jsArg(x._id)})">Editar</button>
           <button class="btn btn-xs btn-danger" onclick="agenda.excluir(${utils.jsArg(x._id)})">Excluir</button>

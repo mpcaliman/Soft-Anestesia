@@ -5007,7 +5007,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-03a</b><br>
+    v7.1 · build <b id="build-tag">2026-12-03b</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -10353,6 +10353,19 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
             <option value="medicos">Gestor e médicos</option>
             <option value="todos">Todos com acesso ao paciente</option>
           </select>
+        </div>
+        <div id="wa-ajustes" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:14px;padding:11px 12px;background:var(--surface-alt);border-radius:8px">
+          <div style="flex:1;min-width:220px">
+            <label style="font-size:.8rem;font-weight:600;display:block;margin-bottom:3px">📲 WhatsApp — confirmação de consulta</label>
+            <small style="font-size:.72rem;color:var(--text-mute)">Envia ao paciente (celular do cadastro) o primeiro nome, a data, a hora e o local, com os botões <b>Confirmar / Remarcar / Cancelar</b>; a resposta volta sozinha para a Agenda.
+              Exige a função <b>whatsapp</b> publicada e as chaves da Meta nos Secrets do Supabase (veja <code>docs/whatsapp/FASE-0-PASSO-A-PASSO.md</code>). Só o gestor muda. <b>Vale para a clínica.</b></small>
+          </div>
+          <label class="check" style="display:inline-flex;font-size:.8rem"><input type="checkbox" id="wa-ativo" onchange="whatsappConf.definir()"> <span>Enviar automaticamente</span></label>
+          <select id="wa-horas" onchange="whatsappConf.definir()" style="font-size:.85rem;padding:6px 8px">
+            <option value="12">12 h antes</option><option value="24">24 h antes</option><option value="48">48 h antes</option><option value="72">72 h antes</option>
+          </select>
+          <button type="button" class="btn btn-sm" onclick="whatsappConf.testar()">🔎 Testar ligação</button>
+          <span id="wa-estado" style="font-size:.76rem;color:var(--text-mute);flex-basis:100%"></span>
         </div>
 
       </div>
@@ -22019,6 +22032,7 @@ const ajustesUsuarios = {
       const sb = document.getElementById('seg-sem-bloqueio'); if (sb) sb.checked = auth.semBloqueioAtivo();
     } catch (e) {}
     try { if (typeof meuPaciente !== 'undefined') meuPaciente.pintarAjusteExclusao(); } catch (e) {}
+    try { if (window.whatsappConf) whatsappConf.pintarAjustes(); } catch (e) {}
     const cont = document.getElementById('usuarios-lista');
     if (!cont) return;
     const lista = auth._lerUsuarios();
@@ -22322,6 +22336,8 @@ const clinicaSync = {
     'medsys.v7.meds_usuario': 'meds_usuario',
     'medsys.v7.cbhpm.extras': 'cbhpm_extras',
     'medsys.v5.fin.regras_convenio': 'fin_regras_convenio',
+    /* WhatsApp: ligado/desligado e quantas horas antes — vale para a clínica */
+    'medsys.v7.whatsapp_cfg': 'whatsapp_cfg',
     /* O IDENTIFICADOR DO GOOGLE É DA CLÍNICA, NÃO DO APARELHO.
        Ele morava só no localStorage, e por isso se perdia: a cada aparelho
        novo, e de novo no mesmo aparelho sempre que a gaveta local era limpa
@@ -23532,6 +23548,41 @@ const programador = {
       method: 'POST', body, prefer: 'return=representation'
     });
   },
+  /* 📊 Botões mais usados: de todos os ambientes (nuvem, migração 0038) ou,
+     sem ela, deste aparelho */
+  async carregarUsoBotoes() {
+    const host = document.getElementById('prog-uso-botoes');
+    const estado = document.getElementById('prog-uso-botoes-estado');
+    const dias = Number((document.getElementById('prog-uso-botoes-dias') || {}).value) || 30;
+    const esc = utils.escapeHTML;
+    try { await window.usoBotoes.enviar(); } catch (e) {}
+    let linhas = [], origem = 'nuvem';
+    try {
+      const rows = await programador._rpc('prog_uso_botoes', { p_dias: dias });
+      const soma = new Map();
+      (Array.isArray(rows) ? rows : []).forEach(r => {
+        const k = r.acao; const x = soma.get(k) || { acao: k, vezes: 0, usuarios: 0, ambientes: 0, ultimo: '' };
+        x.vezes += Number(r.vezes || 0); x.usuarios += Number(r.usuarios || 0); x.ambientes++;
+        if (String(r.ultimo_dia || '') > x.ultimo) x.ultimo = String(r.ultimo_dia || '');
+        soma.set(k, x);
+      });
+      linhas = Array.from(soma.values()).sort((a, b) => b.vezes - a.vezes);
+    } catch (e) {
+      origem = 'aparelho';
+      linhas = window.usoBotoes.local(dias);
+    }
+    if (estado) estado.textContent = origem === 'nuvem' ? 'Todos os ambientes (nuvem)' : 'Só deste aparelho — aplique a migração 0038 para somar todos';
+    if (!host) return linhas;
+    if (!linhas.length) { host.innerHTML = '<p style="font-size:.82rem;color:var(--text-mute)">Nenhum clique contado no período.</p>'; return linhas; }
+    const max = linhas[0].vezes || 1;
+    host.innerHTML = '<div style="max-height:360px;overflow:auto"><table class="dash-detail-table" style="margin:0"><thead><tr><th>#</th><th>Ação</th><th style="text-align:right">Vezes</th>' +
+      (origem === 'nuvem' ? '<th style="text-align:right">Usuários</th><th style="text-align:right">Ambientes</th><th>Último dia</th>' : '') + '<th></th></tr></thead><tbody>' +
+      linhas.slice(0, 200).map((l, i) => '<tr data-uso-acao="' + esc(l.acao) + '"><td>' + (i + 1) + '</td><td><code style="font-size:.76rem">' + esc(l.acao) + '</code></td><td style="text-align:right">' + l.vezes + '</td>' +
+        (origem === 'nuvem' ? '<td style="text-align:right">' + l.usuarios + '</td><td style="text-align:right">' + l.ambientes + '</td><td>' + esc(utils.formatarData(l.ultimo)) + '</td>' : '') +
+        '<td style="width:30%"><div style="height:7px;border-radius:4px;background:var(--primary);width:' + Math.max(2, Math.round(l.vezes / max * 100)) + '%"></div></td></tr>').join('') +
+      '</tbody></table></div>';
+    return linhas;
+  },
 
   _orgs: [], _membros: [], _perfis: [], _shares: [], _uso: null,
   ROTULO_MODULO: { anesthesia_records: 'fichas', preanesthetic_assessments: 'pré', consultations: 'consultas',
@@ -23723,6 +23774,17 @@ const programador = {
             <div class="field col-3"><button class="btn btn-primary btn-sm" onclick="programador.criarShare()">🔗 Autorizar leitura</button></div>
             <p class="col-12" style="font-size:.78rem;color:var(--text-mute)">A decisão e a revogação ficam auditadas. Acesso sem motivo, prazo ou módulos não é autorizado; exceções antigas precisam de nova autorização manual.</p>
           </div>
+        </div>
+      </section>
+      <section class="card" id="prog-uso-botoes-card">
+        <div class="card-header"><div class="card-title-wrap"><span class="card-icon">📊</span><h2>Botões mais usados<small>Só o nome da ação e quantas vezes — sem texto da tela, sem argumentos, sem dado de paciente</small></h2></div></div>
+        <div class="card-body">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+            <select id="prog-uso-botoes-dias" style="font-size:.82rem;padding:5px 7px"><option value="7">Últimos 7 dias</option><option value="30" selected>Últimos 30 dias</option><option value="90">Últimos 90 dias</option></select>
+            <button type="button" class="btn btn-sm btn-primary" onclick="programador.carregarUsoBotoes()">📊 Carregar</button>
+            <span id="prog-uso-botoes-estado" style="font-size:.78rem;color:var(--text-mute)"></span>
+          </div>
+          <div id="prog-uso-botoes"></div>
         </div>
       </section>
       <section class="card" id="prog-legado-card">
@@ -56505,6 +56567,8 @@ const agenda = {
 </div>
 <script src="src/finance/extrato-conciliacao.js"></script>
 <script src="src/ui/meu-paciente.js"></script>
+<script src="src/ui/uso-botoes.js"></script>
+<script src="src/integrations/whatsapp.js"></script>
 <script src="src/ui/global-command-search.js"></script>
 </body>
 </html>

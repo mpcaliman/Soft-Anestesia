@@ -421,3 +421,9 @@ enabled = true
 # live in separate functions and retain their authenticated authorization.
 [functions.assinatura-validacao]
 verify_jwt = false
+
+# WhatsApp (Meta Cloud API): o webhook é chamado pela Meta sem login e só é
+# aceito com a assinatura X-Hub-Signature-256; as rotas do app conferem a
+# sessão e a clínica dentro da função.
+[functions.whatsapp]
+verify_jwt = false
