@@ -23,11 +23,41 @@ const modal = {
     document.getElementById('modal-body').innerHTML = bodyHTML;
     document.getElementById('modal-footer').innerHTML = footerHTML;
     document.getElementById('modal-backdrop').classList.add('show');
+    modal._soltarPosicao();
     /* esconde FABs/barras flutuantes enquanto o modal está aberto */
     document.body.classList.add('tem-modal');
   },
+  /* JANELA ARRASTÁVEL (pedido dele, 03/12 — a do financeiro): arrasta pelo
+     cabeçalho para conferir o que está atrás antes de decidir. Volta ao
+     centro na próxima janela. */
+  _soltarPosicao() {
+    const box = document.getElementById('modal'); if (!box) return;
+    box.style.transform = ''; box.classList.remove('modal-arrastavel');
+  },
+  arrastavel() {
+    const box = document.getElementById('modal');
+    const cab = box && box.querySelector('.modal-header');
+    if (!box || !cab) return;
+    box.classList.add('modal-arrastavel');
+    if (cab._arrastoLigado) return;
+    cab._arrastoLigado = true;
+    let ini = null;
+    cab.addEventListener('pointerdown', ev => {
+      if (!box.classList.contains('modal-arrastavel') || (ev.target.closest && ev.target.closest('button'))) return;
+      const m = /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)/.exec(box.style.transform || '');
+      ini = { x: ev.clientX, y: ev.clientY, dx: m ? +m[1] : 0, dy: m ? +m[2] : 0 };
+      try { cab.setPointerCapture(ev.pointerId); } catch (e) {}
+    });
+    cab.addEventListener('pointermove', ev => {
+      if (!ini) return;
+      box.style.transform = 'translate(' + (ini.dx + ev.clientX - ini.x) + 'px, ' + (ini.dy + ev.clientY - ini.y) + 'px)';
+    });
+    const soltar = () => { ini = null; };
+    cab.addEventListener('pointerup', soltar); cab.addEventListener('pointercancel', soltar);
+  },
   close() {
     modal._guarda = null;
+    modal._soltarPosicao();
     try { window.dispatchEvent(new Event('soft:modal-close')); } catch (e) {}
     document.getElementById('modal-backdrop').classList.remove('show');
     document.body.classList.remove('tem-modal');

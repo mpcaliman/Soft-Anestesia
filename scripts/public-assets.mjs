@@ -52,6 +52,7 @@ export const publicAssets = Object.freeze([
   'src/ui/agenda-timeline.js',
   'src/ui/form-steppers.js',
   'src/ui/anesthesia-vitals-panel.js',
+  'src/ui/pre-tcle.js',
   'src/ui/uso-botoes.js',
   'src/integrations/whatsapp.js',
   'src/ui/global-command-search.js'

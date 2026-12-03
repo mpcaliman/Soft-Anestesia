@@ -26868,6 +26868,71 @@ await test('Extrato: lançar junta mesmo paciente/dia/hospital, avisa código su
   await page.close();
 });
 
+await test('TCLE como última seção da pré: o mesmo termo, finaliza junto se o paciente assinou, imprime junto, volta ao módulo TCLE; financeiro arrastável', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    window.confirm = () => true;
+    const s = { par: printPreview.imprimirPar, ab: printPreview.abrir, deve: fin.finalizacao.deveAbrir, fech: fechamento.abrir };
+    let impresso = null;
+    printPreview.imprimirPar = (m1, d1, m2, d2) => { impresso = { m1, m2, d2 }; };
+    printPreview.abrir = () => { impresso = { so: true }; };
+    fin.finalizacao.deveAbrir = () => false; fechamento.abrir = () => {};
+    try {
+      store.setList('pre', []); store.setList('termo', []);
+      ui.navegar('pre'); await new Promise(res => setTimeout(res, 250));
+      pre._zerar();
+      const fp = document.getElementById('form-pre');
+      fp.querySelector('[name="nome"]').value = 'Tereza Sintetica Teste';
+      const cir = fp.querySelector('[name="cirurgia"]'); if (cir) cir.value = 'Colecistectomia';
+      out.semTermoAntes = preTcle.ativo() === false;
+      preTcle.abrir({ silencioso: true });
+      const ft = document.getElementById('form-termo');
+      out.mesmoFormulario = document.getElementById('pre-tcle-host').contains(ft);
+      out.preenchido = ft.querySelector('[name="nome"]').value === 'Tereza Sintetica Teste';
+      /* 1) sem assinatura do paciente: grava, liga, NÃO finaliza */
+      pre.salvar({ finalizar: true, _herdOk: true, _dupOk: true });
+      await new Promise(res => setTimeout(res, 200));
+      let termos = store.list('termo');
+      const preDoc = store.list('pre')[0];
+      out.aguardando = termos.length === 1 && !termos[0]._finalizado && !!preDoc && preDoc._finalizado === true &&
+        preDoc._links && preDoc._links.termo_id === termos[0]._id;
+      out.impressaoJunta = !!impresso && impresso.m1 === 'pre' && impresso.m2 === 'termo';
+      /* 2) nova pré, paciente assina: finaliza os dois juntos */
+      pre._zerar();
+      out.secaoFechaNaNova = preTcle.ativo() === false && !document.getElementById('pre-tcle-host').contains(ft);
+      fp.querySelector('[name="nome"]').value = 'Ulisses Sintetico Teste';
+      preTcle.abrir({ silencioso: true });
+      ft.querySelector('[name="sig_paciente_dataurl"]').value = 'data:image/png;base64,iVBORw0KGgo=';
+      pre.salvar({ finalizar: true, _herdOk: true, _dupOk: true });
+      await new Promise(res => setTimeout(res, 200));
+      const t2 = store.list('termo').find(t => /Ulisses/.test(t.nome || ''));
+      out.finalizaJunto = !!t2 && t2._finalizado === true;
+      /* o formulário volta ao módulo TCLE ao ir para lá */
+      ui.navegar('termo'); await new Promise(res => setTimeout(res, 200));
+      out.volta = document.getElementById('module-termo').contains(document.getElementById('form-termo'));
+      ui.navegar('pre'); await new Promise(res => setTimeout(res, 200));
+      /* janela do financeiro arrastável */
+      modal.open('💰 Gerar financeiro?', 'x', ''); modal.arrastavel();
+      const box = document.getElementById('modal'); const cab = box.querySelector('.modal-header');
+      cab.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 100, pointerId: 1 }));
+      cab.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 160, clientY: 130, pointerId: 1 }));
+      cab.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+      out.arrasta = /translate\(60px, 30px\)/.test(box.style.transform);
+      modal.close();
+      out.voltaAoCentro = box.style.transform === '';
+    } finally {
+      printPreview.imprimirPar = s.par; printPreview.abrir = s.ab; fin.finalizacao.deveAbrir = s.deve; fechamento.abrir = s.fech;
+      try { preTcle.fechar(); } catch (e) {}
+      store.setList('pre', []); store.setList('termo', []);
+    }
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
 await test('Agenda em visão única: Hoje/Semana/Quinzena/Mês, faixa automática, sobrepostos lado a lado, balão com ações e relatório do período', async () => {
   const page = await novaPagina();
   await page.setViewportSize({ width: 1400, height: 900 });

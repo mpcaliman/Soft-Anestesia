@@ -4703,6 +4703,10 @@ body[data-mod="anestesia"] .dose-quickbar { display: flex; }
 .ag-tl-agora::before { content: ''; position: absolute; left: 0; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); }
 .ag-tl-vazio { font-size: .82rem; color: var(--text-mute); font-weight: 600; padding: 14px 4px; }
 @media print { .ag-timeline-card { display: none !important; } #ag-relatorio { display: block !important; } }
+/* TCLE emprestado à pré: sem o título e a barra do módulo */
+.pre-tcle-embutido > .page-title, .pre-tcle-embutido > .form-toolbar { display: none; }
+.pre-tcle-embutido { padding: 0 !important; max-width: none !important; }
+.modal-arrastavel .modal-header { cursor: move; touch-action: none; user-select: none; }
 /* AGENDA EM VISÃO ÚNICA */
 .agv-modos { display: flex; gap: 4px; flex-wrap: wrap; }
 .agv-zoom { display: flex; gap: 4px; margin-left: auto; }
@@ -5038,7 +5042,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-03c</b><br>
+    v7.1 · build <b id="build-tag">2026-12-03d</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -5739,6 +5743,19 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
 
     <div class="print-only print-footer">Soft Anestesia · Avaliação pré-anestésica</div>
   </form>
+  <!-- 8. TCLE — a última seção da pré é o próprio termo (src/ui/pre-tcle.js) -->
+  <section class="card container no-print" id="pre-tcle-card">
+    <div class="card-header">
+      <div class="card-title-wrap"><span class="card-num">8</span><h2>Termo de Consentimento (TCLE)<small>O mesmo termo do módulo TCLE — preenche aqui, finaliza e imprime junto com a pré</small></h2></div>
+    </div>
+    <div class="card-body">
+      <p id="pre-tcle-estado" style="font-size:.82rem;color:var(--text-soft);margin:0 0 8px">Não incluído — a pré sai sozinha.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn btn-sm btn-primary" id="pre-tcle-abrir" onclick="preTcle.abrir()">📝 Incluir o TCLE neste atendimento</button>
+      </div>
+      <div id="pre-tcle-host" style="display:none;margin-top:10px"></div>
+    </div>
+  </section>
 </div>
 
 <!-- ===========================================================================
@@ -17364,6 +17381,7 @@ const ui = {
         if (!confirm('Há alterações não salvas na Ficha de Anestesia. Sair mesmo assim?')) return;
       }
       try { if (typeof meuPaciente !== 'undefined') meuPaciente._aoNavegar(modName); } catch (e) {}
+      try { if (window.preTcle) preTcle.aoNavegar(modName); } catch (e) {}
       document.querySelectorAll('.module').forEach(m => m.classList.remove('active'));
       const target = document.getElementById('module-' + modName);
       if (!target) { ui.navegar('dashboard'); return; }
@@ -19135,6 +19153,7 @@ const pre = {
   },
   /* a ficha volta como na primeira abertura — sem nada do paciente anterior */
   _zerar() {
+    try { if (window.preTcle) preTcle.aoZerarPre(); } catch (e) {}
     utils.clearForm(pre.formId);
     try { pre.meds.limpar(); } catch (e) {}
     try { pre.procs.limpar(); } catch (e) {}
@@ -19199,6 +19218,9 @@ const pre = {
       linker.link('pre', saved._id, pre._linkPendente.mod, pre._linkPendente.id);
       pre._linkPendente = null;
     }
+    /* o TCLE da última seção grava (e finaliza) junto */
+    let termoJunto = null;
+    try { if (window.preTcle) termoJunto = preTcle.aoSalvarPre(saved, opts); } catch (e) {}
     /* Financeiro SÓ na finalização — a mesma janela da ficha de anestesia */
     if (finalizar) {
       const jaTem = store.list('financeiro').some(x => x._origemId === saved._id);
@@ -19235,7 +19257,13 @@ const pre = {
     /* finalizou: a marca de conferência sai da tela junto com o ato */
     if (finalizar) { try { pre.labs.marcar(f); } catch (e) {} }
     if (finalizar) { try { pdfBackup.autoAoFinalizar('pre'); } catch (e) {} }
-    if (finalizar) { try { printPreview.abrir(); } catch (e) {} }
+    if (finalizar) {
+      /* com o TCLE na pré, a impressão já sai junto */
+      try {
+        if (termoJunto) printPreview.imprimirPar('pre', store.getById('pre', saved._id) || saved, 'termo', termoJunto);
+        else printPreview.abrir();
+      } catch (e) {}
+    }
     /* Rascunho só é descartado quando finaliza; salvar normal mantém o rascunho ativo */
     if (finalizar) { try { rascunhos.removerAtivo('pre'); } catch (e) {} }
     /* Gravação automática não anuncia: um aviso a cada pausa de digitação
@@ -19467,6 +19495,7 @@ const pre = {
     if (!item) item = store.last('pre');
     if (!item) { toast('Nenhum registro salvo', 'warn'); return; }
     item = adendos.vigente('pre', item);
+    setTimeout(() => { try { if (window.preTcle) preTcle.aoCarregarPre(item); } catch (e) {} }, 150);
     utils.clearForm(pre.formId);
     utils.fillForm(pre.formId, item);
     let f = document.getElementById(pre.formId);
@@ -21239,7 +21268,7 @@ const termo = {
        abrir a do termo sozinho aqui gastaria folha à toa. */
     const voltaAoFechamento = finalizar && (() => { try { return fechamento.esperando('termo'); } catch (e) { return false; } })();
     if (finalizar) { try { pdfBackup.autoAoFinalizar('termo'); } catch (e) {} }
-    if (finalizar && !voltaAoFechamento) { try { printPreview.abrir(); } catch (e) {} }
+    if (finalizar && !voltaAoFechamento && !opts._dentroDaPre) { try { printPreview.abrir(); } catch (e) {} }
     if (finalizar) { try { rascunhos.removerAtivo('termo'); } catch (e) {} }
     if (voltaAoFechamento) { try { fechamento.aoFinalizarFilho('termo', store.getById('termo', saved._id) || saved); } catch (e) {} }
     /* Gravação automática não anuncia: um aviso a cada pausa de digitação
@@ -45525,6 +45554,7 @@ const fin = {
         : '<button class="btn" onclick="fin.finalizacao.cancelar()">Não gerar</button>' +
           '<button class="btn" onclick="fin.finalizacao.confirmar()">Gerar lançamento</button>' +
           '<button class="btn btn-primary" onclick="fin.finalizacao.confirmar({ imprimir: true })">Gerar e imprimir 🖨️</button>');
+      try { modal.arrastavel(); } catch (e) {}
       /* A COBRANÇA NÃO PODE SUMIR SEM RESPOSTA. Era por aqui que atendimentos
          finalizados ficavam sem lançamento: um clique fora da janela, um Esc,
          ou outra janela (conflito, pendências) abrindo por cima, e ela fechava
@@ -56768,6 +56798,7 @@ const agenda = {
 </div>
 <script src="src/finance/extrato-conciliacao.js"></script>
 <script src="src/ui/meu-paciente.js"></script>
+<script src="src/ui/pre-tcle.js"></script>
 <script src="src/ui/uso-botoes.js"></script>
 <script src="src/integrations/whatsapp.js"></script>
 <script src="src/ui/global-command-search.js"></script>
