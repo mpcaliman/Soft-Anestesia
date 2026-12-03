@@ -46,6 +46,15 @@ window.preTcle = (() => {
       s.textContent = txt;
     }
   }
+  /* zera o termo SEM perguntar e SEM mexer no "alterações não salvas" da
+     pré: a pergunta de termo.novo(), cancelada, deixava o termo anterior (de
+     outro paciente, com a assinatura dele) no formulário */
+  function zerarTermo() {
+    let sujo = false;
+    try { sujo = !!state.dirty; } catch (e) {}
+    try { termo._zerar(); } catch (e) {}
+    try { if (sujo) markDirty(); } catch (e) {}
+  }
   function dadosDaPre() {
     const g = n => { const el = document.querySelector('#form-pre [name="' + n + '"]'); return el ? String(el.value || '').trim() : ''; };
     return { nome: g('nome'), nascimento: g('nascimento') || g('nasc'), sexo: g('sexo'), convenio: g('convenio') || g('plano'),
@@ -61,7 +70,7 @@ window.preTcle = (() => {
     const t = tid ? store.getById('termo', tid) : null;
     if (t) { try { termo.carregar(t); } catch (e) {} }
     else {
-      try { termo.novo(); } catch (e) {}
+      zerarTermo();
       const f = formTermo(); const d = dadosDaPre();
       if (f) Object.keys(d).forEach(k => { const el = f.querySelector('[name="' + k + '"]'); if (el && d[k]) el.value = d[k]; });
       try { termo.calcIdade(); } catch (e) {}
@@ -84,13 +93,21 @@ window.preTcle = (() => {
        digitação */
     if (opts.auto) {
       if (!String((f.querySelector('[name="nome"]') || {}).value || '').trim()) return null;
+      const tidF = (f.querySelector('[name="_id"]') || {}).value || '', tidL = preSalva._links && preSalva._links.termo_id;
+      if (tidF && tidL && tidF !== tidL) return null;
       try { termo._linkPendente = { mod: 'pre', id: preSalva._id }; termo.salvar({ auto: true, _dentroDaPre: true }); } catch (e) {}
+      finally { try { termo._linkPendente = null; } catch (e) {} }
       return null;
     }
     const assinou = !!((f.querySelector('[name="sig_paciente_dataurl"]') || {}).value);
     const finalizar = opts.finalizar === true && assinou;
-    try { termo._linkPendente = { mod: 'pre', id: preSalva._id }; } catch (e) {}
-    try { termo.salvar({ finalizar, _dupOk: true, _dentroDaPre: true }); } catch (e) { return null; }
+    /* o termo do formulário tem de ser o desta pré (ou um novo) */
+    const tidForm = (f.querySelector('[name="_id"]') || {}).value || '';
+    const tidLigado = preSalva._links && preSalva._links.termo_id;
+    if (tidForm && tidLigado && tidForm !== tidLigado) return null;
+    try { termo._linkPendente = { mod: 'pre', id: preSalva._id }; termo.salvar({ finalizar, _dupOk: true, _dentroDaPre: true }); }
+    catch (e) { return null; }
+    finally { try { termo._linkPendente = null; } catch (e) {} }
     const tid = (f.querySelector('[name="_id"]') || {}).value;
     const t = tid ? store.getById('termo', tid) : null;
     if (t && opts.finalizar && !assinou) {
@@ -105,11 +122,20 @@ window.preTcle = (() => {
     if (tid && store.getById('termo', tid)) abrir({ silencioso: true });
     else fechar();
   }
-  function aoZerarPre() { if (ativo) { fechar(); try { termo.novo(); } catch (e) {} } }
+  function aoZerarPre() { if (ativo) { fechar(); zerarTermo(); } }
   /* o formulário do TCLE volta ao módulo dele quando a pessoa vai para lá */
+  /* Ao ir para o módulo TCLE, a seção da pré se desliga (o que estiver lá é
+     do módulo TCLE). Ao voltar à pré, reabre só o termo LIGADO a esta pré —
+     nunca o que o módulo TCLE tiver aberto. */
   function aoNavegar(mod) {
-    if (mod === 'termo') devolver();
-    else if (mod === 'pre' && ativo) mover();
+    if (mod === 'termo') { devolver(); ativo = false; pintar(); }
+    else if (mod === 'pre') {
+      const preId = (document.querySelector('#form-pre [name="_id"]') || {}).value || '';
+      const doc = preId ? store.getById('pre', preId) : null;
+      const tid = doc && doc._links && doc._links.termo_id;
+      if (tid && store.getById('termo', tid)) abrir({ silencioso: true });
+      else if (ativo) { devolver(); ativo = false; pintar(); }
+    }
   }
   return { abrir, fechar, aoSalvarPre, aoCarregarPre, aoZerarPre, aoNavegar, ativo: () => ativo, pintar };
 })();

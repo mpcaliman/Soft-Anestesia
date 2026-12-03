@@ -50,7 +50,11 @@ const modal = {
     });
     cab.addEventListener('pointermove', ev => {
       if (!ini) return;
-      box.style.transform = 'translate(' + (ini.dx + ev.clientX - ini.x) + 'px, ' + (ini.dy + ev.clientY - ini.y) + 'px)';
+      /* não sai da tela: a do financeiro não pode ser dispensada, e perdida
+         fora da vista prenderia a pessoa */
+      const lx = Math.max(160, window.innerWidth / 2 - 60), ly = Math.max(120, window.innerHeight / 2 - 60);
+      const x = Math.max(-lx, Math.min(lx, ini.dx + ev.clientX - ini.x)), y = Math.max(-ly, Math.min(ly, ini.dy + ev.clientY - ini.y));
+      box.style.transform = 'translate(' + x + 'px, ' + y + 'px)';
     });
     const soltar = () => { ini = null; };
     cab.addEventListener('pointerup', soltar); cab.addEventListener('pointercancel', soltar);

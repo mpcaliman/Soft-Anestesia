@@ -248,7 +248,7 @@
     var rel = document.getElementById('ag-relatorio');
     if (rel) { rel.style.display = ''; rel.setAttribute('data-aberto', '1'); }
     var t = document.getElementById('ag-relatorio-titulo');
-    if (t) t.textContent = ({ todos: '📋 Todos os compromissos', agendado: '⏳ A confirmar', confirmado: '✅ Confirmados', cancelado: '❌ Cancelados', whatsapp: '📲 Respostas do WhatsApp' })[tipo] + ' · ' + rotulo(per);
+    if (t) t.textContent = (({ todos: '📋 Todos os compromissos', agendado: '⏳ A confirmar', confirmado: '✅ Confirmados', realizado: '✔️ Realizados', cancelado: '❌ Cancelados', whatsapp: '📲 Respostas do WhatsApp' })[tipo] || '📋 Compromissos') + ' · ' + rotulo(per);
     try { agenda.render(); } catch(e){}
     setTimeout(function(){ if (rel && rel.scrollIntoView) rel.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 60);
   }

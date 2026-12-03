@@ -1566,6 +1566,7 @@ const cloudRel = {
       if (existente) {
         existente.serverVersion = serverVersion || existente.serverVersion;
         existente.canonical = cloudRel._clone(nuvem); existente.fingerprint = fingerprint;
+        existente.metadata = Object.assign({}, existente.metadata || {}, { cloudUpdatedAt: opts.cloudUpdatedAt || (nuvem && nuvem._relUpdatedAt) || (existente.metadata || {}).cloudUpdatedAt || null });
         cloudRel._conflitoSalvar(existente);
         if (!existente.synced) cloudRel._enviarConflito(existente);
         return existente;
@@ -1768,7 +1769,9 @@ const cloudRel = {
       x.operation !== 'delete' && x.operation !== 'draft_delete');
     const grupos = new Map();
     pend.forEach(x => {
-      const k = [x.mod, x.tabela, x.legacyId].join('|');
+      /* só fotografias do MESMO autor se consolidam: edição de outra pessoa
+         no mesmo registro não some sem ser vista */
+      const k = [x.mod, x.tabela, x.legacyId, x.ownerId || (x.metadata && x.metadata.proposedBy) || ''].join('|');
       if (!grupos.has(k)) grupos.set(k, []);
       grupos.get(k).push(x);
     });
@@ -1946,8 +1949,8 @@ const cloudRel = {
        registro cuja gravação a nuvem recusou de novo espera 30 min. Sem
        isso, cada rodada reenviava os mesmos registros — e cada recusa virava
        mais um conflito e mais chamadas. */
-    if (!(cloudRel._tentadosUltima instanceof Map)) cloudRel._tentadosUltima = new Map();
-    if (!(cloudRel._recusados instanceof Map)) cloudRel._recusados = new Map();
+    if (!(cloudRel._tentadosUltima instanceof Map)) cloudRel._tentadosUltima = cloudRel._esperaLer('t');
+    if (!(cloudRel._recusados instanceof Map)) cloudRel._recusados = cloudRel._esperaLer('r');
     const tentados = cloudRel._tentadosUltima, recusados = cloudRel._recusados, agora = Date.now();
     const esperando = x => (agora - (tentados.get(x.clientId) || 0)) < 15 * 60e3 ||
       (agora - (recusados.get(x.mod + '|' + x.legacyId) || 0)) < 30 * 60e3;
@@ -1960,6 +1963,7 @@ const cloudRel = {
         try { ok = await cloudRel._decidirPelaUltima(e, contexto); } catch (er) {}
         if (ok) { n++; tentados.delete(e.clientId); } else tentados.set(e.clientId, Date.now());
       }
+      cloudRel._esperaGravar();
       if (n) { try { cloudRel.enviarDecisoes(); } catch (e) {} }
     } finally { cloudRel._resolvendoUltima = false; }
     return n;
@@ -2046,7 +2050,7 @@ const cloudRel = {
     if (r && r.conflict && r.conflictClientId && r.conflictClientId !== e.clientId) {
       /* a nuvem recusou de novo: este fica decidido, o novo segue a mesma
          regra — mas só daqui a 30 min, para não virar laço */
-      try { (cloudRel._recusados || (cloudRel._recusados = new Map())).set(e.mod + '|' + e.legacyId, Date.now()); } catch (er) {}
+      try { (cloudRel._recusados || (cloudRel._recusados = new Map())).set(e.mod + '|' + e.legacyId, Date.now()); cloudRel._esperaGravar(); } catch (er) {}
       return cloudRel.resolverConflito(e.clientId, 'local', Object.assign({ novoConflito: r.conflictClientId }, auto), { adiarEnvio: true });
     }
     return false;
@@ -2092,8 +2096,9 @@ const cloudRel = {
   /* Conflito que aparece durante o trabalho não abre janela: entra na regra
      da última edição em segundo plano; o que ela não decidir fica na lista
      ("N conflitos preservados"), para ver quando quiser. */
-  _agendarResolucao() {
+  _agendarResolucao(opts) {
     if (cloudRel._resolucaoAgendada) return;
+    const lote = opts && opts.lote;
     cloudRel._resolucaoAgendada = setTimeout(async () => {
       cloudRel._resolucaoAgendada = null;
       let n = 0;
@@ -2101,19 +2106,46 @@ const cloudRel = {
          lados, e as fotografias intermediárias do mesmo documento */
       try { cloudRel.limparConflitosSemDivergencia(); } catch (e) {}
       try { cloudRel.consolidarPorRegistro(); } catch (e) {}
-      try { n = await cloudRel.resolverPelaUltimaEdicao(); } catch (e) {}
+      try { n = await cloudRel.resolverPelaUltimaEdicao(lote ? { limite: lote } : {}); } catch (e) {}
       try { syncStatus.refresh(); nuvemEstado.renderMenu(); } catch (e) {}
     }, 1500);
   },
   /* FAXINA EM SEGUNDO PLANO. Enquanto houver conflito esperando, a regra da
      última edição roda de minuto em minuto, em lotes, sem janela e sem botão.
      Cada lote vai em série (enviarDecisoes já espaça os recibos). */
+  /* as esperas sobrevivem a recarregar a página (e valem para todas as abas) */
+  ESPERA_KEY: 'medsys.v7.conflitos.espera',
+  _esperaLer(tipo) {
+    try {
+      const o = JSON.parse(localStorage.getItem(cloudRel.ESPERA_KEY) || '{}')[tipo] || {};
+      const lim = Date.now() - 60 * 60e3;
+      return new Map(Object.keys(o).filter(k => o[k] > lim).map(k => [k, o[k]]));
+    } catch (e) { return new Map(); }
+  },
+  _esperaGravar() {
+    try {
+      const lim = Date.now() - 60 * 60e3, obj = m => { const o = {}; (m || new Map()).forEach((v, k) => { if (v > lim) o[k] = v; }); return o; };
+      localStorage.setItem(cloudRel.ESPERA_KEY, JSON.stringify({ t: obj(cloudRel._tentadosUltima), r: obj(cloudRel._recusados) }));
+    } catch (e) {}
+  },
+  /* uma aba só faz a faxina de cada vez */
+  _souLiderFaxina() {
+    try {
+      const k = 'medsys.v7.conflitos.lider', agora = Date.now();
+      if (!cloudRel._abaId) cloudRel._abaId = Math.random().toString(36).slice(2);
+      const l = JSON.parse(localStorage.getItem(k) || 'null');
+      if (l && l.aba !== cloudRel._abaId && agora - l.em < 150000) return false;
+      localStorage.setItem(k, JSON.stringify({ aba: cloudRel._abaId, em: agora }));
+      return true;
+    } catch (e) { return true; }
+  },
   iniciarFaxinaConflitos() {
     if (cloudRel._faxina) return;
-    cloudRel._faxina = setInterval(() => {
-      try { if (cloudRel.conflitosAguardandoDecisao() > 0) cloudRel._agendarResolucao(); } catch (e) {}
-    }, 60000);
-    setTimeout(() => { try { if (cloudRel.conflitosAguardandoDecisao() > 0) cloudRel._agendarResolucao(); } catch (e) {} }, 15000);
+    const rodar = () => {
+      try { if (cloudRel.conflitosAguardandoDecisao() > 0 && cloudRel._souLiderFaxina()) cloudRel._agendarResolucao({ lote: 20 }); } catch (e) {}
+    };
+    cloudRel._faxina = setInterval(rodar, 60000);
+    setTimeout(rodar, 15000);
   },
   /* de onde vieram: por módulo, por dia e pelos campos que divergem — só
      contagens e nomes de campo, nada do conteúdo */

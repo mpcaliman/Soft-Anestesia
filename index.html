@@ -23711,8 +23711,10 @@ const programador = {
   _orgDeclarada() {
     const alvo = programador.ACERVO_DECLARADO.clinica;
     const norm = n => utils.semAcento(String(n || '')).replace(/\s+/g, ' ').trim();
-    return (programador._orgs || []).find(o => o && norm(o.nome) === alvo) ||
-      (programador._orgs || []).find(o => o && norm(o.nome).indexOf(alvo) >= 0) || null;
+    /* só nome EXATO e único: uma clínica de outro cliente com nome parecido
+       nunca vira destino */
+    const exatas = (programador._orgs || []).filter(o => o && norm(o.nome) === alvo);
+    return exatas.length === 1 ? exatas[0] : null;
   },
   async _contasDeclaradas() {
     const set = new Set(programador.ACERVO_DECLARADO.contas);
@@ -23813,7 +23815,10 @@ const programador = {
          declarada está aberta e nenhuma outra clínica usou este navegador */
       try {
         const aqui = cofre.legadoPorChave();
-        if (aqui.length && ambiente.id() === org.id && cofre.gavetasNoAparelho().length <= 1) {
+        let ultimoUid = '';
+        try { ultimoUid = localStorage.getItem('medsys.v7.cloud.last_uid') || ''; } catch (e) {}
+        const daConta = !ultimoUid || contas.has(ultimoUid) || ultimoUid === ((cloud.session() || {}).user || {}).id;
+        if (aqui.length && daConta && ambiente.id() === org.id && cofre.gavetasNoAparelho().length <= 1) {
           const u = (cloud.session() || {}).user || {};
           const rl = await cofre.adotarLegadoDeclarado({ confirmado: true, justificativa: programador.ACERVO_DECLARADO.declaracao,
             orgNome: org.nome, porEmail: String(u.email || ''), porUid: String(u.id || '') });

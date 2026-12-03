@@ -26911,7 +26911,25 @@ await test('TCLE como última seção da pré: o mesmo termo, finaliza junto se 
       /* o formulário volta ao módulo TCLE ao ir para lá */
       ui.navegar('termo'); await new Promise(res => setTimeout(res, 200));
       out.volta = document.getElementById('module-termo').contains(document.getElementById('form-termo'));
-      ui.navegar('pre'); await new Promise(res => setTimeout(res, 200));
+      /* um termo avulso aberto no módulo TCLE NUNCA entra na pré ao voltar */
+      termo._zerar();
+      document.querySelector('#form-termo [name="nome"]').value = 'Avulso Sintetico Teste';
+      ui.navegar('pre'); await new Promise(res => setTimeout(res, 300));
+      const hostT = document.getElementById('pre-tcle-host'), fT = document.getElementById('form-termo');
+      out.naoPegaOAvulso = !hostT.contains(fT) || fT.querySelector('[name="nome"]').value !== 'Avulso Sintetico Teste';
+      /* reabrindo a pré do Ulisses, volta o termo DELE */
+      const preU = store.list('pre').find(x => /Ulisses/.test(x.nome || ''));
+      pre.carregar(preU); await new Promise(res => setTimeout(res, 300));
+      out.reabreODela = hostT.contains(document.getElementById('form-termo')) && document.querySelector('#form-termo [name="nome"]').value === 'Ulisses Sintetico Teste';
+      /* abrir a seção com a pré "suja" não pergunta nada e não herda o termo anterior */
+      pre._zerar(); markDirty();
+      fp.querySelector('[name="nome"]').value = 'Vera Sintetica Teste';
+      let perguntou = false; window.confirm = () => { perguntou = true; return false; };
+      preTcle.abrir({ silencioso: true });
+      window.confirm = () => true;
+      const ftv = document.getElementById('form-termo');
+      out.semHerdar = !perguntou && ftv.querySelector('[name="nome"]').value === 'Vera Sintetica Teste' &&
+        !(ftv.querySelector('[name="_id"]') || {}).value && !(ftv.querySelector('[name="sig_paciente_dataurl"]') || {}).value && state.dirty === true;
       /* janela do financeiro arrastável */
       modal.open('💰 Gerar financeiro?', 'x', ''); modal.arrastavel();
       const box = document.getElementById('modal'); const cab = box.querySelector('.modal-header');
