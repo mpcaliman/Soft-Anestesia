@@ -189,9 +189,7 @@ const meuPaciente = {
     pagina.style.display = p ? '' : 'none';
     if (!p) return;
     const e = meuPaciente._e;
-    const ultima = meuPaciente._ultimoClinico();
-    const alergias = String(p.alergias || (ultima && (ultima.alergias || ultima.pre_alergias)) || '').trim();
-    const comorb = String(p.comorbidades || (ultima && (ultima.comorbidades || ultima.pre_comorbidades)) || '').trim();
+    const cli = meuPaciente.clinicoResumo();
     const bl = meuPaciente.bloqueios(p);
     const pend = meuPaciente._pendencias();
     const cab = meuPaciente._host('mp-cabecalho');
@@ -202,8 +200,7 @@ const meuPaciente = {
           ['Nº de cadastro', pacientes.registroDe(p)], ['Convênio', p.plano || p.convenio], ['Carteirinha', p.carteirinha],
           ['Prontuário', p.prontuario], ['Registro', p.registro_atendimento], ['CPF', p.cpf], ['Telefone', p.telefone]
         ].filter(x => x[1]).map(x => '<span><small>' + e(x[0]) + '</small> ' + e(x[1]) + '</span>').join('') + '</div>' +
-        (alergias ? '<div class="mp-cab-alerta">⚠️ <b>Alergias:</b> ' + e(alergias) + '</div>' : '') +
-        (comorb ? '<div class="mp-cab-info"><b>Comorbidades:</b> ' + e(comorb) + '</div>' : '') +
+        meuPaciente._htmlClinico(cli) +
         Object.keys(bl).map(k => '<div class="mp-cab-bloqueio">🔒 <b>' + e(meuPaciente.BLOQUEIOS[k]) + '</b> — ' + e(bl[k].motivo || '') + '</div>').join('') +
         (pend.length ? '<div class="mp-cab-info">⚠️ ' + pend.length + ' pendência(s) — veja em <a href="#" onclick="event.preventDefault(); meuPaciente.acao(\'pendencias\')">Pendências</a></div>' : '') +
         '<button type="button" class="btn btn-xs mp-trocar" onclick="meuPaciente.trocar()">↺ Trocar paciente</button>';
@@ -254,6 +251,62 @@ const meuPaciente = {
   _data(mod, d) {
     try { return String(historico._dataItem(d) || '').slice(0, 10); } catch (e) {}
     return String(d.data || d.data_proc || d._createdAt || '').slice(0, 10);
+  },
+  /* ALERGIAS E COMORBIDADES SEMPRE À VISTA (pedido dele, 03/12), logo
+     abaixo do nome: o que há, ou "Nega", ou "Sem registro".
+       • Alergias: SOMA de todos os registros do paciente — uma alergia anotada
+         uma vez não some porque o registro seguinte não a repetiu.
+       • Comorbidades: o registro mais recente que falou delas.
+     Cada linha diz de onde veio e a data. */
+  FONTES_CLINICAS: [
+    ['pre', 'alergias', 'comorbidades', 'pré-anestésica'],
+    ['anestesia', 'pre_alergias', 'pre_comorbidades', 'ficha de anestesia'],
+    ['consulta', 'alergias', 'antecedentes', 'consulta']
+  ],
+  _ehNega(t) { return /^\s*(nega|nenhum|nenhuma|sem\b|ausente|n[aã]o\s|nada\b|nda\b|-+\s*$)/i.test(String(t || '')); },
+  _itens(t) {
+    return String(t || '').split(/[\n;,]+|\s+e\s+/).map(x => x.replace(/^[\s•\-–*]+|[\s.]+$/g, '').trim()).filter(Boolean);
+  },
+  clinicoResumo(p) {
+    p = p || meuPaciente._pac;
+    const regs = [];
+    meuPaciente.FONTES_CLINICAS.forEach(([mod, ka, kc, rot]) => meuPaciente.docs(mod).forEach(d => {
+      const r = rot === 'consulta' && d.tipo_atendimento === 'consulta_dor' ? 'consulta de dor' : rot;
+      regs.push({ data: meuPaciente._data(mod, d) || String(d._updatedAt || '').slice(0, 10), quando: String(d._updatedAt || d._createdAt || ''),
+        alergias: String(d[ka] || '').trim(), comorb: String(d[kc] || '').trim(), fonte: r });
+    }));
+    if (p) regs.push({ data: String(p._updatedAt || '').slice(0, 10), quando: String(p._updatedAt || ''), alergias: String(p.alergias || '').trim(),
+      comorb: String(p.comorbidades || '').trim(), fonte: 'cadastro' });
+    regs.sort((a, b) => (b.data || '').localeCompare(a.data || '') || b.quando.localeCompare(a.quando));
+    /* alergias: une as positivas de todos; sem nenhuma positiva, vale a negação mais recente */
+    const vistos = new Map(); let fontesA = [];
+    regs.forEach(r => {
+      if (!r.alergias || meuPaciente._ehNega(r.alergias)) return;
+      let novo = false;
+      meuPaciente._itens(r.alergias).forEach(it => {
+        const k = utils.semAcento(it).toLowerCase();
+        if (!vistos.has(k)) { vistos.set(k, it); novo = true; }
+      });
+      if (novo) fontesA.push(r);
+    });
+    let alergia;
+    if (vistos.size) alergia = { tipo: 'tem', texto: Array.from(vistos.values()).join(', '), fontes: fontesA };
+    else {
+      const n = regs.find(r => r.alergias && meuPaciente._ehNega(r.alergias));
+      alergia = n ? { tipo: 'nega', texto: 'Nega alergias', fontes: [n] } : { tipo: 'sem', texto: 'Sem registro', fontes: [] };
+    }
+    const c = regs.find(r => r.comorb);
+    const comorb = !c ? { tipo: 'sem', texto: 'Sem registro', fontes: [] }
+      : meuPaciente._ehNega(c.comorb) ? { tipo: 'nega', texto: 'Nega comorbidades', fontes: [c] }
+      : { tipo: 'tem', texto: c.comorb.replace(/\s*\n+\s*/g, '; '), fontes: [c] };
+    return { alergia, comorb };
+  },
+  _htmlClinico(cli) {
+    const e = meuPaciente._e;
+    const origem = fs => fs.length ? ' <small class="mp-cli-fonte">— ' + e(fs.slice(0, 2).map(f => 'da ' + f.fonte + (f.data ? ' de ' + utils.formatarData(f.data) : '')).join('; ')) +
+      (fs.length > 2 ? ' e mais ' + (fs.length - 2) : '') + '</small>' : '';
+    const linha = (ic, rot, x) => '<div class="mp-cli mp-cli-' + x.tipo + '" data-mp-cli="' + rot.toLowerCase() + '">' + ic + ' <b>' + rot + ':</b> ' + e(x.texto) + origem(x.fontes) + '</div>';
+    return '<div class="mp-cab-clinico">' + linha('🚨', 'Alergias', cli.alergia) + linha('🩺', 'Comorbidades', cli.comorb) + '</div>';
   },
   _ultimoClinico() {
     const todos = [];

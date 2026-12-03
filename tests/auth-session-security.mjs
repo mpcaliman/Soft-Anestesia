@@ -41,7 +41,7 @@ const saveCloudSession = between('  _gravarSessao(sess) {', '\n\n  session() {')
 assert.doesNotMatch(saveCloudSession, /localStorage\.setItem\(cloud\.SESSION_KEY/,
   'refresh token nunca pode persistir fora da aba');
 assert.match(source, /_refreshPromise/, 'renovação do refresh token deve ser serializada');
-const dailyRestore = between('  _restaurarSessaoDiaria() {', '\n  definirTimeout(min) {');
+const dailyRestore = between('  _restaurarSessaoDiaria() {', '\n  definirTimeout(min');
 assert.doesNotMatch(dailyRestore, /sessionStorage\.setItem/,
   'marcador diário legado nunca pode autenticar uma nova aba');
 assert.match(dailyRestore, /removeItem\(auth\.DIA_KEY\)/,
@@ -49,6 +49,16 @@ assert.match(dailyRestore, /removeItem\(auth\.DIA_KEY\)/,
 const timeoutUi = between('id="seg-timeout"', '</select>');
 assert.doesNotMatch(timeoutUi, /option value="(?:0|-1)"/,
   'bloqueio automático não pode oferecer Nunca nem login diário');
+/* "Não bloquear" (decisão do proprietário, 03/12): fora do seletor, só do
+   gestor, só para o próprio usuário e nunca sincronizado entre aparelhos. */
+const semBloqueio = between('  semBloqueioAtivo() {', '\n  definirSemBloqueio(');
+assert.match(semBloqueio, /x\.uid === u\.id && u\.role === 'gestor'/,
+  'não bloquear vale só para o gestor que ligou');
+const definirSem = between('  definirSemBloqueio(ligar, confirmado) {', '\n  _timeoutMs()');
+assert.match(definirSem, /auth\._ehGestor\(\)/, 'só o gestor liga o não bloquear');
+const sincroniza = between('const configSync = {', '  META_KEY:');
+assert.doesNotMatch(sincroniza, /'medsys\.v7\.auth\.sem_bloqueio'/,
+  'não bloquear nunca viaja para outro aparelho');
 assert.match(mirror, /PERFIS\.sem_clinica[\s\S]*modulos:\s*base\.modulos\.slice\(\)/,
   'conta sem organization_id deve acessar apenas o fluxo de vínculo em Ajustes');
 

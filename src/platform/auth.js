@@ -1097,11 +1097,62 @@ const auth = {
      passar, e isso não é dado de quem escolhe. */
   /* 4 e 6 horas a pedido dele (plantão longo, aparelho pessoal) */
   TEMPOS: [2, 5, 10, 15, 30, 60, 120, 240, 360],
+  /* "SÓ NESTE APARELHO" (pedido dele, 03/12). A escolha de sempre é do
+     aparelho (TIMEOUT_KEY). Desmarcada a caixa, o tempo vira o PADRÃO DA
+     PESSOA (TIMEOUT_PESSOA_KEY), que viaja entre os aparelhos DELA pelo
+     configSync; cada aparelho sem escolha própria segue esse padrão. */
+  TIMEOUT_PESSOA_KEY: 'medsys.v7.auth.timeout_pessoa',
+  _tempoValido(v) { return auth.TEMPOS.indexOf(v) >= 0; },
+  _timeoutLocal() { const v = parseInt(localStorage.getItem(auth.TIMEOUT_KEY), 10); return auth._tempoValido(v) ? v : 0; },
   _timeoutMin() {
-    const v = parseInt(localStorage.getItem(auth.TIMEOUT_KEY), 10);
-    return auth.TEMPOS.indexOf(v) >= 0 ? v : 5;
+    const local = auth._timeoutLocal();
+    if (local) return local;
+    const p = parseInt(localStorage.getItem(auth.TIMEOUT_PESSOA_KEY), 10);
+    return auth._tempoValido(p) ? p : 5;
   },
-  _timeoutMs() { return auth._timeoutMin() * 60 * 1000; },
+  soNesteAparelho() { return !!auth._timeoutLocal() || !auth._tempoValido(parseInt(localStorage.getItem(auth.TIMEOUT_PESSOA_KEY), 10)); },
+  /* "NÃO BLOQUEAR" (pedido dele, 03/12): aparelho PESSOAL do gestor, que já
+     tem trava própria (senha, digital, rosto). Regras:
+       • só o GESTOR liga, e vale só para ELE: outra pessoa que entrar neste
+         aparelho continua com o bloqueio normal;
+       • só NESTE aparelho: a chave está na lista do aparelho e fora do
+         configSync — nunca viaja para outro aparelho nem para outra clínica;
+       • não aparece no seletor de tempos: é uma caixa à parte, com aviso. */
+  SEM_BLOQ_KEY: 'medsys.v7.auth.sem_bloqueio',
+  _ehGestor() { try { const u = auth.usuarioAtual(); return !!(u && u.role === 'gestor'); } catch (e) { return false; } },
+  semBloqueioAtivo() {
+    try {
+      const x = JSON.parse(localStorage.getItem(auth.SEM_BLOQ_KEY) || 'null');
+      const u = auth.usuarioAtual();
+      return !!(x && u && x.uid && x.uid === u.id && u.role === 'gestor');
+    } catch (e) { return false; }
+  },
+  definirSemBloqueio(ligar, confirmado) {
+    const cx = document.getElementById('seg-sem-bloqueio');
+    if (!ligar) {
+      try { localStorage.removeItem(auth.SEM_BLOQ_KEY); } catch (e) {}
+      if (cx) cx.checked = false;
+      try { toast('🔒 Bloqueio automático religado neste aparelho'); } catch (e) {}
+      if (auth.estaLogado()) auth._resetTimer();
+      return false;
+    }
+    const u = auth.usuarioAtual();
+    if (!u || !auth._ehGestor()) {
+      if (cx) cx.checked = false;
+      try { toast('Só o gestor pode desligar o bloqueio deste aparelho', 'warn'); } catch (e) {}
+      return false;
+    }
+    const ok = confirmado === true || window.confirm('Não bloquear este aparelho?\n\nUse só em aparelho PESSOAL que já tenha senha, digital ou rosto para desbloquear. ' +
+      'Neste aparelho o Soft não vai mais pedir a sua senha por inatividade (vale só para você; quem mais entrar aqui continua com o bloqueio). ' +
+      '"Bloquear agora" e Sair continuam funcionando.');
+    if (!ok) { if (cx) cx.checked = false; return false; }
+    try { localStorage.setItem(auth.SEM_BLOQ_KEY, JSON.stringify({ uid: u.id, em: new Date().toISOString() })); } catch (e) {}
+    if (cx) cx.checked = true;
+    try { toast('🔓 Este aparelho não bloqueia mais por inatividade (só para você)'); } catch (e) {}
+    if (auth.estaLogado()) auth._resetTimer();
+    return true;
+  },
+  _timeoutMs() { return auth.semBloqueioAtivo() ? 0 : auth._timeoutMin() * 60 * 1000; },
   _modoDiario() {
     try { localStorage.removeItem(auth.DIA_KEY); } catch (e) {}
     return false;
@@ -1116,12 +1167,21 @@ const auth = {
     try { localStorage.removeItem(auth.DIA_KEY); } catch (e) {}
     return false;
   },
-  definirTimeout(min) {
+  definirTimeout(min, soAqui) {
     const seguro = auth.TEMPOS.indexOf(Number(min)) >= 0 ? Number(min) : 5;
-    localStorage.setItem(auth.TIMEOUT_KEY, String(seguro));
+    if (soAqui === undefined) {
+      const cx = document.getElementById('seg-timeout-local');
+      soAqui = cx ? cx.checked : true;
+    }
+    if (soAqui) localStorage.setItem(auth.TIMEOUT_KEY, String(seguro));
+    else {
+      localStorage.setItem(auth.TIMEOUT_PESSOA_KEY, String(seguro));
+      try { localStorage.removeItem(auth.TIMEOUT_KEY); } catch (e) {}
+    }
     try { localStorage.removeItem(auth.DIA_KEY); } catch (e) {}
     const seletor = document.getElementById('seg-timeout'); if (seletor) seletor.value = String(seguro);
-    toast('🔒 Bloqueio automático neste aparelho: ' + (seguro >= 60 ? (seguro / 60) + ' h' : seguro + ' min'));
+    const txt = seguro >= 60 ? (seguro / 60) + ' h' : seguro + ' min';
+    toast(soAqui ? '🔒 Bloqueio automático neste aparelho: ' + txt : '🔒 Bloqueio automático nos seus aparelhos: ' + txt + ' (os que não têm tempo próprio)');
     if (auth.estaLogado()) auth._resetTimer();
   },
   bloquearAgora() { if (auth.estaLogado()) auth.logout(); },

@@ -761,9 +761,12 @@ const extratoConc = {
     corpo += cab('✅ Pago e confere', res.confere.length, '#1e7a3c') + (res.confere.length ? tab(res.confere, 'confere', true) : '<p style="font-size:.8rem;color:var(--text-mute)">—</p>');
     corpo += cab('⚠️ Pago com diferença', res.diferenca.length, '#a35b00') + (res.diferenca.length ? tab(res.diferenca, 'diferenca', true) : '<p style="font-size:.8rem;color:var(--text-mute)">—</p>');
     corpo += cab('❓ No extrato, mas não lançado no Soft', res.semLancamento.length, '#1c64a9') + (res.semLancamento.length
-      ? '<table class="fase4-tab" style="width:100%;font-size:.8rem"><thead><tr><th>Lançar</th><th>Paciente</th><th>Data</th><th>Código</th><th>Pago</th></tr></thead><tbody>' +
+      ? '<p style="font-size:.78rem;color:var(--text-soft);margin:2px 0 6px">Marcadas viram lançamentos <b>recebidos</b>. Linhas do <b>mesmo paciente, dia e hospital</b> entram num lançamento só, com todos os códigos. ' +
+        'Depois de aplicar, abre uma tabela para completar de uma vez o que o extrato não traz (anestesista, cirurgião, hospital).</p>' +
+        '<table class="fase4-tab" style="width:100%;font-size:.8rem"><thead><tr><th>Lançar</th><th>Paciente</th><th>Data</th><th>Código</th><th>Pago</th></tr></thead><tbody>' +
         res.semLancamento.map((s, i) => '<tr><td><input type="checkbox" class="extrato-lancar" data-i="' + i + '"></td><td>' + E(s.linha.paciente) +
-          (glosaDe(s.linha).length ? '<br><small style="color:#a33">glosa: ' + E(glosaDe(s.linha).map(g => g.motivo).join('; ')) + '</small>' : '') + '</td><td>' + E(utils.formatarData(s.linha.data)) +
+          (glosaDe(s.linha).length ? '<br><small style="color:#a33">glosa: ' + E(glosaDe(s.linha).map(g => g.motivo).join('; ')) + '</small>' +
+            (glosaDe(s.linha).some(g => /substitui/i.test(g.motivo || '')) ? '<br><small data-extrato-substituido="' + i + '" style="color:#a35b00;font-weight:600">⚠️ provável código substituído — confira antes de lançar, para não contar o mesmo ato duas vezes</small>' : '') : '') + '</td><td>' + E(utils.formatarData(s.linha.data)) +
           '</td><td>' + E(s.linha.codigo) + ' ' + E((s.linha.descricao || '').slice(0, 40)) + '</td><td>R$ ' + F(s.linha.pago) + '</td></tr>').join('') + '</tbody></table>'
       : '<p style="font-size:.8rem;color:var(--text-mute)">—</p>');
     corpo += cab('⏳ Lançado no Soft, mas não pago neste extrato', res.naoVeio.length, '#6b6b6b') + (res.naoVeio.length
@@ -812,22 +815,37 @@ const extratoConc = {
       try { store.notificarNuvem(salvo, 'Conciliação ' + ext.fonte, { silencioso: true }); } catch (e) {}
       atualizados++;
     });
+    /* MESMO PACIENTE, DIA E HOSPITAL = UM LANÇAMENTO (regra de 02/12): o
+       extrato traz um código por linha; o atendimento é um só. */
+    const grupos = new Map();
     lancar.forEach(s => {
       const l = s.linha;
+      const k = utils.semAcento(l.paciente || '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim() + '|' + (l.data || '') + '|' + utils.semAcento(l.hospital || '').trim();
+      if (!grupos.has(k)) grupos.set(k, []);
+      grupos.get(k).push(l);
+    });
+    const novosIds = [];
+    grupos.forEach(ls => {
+      const l = ls[0];
+      const soma = v => Math.round(ls.reduce((n, x) => n + (Number(x[v]) || 0), 0) * 100) / 100;
+      const pagoTotal = soma('pago');
+      const descs = Array.from(new Set(ls.map(x => x.descricao).filter(Boolean)));
       const novo = {
         paciente: l.paciente.toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase()), data_proc: l.data, convenio: l.convenio,
         tipo_pagamento: 'Convênio', tipo_atendimento: /consulta/i.test(l.tipo || '') || l.codigo === '10101012' ? 'consulta_geral' : 'procedimento',
-        procedimento: l.descricao, cbhpm_codigo: l.codigo, cbhpm_descricao: l.descricao, hospital: l.hospital || '',
-        codigos: [{ codigo: l.codigo, descricao: l.descricao, porte: l.porteAn ? 'AN ' + Number(l.porteAn) : '', qtd: 1,
-          grau: l.fatorVia ? String(Math.round(l.fatorVia * 100)) : '100', lateralidade: '',
-          valor_unit: l.valorCheio || l.pago, valor_previsto: l.pago, valor_recebido: l.pago, glosa: '', status: 'recebido', observacao: '' }],
-        valor_previsto: l.pago, valor_recebido: l.pago, valor_pago: l.pago, data_pagamento: data, data_recebimento: data,
+        procedimento: descs.join(' + '), cbhpm_codigo: l.codigo, cbhpm_descricao: l.descricao, hospital: l.hospital || '',
+        codigos: ls.map(x => ({ codigo: x.codigo, descricao: x.descricao, porte: x.porteAn ? 'AN ' + Number(x.porteAn) : '', qtd: 1,
+          grau: x.fatorVia ? String(Math.round(x.fatorVia * 100)) : '100', lateralidade: '',
+          valor_unit: x.valorCheio || x.pago, valor_previsto: x.pago, valor_recebido: x.pago, glosa: '', status: 'recebido', observacao: '' })),
+        valor_previsto: pagoTotal, valor_recebido: pagoTotal, valor_pago: pagoTotal, data_pagamento: data, data_recebimento: data,
         status: 'recebido', pago: true, _origemTipo: 'extrato',
-        _conciliacoes: [{ chave, fonte: ext.fonte, competencia: ext.competencia, refs: [l.ref], valor: l.pago, glosa: 0, data, em: new Date().toISOString(), arquivo: ext.arquivo || '' }],
-        observacoes: 'Lançado pela conciliação do extrato ' + ext.fonte + ' ' + (ext.competencia || '') + ' — ' + l.ref
+        _conciliacoes: [{ chave, fonte: ext.fonte, competencia: ext.competencia, refs: ls.map(x => x.ref), valor: pagoTotal, glosa: 0, data, em: new Date().toISOString(), arquivo: ext.arquivo || '' }],
+        observacoes: 'Lançado pela conciliação do extrato ' + ext.fonte + ' ' + (ext.competencia || '') + ' — ' + ls.map(x => x.ref).join(', ') +
+          (ls.length > 1 ? ' · ' + ls.length + ' linhas do extrato juntadas (mesmo paciente, dia e hospital)' : '')
       };
       const salvo = store.save('financeiro', novo);
       try { store.notificarNuvem(salvo, 'Lançamento do extrato ' + ext.fonte, { silencioso: true }); } catch (e) {}
+      if (salvo && salvo._id) novosIds.push(salvo._id);
       criados++;
     });
     /* conciliar de novo o mesmo extrato não soma nada de novo, mas completa a
@@ -853,12 +871,82 @@ const extratoConc = {
       (aprender ? ' · ' + aprendidos + ' valor(es) aprendido(s), ' + usados + ' novo(s) no Gerar financeiro' : '') +
       (duvidas.length ? ' · ' + duvidas.length + ' dúvida(s) para você confirmar' : ''), 'success');
     extratoConc._ext = null; extratoConc._res = null;
-    if (duvidas.length) {
-      const meta = { fonte: ext.fonte, competencia: ext.competencia };
-      duvidas.forEach(d => { d.ext = meta; });
-      setTimeout(() => extratoConc.abrirDuvidas(meta, duvidas), 250);
-    }
-    return { atualizados, criados, aprendidos, usados, duvidas: duvidas.length };
+    const meta = { fonte: ext.fonte, competencia: ext.competencia };
+    duvidas.forEach(d => { d.ext = meta; });
+    /* primeiro o que ficou em branco nos lançados agora; as dúvidas de valor
+       vêm depois, ao fechar a tabela */
+    const depois = duvidas.length ? () => extratoConc.abrirDuvidas(meta, duvidas) : null;
+    if (novosIds.length) setTimeout(() => extratoConc.abrirCompletar(novosIds, depois), 250);
+    else if (depois) setTimeout(depois, 250);
+    return { atualizados, criados, aprendidos, usados, duvidas: duvidas.length, novos: novosIds };
+  },
+
+  /* COMPLETAR DE UMA VEZ (pedido dele, 03/12). O extrato não traz
+     anestesista, cirurgião nem hospital; os lançamentos saem com eles em
+     branco. Esta tabela mostra só os lançados agora, com o que falta, e deixa
+     preencher tudo de uma vez — ou nada. "Aplicar a todos" copia o valor da
+     coluna para as linhas ainda vazias; nada é preenchido sozinho. */
+  CAMPOS_COMPLETAR: [['anestesista', 'Anestesista', true], ['cirurgiao', 'Cirurgião', false], ['hospital', 'Hospital', false]],
+  abrirCompletar(ids, depois) {
+    const E = utils.escapeHTML;
+    extratoConc._completarDepois = depois || null;
+    const lst = (ids || []).map(id => store.getById('financeiro', id)).filter(Boolean)
+      .filter(f => extratoConc.CAMPOS_COMPLETAR.some(([k]) => !String(f[k] || '').trim()));
+    if (!lst.length) { if (depois) depois(); return 0; }
+    extratoConc._completarIds = lst.map(f => f._id);
+    let nomes = [];
+    try { nomes = financeiro.anestesistaCampo.nomes(); } catch (e) {}
+    const dl = '<datalist id="extrato-dl-anest">' + nomes.map(n => '<option value="' + E(n) + '">').join('') + '</datalist>';
+    const cab = extratoConc.CAMPOS_COMPLETAR.map(([k, rot, obr]) =>
+      '<th>' + rot + (obr ? ' <span style="color:#b42318">*</span>' : '') +
+      '<br><input type="text" data-completar-todos="' + k + '"' + (k === 'anestesista' ? ' list="extrato-dl-anest"' : '') + ' placeholder="valor para todos" style="font-size:.75rem;padding:3px 5px;margin-top:3px;width:100%">' +
+      '<button type="button" class="btn btn-xs" style="margin-top:3px" data-completar-aplicar="' + k + '" onclick="extratoConc.completarTodos(this.getAttribute(\'data-completar-aplicar\'))">Aplicar a todos</button></th>').join('');
+    const linhas = lst.map(f => '<tr data-completar-id="' + E(f._id) + '"><td>' + E(f.paciente || '') + '<br><small style="color:var(--text-mute)">' +
+      E(utils.formatarData(String(f.data_proc || '').slice(0, 10))) + ' · ' + E(String(f.procedimento || '').slice(0, 50)) + '</small></td>' +
+      extratoConc.CAMPOS_COMPLETAR.map(([k]) => '<td><input type="text" data-completar="' + k + '"' + (k === 'anestesista' ? ' list="extrato-dl-anest"' : '') +
+        ' value="' + E(f[k] || '') + '" style="font-size:.8rem;padding:4px 6px;width:100%"></td>').join('') + '</tr>').join('');
+    modal.open('✍️ Completar os lançamentos do extrato',
+      '<p style="font-size:.84rem;margin:0 0 8px"><b>' + lst.length + '</b> lançamento(s) criado(s) agora estão com campos em branco que o extrato não traz. ' +
+      'Preencha o que souber — linha a linha ou com <b>Aplicar a todos</b> — e salve. O que ficar vazio continua vazio; dá para completar depois em <b>Editar</b>. ' +
+      '<span style="color:#b42318">*</span> obrigatório para a produção por anestesista.</p>' + dl +
+      '<div style="max-height:56vh;overflow:auto"><table class="fase4-tab" style="width:100%;font-size:.8rem"><thead><tr><th>Lançamento</th>' + cab + '</tr></thead><tbody>' + linhas + '</tbody></table></div>',
+      '<button type="button" class="btn" onclick="extratoConc.fecharCompletar()">Deixar em branco</button>' +
+      '<button type="button" class="btn btn-primary" onclick="extratoConc.salvarCompletar()">💾 Salvar</button>');
+    return lst.length;
+  },
+  completarTodos(campo) {
+    const v = String((document.querySelector('[data-completar-todos="' + campo + '"]') || {}).value || '').trim();
+    if (!v) { toast('Escreva o valor no topo da coluna', 'warn'); return 0; }
+    let n = 0;
+    document.querySelectorAll('[data-completar="' + campo + '"]').forEach(el => { if (!String(el.value || '').trim()) { el.value = v; n++; } });
+    return n;
+  },
+  salvarCompletar() {
+    let n = 0;
+    document.querySelectorAll('[data-completar-id]').forEach(tr => {
+      const f = store.getById('financeiro', tr.getAttribute('data-completar-id'));
+      if (!f) return;
+      let mudou = false;
+      extratoConc.CAMPOS_COMPLETAR.forEach(([k]) => {
+        const el = tr.querySelector('[data-completar="' + k + '"]');
+        const v = el ? String(el.value || '').trim() : '';
+        if (v && v !== String(f[k] || '').trim()) { f[k] = v; mudou = true; }
+      });
+      if (!mudou) return;
+      f._updatedAt = new Date().toISOString();
+      const salvo = store.save('financeiro', f);
+      try { store.notificarNuvem(salvo, 'Lançamento do extrato completado', { silencioso: true }); } catch (e) {}
+      n++;
+    });
+    try { toast('✍️ ' + n + ' lançamento(s) completado(s)', 'success'); } catch (e) {}
+    extratoConc.fecharCompletar();
+    try { if (state.currentModule === 'financeiro') financeiro.render(); } catch (e) {}
+    return n;
+  },
+  fecharCompletar() {
+    const depois = extratoConc._completarDepois; extratoConc._completarDepois = null;
+    try { modal.close(); } catch (e) {}
+    if (depois) setTimeout(depois, 200);
   },
 
   /* tabela: código × porte cirúrgico × porte anestésico × valor pago */

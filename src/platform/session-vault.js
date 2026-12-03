@@ -349,7 +349,7 @@ const cofre = {
        clínica. Ela não é "do aparelho": numa máquina compartilhada, deixá-la
        crua permitia que a pessoa seguinte herdasse metadados da equipe
        anterior. Fora desta exceção ela passa pela mesma gaveta da clínica. */
-    'medsys.v7.auth.timeout_min',
+    'medsys.v7.auth.timeout_min', 'medsys.v7.auth.timeout_pessoa', 'medsys.v7.auth.sem_bloqueio',
     'medsys.v7.theme', 'medsys.v7.grafico_modo', 'medsys.v7.realtime.on',
     /* O token e a pasta do Google Drive NÃO estão aqui, de propósito: são o
        DESTINO dos PDFs dos pacientes. Fora da separação, numa máquina
