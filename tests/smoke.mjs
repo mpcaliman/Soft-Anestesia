@@ -26860,6 +26860,123 @@ await test('Extrato: lançar junta mesmo paciente/dia/hospital, avisa código su
   await page.close();
 });
 
+await test('Acervo declarado: migra só as contas do proprietário para a clínica declarada, pelo fluxo auditado, sem tocar conta de outra pessoa', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const ORG = '10000000-0000-4000-8000-0000000000aa', OUTRA = '10000000-0000-4000-8000-0000000000bb';
+    const U1 = '20000000-0000-4000-8000-000000000001', U2 = '20000000-0000-4000-8000-000000000002', ALHEIA = '20000000-0000-4000-8000-000000000009';
+    const ME = '30000000-0000-4000-8000-000000000001', BIND = '40000000-0000-4000-8000-000000000001';
+    const H = 'a'.repeat(64);
+    /* contas declaradas: troca os hashes pelos destes e-mails fictícios */
+    const sha = t => programador._sha256(t);
+    const s = { sp: programador.souProgramador, req: programador._req, rpc: programador._rpc, decl: programador.ACERVO_DECLARADO, orgs: programador._orgs, sess: cloud.session, cap: contextoAba.capturar, mg: contextoAba.mesmaGeracao, conf: window.confirm };
+    try {
+      programador.ACERVO_DECLARADO = Object.assign({}, s.decl, { contas: [await sha('dono.um@exemplo.test'), await sha('dono.dois@exemplo.test')] });
+      programador._orgs = [{ id: ORG, nome: 'Minha Clínica de Anestesiologia' }, { id: OUTRA, nome: 'Outra Clínica' }];
+      programador.souProgramador = () => true;
+      cloud.session = () => ({ access_token: 't', user: { id: ME, email: 'x' } });
+      contextoAba.capturar = () => ({ userId: ME, generation: 1 }); contextoAba.mesmaGeracao = () => true;
+      window.confirm = () => true;
+      let n = 0; const id = () => '50000000-0000-4000-8000-' + String(++n).padStart(12, '0');
+      const linhas = [];
+      const add = (uid, email, mod, status, tt) => linhas.push({ registry_id: id(), source_user_id: uid, source_email: email, source_module: mod, status, target_table: tt, organization_id: null });
+      for (let i = 0; i < 3; i++) add(U1, 'dono.um@exemplo.test', 'pre', 'quarantined', 'preanesthetic_assessments');
+      add(U1, 'dono.um@exemplo.test', 'rascunho_pre', 'unsupported', null);
+      add(U1, 'dono.um@exemplo.test', 'anestesia@' + OUTRA, 'quarantined', 'anesthesia_records');
+      add(U2, 'Dono.Dois@exemplo.test', 'agenda@' + ORG, 'quarantined', 'appointments');
+      add(ALHEIA, 'outra.pessoa@exemplo.test', 'pre', 'quarantined', 'preanesthetic_assessments');
+      const chamadas = [];
+      let bindArgs = null;
+      programador._req = async path => {
+        if (/^app_programmers/.test(path)) return [{ user_id: ME }];
+        if (/^legacy_provenance_bindings/.test(path)) return [{ id: BIND, source_user_id: bindArgs.p_source_user, organization_id: bindArgs.p_org, source_scope: bindArgs.p_scope,
+          source_count: bindArgs.p_expected_source_count, source_manifest_hash: H, recorded_by: ME, owner_statement: bindArgs.p_owner_statement, evidence_reference: bindArgs.p_evidence_reference }];
+        return [];
+      };
+      programador._rpc = async (nome, a) => {
+        chamadas.push({ nome, a });
+        if (nome === 'prog_legacy_migration_summary') {
+          const m = new Map(); linhas.forEach(l => { const k = l.source_user_id + l.status; const x = m.get(k) || { source_user_id: l.source_user_id, source_email: l.source_email, source_module: l.source_module, status: l.status, row_count: 0 }; x.row_count++; m.set(k, x); });
+          return Array.from(m.values());
+        }
+        if (nome === 'prog_list_legacy_documents') return linhas.filter(l => l.source_user_id === a.p_source_user).slice(a.p_offset, a.p_offset + a.p_limit).map(l => Object.assign({}, l));
+        if (nome === 'prog_legacy_provenance_preview') return { source_count: linhas.filter(l => l.source_user_id === a.p_source_user && l.target_table).length, source_manifest_hash: H, source_scope: a.p_scope };
+        if (nome === 'prog_bind_legacy_provenance') { bindArgs = a; return { binding_id: BIND, source_count: a.p_expected_source_count }; }
+        if (nome === 'prog_check_legacy_scope') return { binding_id: BIND, selected_count: a.p_registry_ids.length, scope_confirmed: true };
+        if (nome === 'prog_classify_legacy_documents') { a.p_registry_ids.forEach(k => { const l = linhas.find(x => x.registry_id === k); l.status = 'classified'; l.organization_id = a.p_org; }); return { classified: a.p_registry_ids.length }; }
+        if (nome === 'prog_copy_legacy_documents') { a.p_registry_ids.forEach(k => { linhas.find(x => x.registry_id === k).status = 'copied'; }); return { copied: a.p_registry_ids.length, blocked: 0, failed: 0 }; }
+        if (nome === 'prog_validate_legacy_documents') { a.p_registry_ids.forEach(k => { linhas.find(x => x.registry_id === k).status = 'validated'; }); return { validated: a.p_registry_ids.length, blocked: 0 }; }
+        return [];
+      };
+      ui.navegar('programador'); await new Promise(res => setTimeout(res, 50));
+      programador._legacySummary = await programador._rpc('prog_legacy_migration_summary', {});
+      const tot = await programador.migrarAcervoDeclarado({ confirmado: true });
+      out.resultado = tot && tot.classificados === 4 && tot.copiados === 4 && tot.validados === 4;
+      out.minhas = linhas.filter(l => l.source_user_id !== ALHEIA && l.target_table && l.source_module.indexOf(OUTRA) < 0).every(l => l.status === 'validated' && l.organization_id === ORG);
+      out.alheiaIntacta = linhas.find(l => l.source_user_id === ALHEIA).status === 'quarantined' &&
+        !chamadas.some(c => c.a && (c.a.p_source_user === ALHEIA || (c.a.p_registry_ids || []).includes(linhas.find(l => l.source_user_id === ALHEIA).registry_id)));
+      out.semDestinoIntacta = linhas.find(l => l.status === 'unsupported') && linhas.find(l => l.source_module === 'rascunho_pre').status === 'unsupported';
+      out.carimboDeOutraClinica = linhas.find(l => l.source_module === 'anestesia@' + OUTRA).status === 'quarantined';
+      out.declaracao = !!bindArgs && /03\/12\/2026/.test(bindArgs.p_owner_statement) && bindArgs.p_org === ORG;
+      const ordem = chamadas.map(c => c.nome).filter(x => /preview|bind_legacy|classify|copy|validate/.test(x));
+      out.ordem = ordem.indexOf('prog_bind_legacy_provenance') > ordem.indexOf('prog_legacy_provenance_preview') && ordem.indexOf('prog_classify_legacy_documents') > ordem.indexOf('prog_bind_legacy_provenance');
+      chamadas.length = 0;
+      programador._legacySummary = await programador._rpc('prog_legacy_migration_summary', {});
+      const de_novo = await programador.migrarAcervoDeclarado({ confirmado: true });
+      out.idempotente = de_novo && de_novo.pendentes === 0;
+    } finally {
+      programador.souProgramador = s.sp; programador._req = s.req; programador._rpc = s.rpc; programador.ACERVO_DECLARADO = s.decl; programador._orgs = s.orgs;
+      cloud.session = s.sess; contextoAba.capturar = s.cap; contextoAba.mesmaGeracao = s.mg; window.confirm = s.conf;
+    }
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Conflitos: a fila da última edição anda (não emperra nos 60 primeiros), faxina sem botão e origem no diagnóstico', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const s = { ler: cloudRel._conflitosLer, ctx: cloudRel._capturarContexto, val: cloudRel._contextoValido, dec: cloudRel._decidirPelaUltima, env: cloudRel.enviarDecisoes, lim: cloudRel.limparConflitosSemDivergencia, con: cloudRel.consolidarPorRegistro };
+    try {
+      const lista = Array.from({ length: 70 }, (_, i) => ({ clientId: 'c' + i, status: 'pending', organizationId: 'org-x', mod: i < 50 ? 'financeiro' : 'agenda',
+        createdAt: (i < 40 ? '2026-12-02' : '2026-12-03') + 'T10:00:00Z', operation: i < 60 ? 'delete' : 'upsert', metadata: { changedFields: i % 2 ? ['valor_recebido'] : [] } }));
+      cloudRel._conflitosLer = () => lista.filter(x => x.status === 'pending');
+      cloudRel._capturarContexto = () => ({ organizationId: 'org-x' });
+      cloudRel._contextoValido = () => true;
+      cloudRel.enviarDecisoes = () => 0;
+      cloudRel._tentadosUltima = new Set();
+      cloudRel._decidirPelaUltima = async (e) => { if (e.operation === 'delete') return false; e.status = 'resolved'; return true; };
+      const n1 = await cloudRel.resolverPelaUltimaEdicao();
+      const n2 = await cloudRel.resolverPelaUltimaEdicao();
+      out.anda = n1 === 0 && n2 === 10 && lista.filter(x => x.status === 'pending').length === 60;
+      const rc = cloudRel.resumoConflitos();
+      out.resumo = rc.total === 60 && rc.porMod.financeiro === 50 && rc.porMod.agenda === 10 && rc.porDia['2026-12-02'] === 40 && rc.porCampo.valor_recebido === 30 && rc.semDiferenca === 30;
+      let limpou = 0, consolidou = 0;
+      cloudRel.limparConflitosSemDivergencia = () => { limpou++; return 0; };
+      cloudRel.consolidarPorRegistro = () => { consolidou++; return 0; };
+      cloudRel._agendarResolucao();
+      await new Promise(res => setTimeout(res, 1800));
+      out.faxinaAutomatica = limpou === 1 && consolidou === 1 && typeof cloudRel.iniciarFaxinaConflitos === 'function' && !!cloudRel._faxina;
+      ui.navegar('ajustes'); await new Promise(res => setTimeout(res, 200));
+      const box = document.getElementById('clouddiag-resultado') || document.querySelector('[id^="clouddiag"]');
+      try { await cloudDiag.rodar(box ? box.id : 'clouddiag-resultado'); } catch (e) {}
+      const d = document.querySelector('[data-diag-conflitos]');
+      out.diagnostico = !!d && /60 conflito/.test(d.textContent) && /financeiro/.test(d.textContent);
+    } finally {
+      cloudRel._conflitosLer = s.ler; cloudRel._capturarContexto = s.ctx; cloudRel._contextoValido = s.val; cloudRel._decidirPelaUltima = s.dec;
+      cloudRel.enviarDecisoes = s.env; cloudRel.limparConflitosSemDivergencia = s.lim; cloudRel.consolidarPorRegistro = s.con; cloudRel._tentadosUltima = new Set();
+    }
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
 await test('Pacote 03/12b: uso dos botões (só o nome da ação) e WhatsApp — envio, respostas na Agenda e automático', async () => {
   const page = await novaPagina();
   const r = await page.evaluate(async () => {

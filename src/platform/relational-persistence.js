@@ -1921,12 +1921,22 @@ const cloudRel = {
     if (!contexto) return 0;
     cloudRel._resolvendoUltima = true;
     let n = 0;
+    /* A FILA ANDA. Antes, cada rodada pegava sempre os 60 PRIMEIROS: quem a
+       regra não podia decidir (ex.: exclusão mais nova que a nuvem) ficava na
+       frente para sempre, e os de trás nunca eram alcançados — os conflitos
+       se acumulavam às centenas. Quem já foi tentado nesta sessão sem decisão
+       vai para o fim; a rodada seguinte pega os próximos. */
+    const tentados = cloudRel._tentadosUltima || (cloudRel._tentadosUltima = new Set());
     try {
-      const pend = cloudRel._conflitosLer().filter(x => x && x.status === 'pending' && !x.resolutionRequested &&
-        x.organizationId === contexto.organizationId).slice(0, Number(opts.limite) || 60);
+      const todos = cloudRel._conflitosLer().filter(x => x && x.status === 'pending' && !x.resolutionRequested &&
+        x.organizationId === contexto.organizationId);
+      const pend = todos.filter(x => !tentados.has(x.clientId)).concat(todos.filter(x => tentados.has(x.clientId)))
+        .slice(0, Number(opts.limite) || 60);
       for (const e of pend) {
         if (!cloudRel._contextoValido(contexto, contexto.organizationId)) break;
-        try { if (await cloudRel._decidirPelaUltima(e, contexto)) n++; } catch (er) {}
+        let ok = false;
+        try { ok = await cloudRel._decidirPelaUltima(e, contexto); } catch (er) {}
+        if (ok) { n++; tentados.delete(e.clientId); } else tentados.add(e.clientId);
       }
       if (n) { try { cloudRel.enviarDecisoes(); } catch (e) {} }
     } finally { cloudRel._resolvendoUltima = false; }
@@ -2063,9 +2073,39 @@ const cloudRel = {
     cloudRel._resolucaoAgendada = setTimeout(async () => {
       cloudRel._resolucaoAgendada = null;
       let n = 0;
+      /* o que não é decisão de ninguém sai sozinho, sem tela: igual dos dois
+         lados, e as fotografias intermediárias do mesmo documento */
+      try { cloudRel.limparConflitosSemDivergencia(); } catch (e) {}
+      try { cloudRel.consolidarPorRegistro(); } catch (e) {}
       try { n = await cloudRel.resolverPelaUltimaEdicao(); } catch (e) {}
       try { syncStatus.refresh(); nuvemEstado.renderMenu(); } catch (e) {}
     }, 1500);
+  },
+  /* FAXINA EM SEGUNDO PLANO. Enquanto houver conflito esperando, a regra da
+     última edição roda de minuto em minuto, em lotes, sem janela e sem botão.
+     Cada lote vai em série (enviarDecisoes já espaça os recibos). */
+  iniciarFaxinaConflitos() {
+    if (cloudRel._faxina) return;
+    cloudRel._faxina = setInterval(() => {
+      try { if (cloudRel.conflitosAguardandoDecisao() > 0) cloudRel._agendarResolucao(); } catch (e) {}
+    }, 60000);
+    setTimeout(() => { try { if (cloudRel.conflitosAguardandoDecisao() > 0) cloudRel._agendarResolucao(); } catch (e) {} }, 15000);
+  },
+  /* de onde vieram: por módulo, por dia e pelos campos que divergem — só
+     contagens e nomes de campo, nada do conteúdo */
+  resumoConflitos() {
+    const pend = cloudRel._conflitosLer().filter(x => x && x.status === 'pending' && !x.resolutionRequested);
+    const porMod = {}, porDia = {}, porCampo = {}, porOperacao = {};
+    let semDiferenca = 0;
+    pend.forEach(x => {
+      const m = x.mod || x.tabela || '?'; porMod[m] = (porMod[m] || 0) + 1;
+      const d = String(x.createdAt || '').slice(0, 10) || '?'; porDia[d] = (porDia[d] || 0) + 1;
+      const op = x.operation || 'upsert'; porOperacao[op] = (porOperacao[op] || 0) + 1;
+      const cs = (x.metadata && x.metadata.changedFields) || [];
+      if (!cs.length) semDiferenca++;
+      cs.forEach(c => { porCampo[c] = (porCampo[c] || 0) + 1; });
+    });
+    return { total: pend.length, porMod, porDia, porCampo, porOperacao, semDiferenca };
   },
   async abrirConflitosPendentes() {
     /* A última edição vale: o que a regra decide não chega a virar pergunta. */

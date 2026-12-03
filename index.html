@@ -5007,7 +5007,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-03b</b><br>
+    v7.1 · build <b id="build-tag">2026-12-03c</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -23616,6 +23616,147 @@ const programador = {
   },
   _legacySummary: [], _legacyItems: [], _legacyOffset: 0,
   _nomeOrg(id) { const o = programador._orgs.find(x => x.id === id); return o ? o.nome : (id || '').slice(0, 8); },
+  /* ACERVO DECLARADO PELO PROPRIETÁRIO (03/12/2026, por escrito): tudo o que
+     foi feito pelas contas dele pertence à "Minha Clínica de Anestesiologia".
+     As contas entram aqui só como SHA-256 do e-mail (o e-mail não fica no
+     código). A migração percorre o MESMO fluxo auditado do servidor —
+     conferência do lote, declaração registrada, classificação, cópia sem
+     sobrescrever e validação — conta a conta, escopo a escopo, em lotes. A
+     origem nunca é apagada e a cópia pode ser revertida por 7 dias. Conta de
+     outra pessoa nunca entra. */
+  ACERVO_DECLARADO: {
+    contas: ['c0f5072f47922d49515815cbabd41ea2b6284ccebddf27de99cb9d3add93d1d7',
+      '85228a8f8300031b1af6008a800b989e3e43e76586ba9baef58b663e1b147938',
+      'd58e203bf005375d9f2677c2ba538893e50889b983de96c25d59d032e61cf258'],
+    clinica: 'minha clinica de anestesiologia',
+    declaracao: 'Declaração escrita do proprietário em 03/12/2026: todo o acervo produzido pelas contas dele pertence à Minha Clínica de Anestesiologia.',
+    referencia: 'Autorização escrita do proprietário, 03/12/2026'
+  },
+  async _sha256(t) {
+    const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(t || '')));
+    return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join('');
+  },
+  _orgDeclarada() {
+    const alvo = programador.ACERVO_DECLARADO.clinica;
+    const norm = n => utils.semAcento(String(n || '')).replace(/\s+/g, ' ').trim();
+    return (programador._orgs || []).find(o => o && norm(o.nome) === alvo) ||
+      (programador._orgs || []).find(o => o && norm(o.nome).indexOf(alvo) >= 0) || null;
+  },
+  async _contasDeclaradas() {
+    const set = new Set(programador.ACERVO_DECLARADO.contas);
+    const contas = new Map();
+    for (const r of (programador._legacySummary || [])) {
+      if (!r || !r.source_user_id || !r.source_email || contas.has(r.source_user_id)) continue;
+      if (set.has(await programador._sha256(String(r.source_email).trim().toLowerCase()))) contas.set(r.source_user_id, r.source_email);
+    }
+    return contas;
+  },
+  async _itensDaConta(uid) {
+    const todos = [];
+    for (let off = 0; off < 20000; off += 250) {
+      const rows = programador._legacyArray(await programador._rpc('prog_list_legacy_documents', {
+        p_source_user: uid, p_source_module: null, p_status: null, p_limit: 250, p_offset: off }));
+      todos.push(...rows);
+      if (rows.length < 250) break;
+    }
+    return todos;
+  },
+  async migrarAcervoDeclarado(opts = {}) {
+    if (programador._migrandoAcervo || !programador.souProgramador() || !window.SoftLegacyProvenance) return null;
+    const host = document.getElementById('prog-legado-resultado');
+    const dizer = (html, tipo) => { if (host) host.innerHTML = '<div class="diag-linha ' + (tipo || 'diag-ok') + '">' + html + '</div>'; };
+    try { if (!(programador._legacySummary || []).length) await programador.carregarResumoLegado(true); } catch (e) { return null; }
+    const org = programador._orgDeclarada();
+    const contas = await programador._contasDeclaradas();
+    if (!org || !contas.size) return null;
+    const PEND = ['quarantined', 'classified', 'target_conflict', 'copied'];
+    /* carimbo de OUTRA clínica nunca é desta declaração */
+    const carimboAlheio = r => { const m = String(r.source_module || ''); return m.indexOf('@') >= 0 && (m.split('@')[1] || '').toLowerCase() !== String(org.id).toLowerCase(); };
+    const pendentes = (programador._legacySummary || []).filter(r => contas.has(r.source_user_id) && PEND.indexOf(r.status) >= 0 && !carimboAlheio(r))
+      .reduce((n, r) => n + Number(r.row_count || 0), 0);
+    if (!pendentes) return { pendentes: 0 };
+    const chaveSessao = 'medsys.v7.acervo_declarado_perguntado';
+    if (!opts.confirmado) {
+      try { if (sessionStorage.getItem(chaveSessao)) return null; sessionStorage.setItem(chaveSessao, '1'); } catch (e) {}
+      if (!window.confirm('Migrar o acervo das suas contas para "' + org.nome + '"?\n\n' + pendentes + ' registro(s) de ' + contas.size +
+        ' conta(s) suas, conforme a sua declaração de 03/12/2026. Contas de outras pessoas não entram. A origem não é apagada e dá para reverter por 7 dias.')) return null;
+    }
+    programador._migrandoAcervo = true;
+    const sel = Object.freeze({ organization: String(org.id).toLowerCase() });
+    const deps = {
+      captureAuth: () => {
+        const sess = cloud.session();
+        if (!sess || !sess.access_token || !sess.user || !programador.souProgramador()) return null;
+        return { userId: sess.user.id, context: contextoAba.capturar() };
+      },
+      isCurrent: a => {
+        const sess = cloud.session();
+        return !!a && !!sess && !!sess.access_token && !!sess.user && programador.souProgramador() &&
+          sess.user.id === a.userId && a.context.userId === a.userId && contextoAba.mesmaGeracao(a.context);
+      },
+      request: path => programador._req(path), rpc: (n, a) => programador._rpc(n, a), rows: () => programador._acervoItens || []
+    };
+    const tot = { classificados: 0, copiados: 0, validados: 0, bloqueados: 0, falhas: 0 };
+    const lotes = (arr, n) => { const out = []; for (let i = 0; i < arr.length; i += n) out.push(arr.slice(i, i + n)); return out; };
+    try {
+      for (const [uid, email] of contas) {
+        for (const scope of ['unstamped_only', 'matching_stamp_only']) {
+          const naEscopo = r => {
+            const m = String(r.source_module || '');
+            return scope === 'unstamped_only' ? m.indexOf('@') < 0 : (m.split('@')[1] || '').toLowerCase() === sel.organization;
+          };
+          programador._acervoItens = await programador._itensDaConta(uid);
+          const doEscopo = programador._acervoItens.filter(r => r.target_table && naEscopo(r));
+          if (!doEscopo.some(r => PEND.indexOf(r.status) >= 0)) continue;
+          dizer('🔄 ' + utils.escapeHTML(email) + ' · conferindo o lote (' + (scope === 'unstamped_only' ? 'sem carimbo' : 'carimbo desta clínica') + ')…', 'diag-aviso');
+          const wf = window.SoftLegacyProvenance.createWorkflow(deps);
+          const v = { sourceUser: String(uid).toLowerCase(), organization: sel.organization, scope };
+          const pv = await wf.preview(v);
+          if (!pv || pv.count < 1) continue;
+          await wf.bind(v, { statement: programador.ACERVO_DECLARADO.declaracao, reference: programador.ACERVO_DECLARADO.referencia, reviewed: true });
+          const classificar = doEscopo.filter(r => ['quarantined', 'classified', 'target_conflict'].indexOf(r.status) >= 0 && (!r.organization_id || r.organization_id === sel.organization));
+          for (const l of lotes(classificar.map(r => r.registry_id), 250)) {
+            const r = await wf.classify(v, l, programador.ACERVO_DECLARADO.declaracao); tot.classificados += r.classified;
+            dizer('🔄 ' + utils.escapeHTML(email) + ' · classificados ' + tot.classificados + '…', 'diag-aviso');
+          }
+          programador._acervoItens = await programador._itensDaConta(uid);
+          const copiar = programador._acervoItens.filter(r => r.target_table && naEscopo(r) && r.organization_id === sel.organization &&
+            ['classified', 'target_conflict'].indexOf(r.status) >= 0).map(r => r.registry_id);
+          for (const l of lotes(copiar, 250)) {
+            const r = await wf.copy(v, l); tot.copiados += r.copied; tot.bloqueados += r.blocked; tot.falhas += r.failed;
+            dizer('🔄 ' + utils.escapeHTML(email) + ' · copiados ' + tot.copiados + '…', 'diag-aviso');
+          }
+          programador._acervoItens = await programador._itensDaConta(uid);
+          const validar = programador._acervoItens.filter(r => r.target_table && naEscopo(r) && r.organization_id === sel.organization &&
+            r.status === 'copied').map(r => r.registry_id);
+          for (const l of lotes(validar, 250)) {
+            const r = await wf.validate(v, l); tot.validados += r.validated; tot.bloqueados += r.blocked;
+          }
+        }
+      }
+      dizer('✅ Acervo migrado para ' + utils.escapeHTML(org.nome) + ': ' + tot.classificados + ' classificado(s), ' + tot.copiados + ' copiado(s), ' +
+        tot.validados + ' validado(s)' + (tot.bloqueados || tot.falhas ? ' · ' + tot.bloqueados + ' preservado(s) por divergência no destino, ' + tot.falhas + ' falha(s) — ficam listados abaixo' : '') + '.');
+      try { toast('✅ Acervo migrado para ' + org.nome, 'success'); } catch (e) {}
+      /* o que ficou só neste aparelho: mesma declaração, mas só se a clínica
+         declarada está aberta e nenhuma outra clínica usou este navegador */
+      try {
+        const aqui = cofre.legadoPorChave();
+        if (aqui.length && ambiente.id() === org.id && cofre.gavetasNoAparelho().length <= 1) {
+          const u = (cloud.session() || {}).user || {};
+          const rl = await cofre.adotarLegadoDeclarado({ confirmado: true, justificativa: programador.ACERVO_DECLARADO.declaracao,
+            orgNome: org.nome, porEmail: String(u.email || ''), porUid: String(u.id || '') });
+          if (rl && rl.ok) { try { programador.pintarLegadoLocal(); ambiente.pintar(); cloud._repintarTelaAtual(); } catch (e) {} }
+        }
+      } catch (e) {}
+    } catch (e) {
+      dizer('❌ A migração parou: ' + utils.escapeHTML(e.message || 'erro') + '. O que já foi feito está gravado; abrir o Programador de novo continua de onde parou.', 'diag-erro');
+      try { sessionStorage.removeItem(chaveSessao); } catch (er) {}
+    } finally {
+      programador._migrandoAcervo = false;
+      try { await programador.carregarResumoLegado(true); await programador.carregarItensLegado(0); } catch (e) {}
+    }
+    return tot;
+  },
   _emailDe(uid) { const p = programador._perfis.find(x => x.id === uid); return p ? (p.email || p.nome || uid.slice(0, 8)) : uid.slice(0, 8); },
 
   async render() {
@@ -23650,6 +23791,8 @@ const programador = {
       /* Só consulta metadados já inventariados. Varrer a origem é uma ação
          separada e explícita no botão "Inventariar". */
       try { programador.carregarResumoLegado(true); } catch (e) {}
+      /* o acervo que o proprietário já declarou migra sozinho (uma confirmação) */
+      setTimeout(() => { try { programador.migrarAcervoDeclarado(); } catch (e) {} }, 1200);
     } catch (e) {
       box.innerHTML = '<p style="color:#b3261e">Erro ao carregar: ' + utils.escapeHTML(e.message) +
         '</p><p style="font-size:.8rem;color:var(--text-mute)">Confira se a migração <b>0009_programador_ambientes.sql</b> já foi executada no Supabase e se você está logado na nuvem como ' + programador.EMAIL + '.</p>';
@@ -25354,8 +25497,22 @@ const cloudDiag = {
     if (fila) cab.push('⏳ ' + fila + ' na fila');
     if (ultimo) cab.push('🕐 última sync ' + new Date(ultimo).toLocaleString('pt-BR'));
 
+    /* conflitos: de onde vieram (módulo, dia, campos) — só contagens */
+    let conflHTML = '';
+    try {
+      const rc = cloudRel.resumoConflitos();
+      if (rc.total) {
+        const top = (o, n) => Object.keys(o).sort((a, b) => o[b] - o[a]).slice(0, n)
+          .map(k => utils.escapeHTML(k) + ' <b>' + o[k] + '</b>').join(' · ');
+        conflHTML = '<div data-diag-conflitos style="font-size:.8rem;background:var(--warning-soft,#fff4e5);border-radius:8px;padding:8px 10px;margin:0 0 8px">' +
+          '⚠️ <b>' + rc.total + ' conflito(s) esperando</b> — a regra da última edição está resolvendo em segundo plano, em lotes.<br>' +
+          '<b>Módulos:</b> ' + top(rc.porMod, 8) + '<br><b>Dias:</b> ' + top(rc.porDia, 6) +
+          '<br><b>Campos que divergem:</b> ' + (top(rc.porCampo, 8) || '—') +
+          (rc.semDiferenca ? '<br>Sem diferença real (saem sozinhos): <b>' + rc.semDiferenca + '</b>' : '') + '</div>';
+      }
+    } catch (e) {}
     box.innerHTML = '<div style="font-size:.82rem;margin-bottom:8px">' + cab.map(x => '<span style="display:inline-block;margin:2px 8px 2px 0">' + x + '</span>').join('') + '</div>' +
-      '<div id="clouddiag-tab">⏳ Consultando a nuvem…</div>';
+      conflHTML + '<div id="clouddiag-tab">⏳ Consultando a nuvem…</div>';
 
     if (!configurado || !logado || !online) {
       document.getElementById('clouddiag-tab').innerHTML = '<p style="font-size:.82rem;color:var(--text-mute)">Conecte-se à nuvem (logado + online) para comparar com o banco relacional. Abaixo, o que está carregado nesta sessão:</p>' + cloudDiag._tabelaLocalSo();
