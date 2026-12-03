@@ -697,6 +697,13 @@ html[data-theme="dark"] .theme-toggle:hover {
 .mp-cab-dados small { color: var(--text-mute); }
 .mp-cab-alerta { margin-top: 6px; padding: 5px 8px; border-radius: 6px; background: #fdecea; color: #8a1c12; font-size: .84rem; }
 .mp-cab-info { margin-top: 6px; font-size: .84rem; }
+.mp-cab-clinico { margin-top: 8px; display: grid; gap: 4px; }
+.mp-cli { padding: 5px 9px; border-radius: 6px; font-size: .86rem; line-height: 1.35; }
+.mp-cli-tem { background: #fdecea; color: #8a1c12; }
+.mp-cli-tem[data-mp-cli="comorbidades"] { background: #fff4e5; color: #7a4100; }
+.mp-cli-nega { background: #e8f5ee; color: #14532d; }
+.mp-cli-sem { background: var(--surface-alt); color: var(--text-mute); }
+.mp-cli-fonte { font-size: .72rem; opacity: .8; font-weight: 400; }
 .mp-cab-bloqueio { margin-top: 6px; padding: 5px 8px; border-radius: 6px; background: #fff4e5; color: #7a4b12; font-size: .84rem; }
 .mp-trocar { position: absolute; top: 10px; right: 10px; }
 .mp-abas { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
@@ -5000,7 +5007,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-02d</b><br>
+    v7.1 · build <b id="build-tag">2026-12-03a</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -10314,7 +10321,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:14px;padding:11px 12px;background:var(--surface-alt);border-radius:8px">
           <div style="flex:1;min-width:180px">
             <label for="seg-timeout" style="font-size:.8rem;font-weight:600;display:block;margin-bottom:3px">🔒 Bloqueio automático por inatividade</label>
-            <small style="font-size:.72rem;color:var(--text-mute)">Após esse tempo sem uso, pede a senha de novo. <b>Vale só neste aparelho</b> — o seu celular pode ter 2 horas sem afrouxar o computador da recepção. O bloqueio não pode ser desativado: tela de consultório sem trava mostra prontuário a quem passar, e esse dado é do paciente.</small>
+            <small style="font-size:.72rem;color:var(--text-mute)">Após esse tempo sem uso, pede a senha de novo. <b>Vale só neste aparelho</b> — o seu celular pode ter 2 horas sem afrouxar o computador da recepção. Desmarque <b>Só neste aparelho</b> para o tempo valer nos seus outros aparelhos. Desligar o bloqueio só o gestor, só no aparelho dele: tela de consultório sem trava mostra prontuário a quem passar.</small>
           </div>
           <select id="seg-timeout" onchange="auth.definirTimeout(parseInt(this.value,10))" style="font-size:.85rem;padding:6px 8px">
             <option value="2">2 minutos</option>
@@ -10327,7 +10334,14 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
             <option value="240">4 horas</option>
             <option value="360">6 horas</option>
           </select>
+          <label class="check" style="display:inline-flex;font-size:.8rem" title="Marcado: o tempo vale só neste aparelho. Desmarcado: vira o padrão dos seus aparelhos (os que não têm tempo próprio).">
+            <input type="checkbox" id="seg-timeout-local" checked onchange="auth.definirTimeout(parseInt(document.getElementById('seg-timeout').value,10), this.checked)"> <span>Só neste aparelho</span></label>
           <button type="button" class="btn btn-sm" onclick="auth.bloquearAgora()" title="Sair e pedir a senha imediatamente">🔒 Bloquear agora</button>
+          <div id="seg-sem-bloqueio-box" style="display:none;flex-basis:100%">
+            <label class="check" style="display:inline-flex;font-size:.8rem">
+              <input type="checkbox" id="seg-sem-bloqueio" onchange="auth.definirSemBloqueio(this.checked)">
+              <span>🔓 <b>Não bloquear este aparelho</b> — só o gestor; vale só para você e só neste aparelho. Use apenas em aparelho pessoal com senha, digital ou rosto.</span></label>
+          </div>
         </div>
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:14px;padding:11px 12px;background:var(--surface-alt);border-radius:8px">
           <div style="flex:1;min-width:180px">
@@ -21999,6 +22013,11 @@ const ajustesUsuarios = {
   render() {
     const sel = document.getElementById('seg-timeout');
     if (sel) sel.value = String(auth._timeoutMin());
+    try {
+      const loc = document.getElementById('seg-timeout-local'); if (loc) loc.checked = auth.soNesteAparelho();
+      const box = document.getElementById('seg-sem-bloqueio-box'); if (box) box.style.display = auth._ehGestor() ? '' : 'none';
+      const sb = document.getElementById('seg-sem-bloqueio'); if (sb) sb.checked = auth.semBloqueioAtivo();
+    } catch (e) {}
     try { if (typeof meuPaciente !== 'undefined') meuPaciente.pintarAjusteExclusao(); } catch (e) {}
     const cont = document.getElementById('usuarios-lista');
     if (!cont) return;
@@ -22673,7 +22692,10 @@ const configSync = {
        quem atende nas duas. */
     'medsys.v7.theme',
     'medsys.v7.grafico_modo',
-    'medsys.v7.realtime.on'
+    'medsys.v7.realtime.on',
+    /* o padrão de bloqueio DA PESSOA (caixa "Só neste aparelho" desmarcada);
+       o tempo do aparelho e o "não bloquear" continuam fora */
+    'medsys.v7.auth.timeout_pessoa'
   ],
   /* medsys.v7.auth.timeout_min NÃO entra aqui, e é de propósito: o intervalo
      seguro é uma política deste aparelho. A opção de persistir login diário
@@ -28682,6 +28704,7 @@ const textosPadrao = {
     const host = document.getElementById('textos-padrao-editor');
     if (!host) return;
     try { textosPadrao._descobrir(); } catch (e) {}
+    try { anestesia.disp._registrarPadroes(); } catch (e) {}
     const s = textosPadrao._store();
     let html = '';
     Object.keys(textosPadrao.CAMPOS).forEach(mod => {
@@ -37619,6 +37642,17 @@ const anestesia = {
         calibres: ['18G', '20G', '22G'],
         locais: ['radial D', 'radial E', 'femoral D', 'femoral E', 'braquial D', 'braquial E', 'pediosa'],
         tecnicas: ['Punção direta', 'Seldinger guiado por ultrassom', 'Seldinger por palpação', 'Transfixação']
+      },
+      /* SONDAS (pedido dele, 03/12): tipo e tamanho em seleção, como os acessos */
+      'Sonda vesical': {
+        rotTipo: 'tipo de sonda', rotCalibre: 'tamanho', sonda: true,
+        tipos: ['Foley 2 vias', 'Foley 3 vias', 'Sonda de alívio (Nelaton)', 'Foley em sistema fechado'],
+        calibres: ['6Fr', '8Fr', '10Fr', '12Fr', '14Fr', '16Fr', '18Fr', '20Fr', '22Fr', '24Fr']
+      },
+      'Sonda gástrica': {
+        rotTipo: 'tipo de sonda', rotCalibre: 'tamanho', sonda: true,
+        tipos: ['Nasogástrica (Levine)', 'Orogástrica (Levine)', 'Nasoenteral'],
+        calibres: ['10Fr', '12Fr', '14Fr', '16Fr', '18Fr', '20Fr', '22Fr']
       }
     },
     /* O HORÁRIO DE CADA PUNÇÃO. O evento da linha do tempo e o campo aqui
@@ -37663,8 +37697,54 @@ const anestesia = {
        com rótulo claro e já com o horário do evento da linha do tempo. */
     _horaHTML(valor) {
       if (!anestesia.disp._tipoEvento(valor)) return '';
-      return `<div style="display:flex;align-items:center;gap:8px;margin:0 0 8px;padding:6px 10px;background:var(--primary-soft);border-radius:8px;font-size:.88rem;font-weight:600;color:var(--primary-darker)">⏱ Horário da punção
+      const rotH = /^(Sonda|Dreno)/.test(valor) ? 'Horário da inserção' : 'Horário da punção';
+      return `<div style="display:flex;align-items:center;gap:8px;margin:0 0 8px;padding:6px 10px;background:var(--primary-soft);border-radius:8px;font-size:.88rem;font-weight:600;color:var(--primary-darker)">⏱ ${rotH}
         <input type="time" data-campo="hora" data-disp="${utils.escapeAttr(valor)}" style="width:auto;font-weight:400" title="Mesmo horário do evento na linha do tempo: mudou aqui, muda lá" onchange="anestesia.disp.aoMudarHora(${utils.jsArg(valor)})" oninput="anestesia.disp.aoMudarHora(${utils.jsArg(valor)})"></div>`;
+    },
+    /* 📝 NOS DETALHES DE CADA DISPOSITIVO (pedido dele, 03/12): o texto padrão
+       de cada um ("técnica asséptica pela enfermagem") se cadastra em Ajustes →
+       Textos padrão → Ficha de anestesia. Nos que se montam das seleções, ele
+       ACRESCENTA ao fim do texto montado — não apaga o tipo e o tamanho. */
+    _chavePadrao(disp) { return 'disp_det_' + utils.semAcento(disp).replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''); },
+    LISTA_PADRAO: ['Acesso venoso periférico', 'Acesso venoso central', 'Acesso arterial', 'Sonda vesical', 'Sonda gástrica',
+      'Bombas de infusão', 'Dreno torácico', 'Dreno abdominal', 'Dreno cefálico', 'Dreno articular', 'Dreno tubular', 'Dreno Penrose'],
+    _registrarPadroes() {
+      try {
+        const c = textosPadrao.CAMPOS.anestesia, t = textosPadrao._tipos.anestesia = textosPadrao._tipos.anestesia || {};
+        anestesia.disp.LISTA_PADRAO.forEach(d => { const k = anestesia.disp._chavePadrao(d); if (!c[k]) c[k] = 'Detalhes — ' + d; t[k] = 'text'; });
+      } catch (e) {}
+    },
+    _botaoPadrao(disp) {
+      const el = document.querySelector('[name="disp_det[]"][data-disp="' + disp + '"]');
+      if (!el || el.dataset.tpReady) return;
+      anestesia.disp._registrarPadroes();
+      el.dataset.tpReady = '1';
+      const wrap = document.createElement('div');
+      wrap.className = 'tp-field-wrap tp-linha';
+      el.parentNode.insertBefore(wrap, el);
+      wrap.appendChild(el);
+      const btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'tp-btn'; btn.innerHTML = '📝';
+      btn.title = 'Acrescentar o texto padrão deste dispositivo (defina em Ajustes → Textos padrão)';
+      btn.setAttribute('data-disp-padrao', disp);
+      btn.onclick = e => { e.preventDefault(); anestesia.disp.aplicarPadrao(disp); };
+      wrap.appendChild(btn);
+    },
+    aplicarPadrao(disp) {
+      const el = document.querySelector('[name="disp_det[]"][data-disp="' + disp + '"]');
+      if (!el) return false;
+      const txt = String(textosPadrao.get('anestesia', anestesia.disp._chavePadrao(disp)) || '').trim();
+      if (!txt) { toast('Nenhum texto padrão para "' + disp + '" — defina em Ajustes → Textos padrão → Ficha de anestesia', 'warn'); return false; }
+      if (String(el.value || '').indexOf(txt) >= 0) return false;
+      if (anestesia.disp.OPCOES[disp] && el.dataset.manual !== '1') {
+        el.dataset.extra = txt;
+        anestesia.disp.montarDet(disp);
+      } else {
+        el.value = [String(el.value || '').trim(), txt].filter(Boolean).join(', ');
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      try { markDirty(); } catch (e) {}
+      return true;
     },
     _sel(disp, campo) {
       const el = document.querySelector('[data-campo="' + campo + '"][data-disp="' + disp + '"]');
@@ -37679,10 +37759,11 @@ const anestesia = {
       const cal = anestesia.disp._sel(disp, 'calibre');
       const local = anestesia.disp._sel(disp, 'local');
       const tec = anestesia.disp._sel(disp, 'tecnica');
+      const extra = String(alvo.dataset.extra || '').trim();
       const txt = [ [tipo, cal].filter(Boolean).join(' '), local ? 'em ' + local : '',
                     tec ? '— técnica: ' + tec : '',
                     anestesia.disp.ehPrevio(disp) ? '(prévio ao ato)' : '' ]
-        .filter(Boolean).join(' ');
+        .filter(Boolean).join(' ') + (extra ? ((tipo || cal || local || tec) ? ', ' : '') + extra : '');
       if (alvo.dataset.manual !== '1' && (txt || !alvo.value)) alvo.value = txt;
       try { anestesia.eventos.atualizarDescricoes(); } catch (e) {}
       try { markDirty(); } catch (e) {}
@@ -37709,18 +37790,18 @@ const anestesia = {
              livre, que é onde a variedade é real. */
           const op = anestesia.disp.OPCOES[valor];
           if (op) {
-            div.innerHTML = `<label>${valor} <small style="color:var(--text-mute);font-weight:400">— tipo e calibre</small></label>
+            div.innerHTML = `<label>${valor} <small style="color:var(--text-mute);font-weight:400">— ${op.sonda ? 'tipo e tamanho' : 'tipo e calibre'}</small></label>
               ${anestesia.disp._horaHTML(valor)}
               <div style="display:flex;gap:6px;flex-wrap:wrap">
                 <select data-campo="tipo" data-disp="${utils.escapeAttr(valor)}" style="flex:2;min-width:120px" onchange="anestesia.disp.montarDet(${utils.jsArg(valor)})">
                   <option value="">${op.rotTipo}</option>${op.tipos.map(t => '<option>' + t + '</option>').join('')}
                 </select>
                 <select data-campo="calibre" data-disp="${utils.escapeAttr(valor)}" style="flex:1;min-width:90px" onchange="anestesia.disp.montarDet(${utils.jsArg(valor)})">
-                  <option value="">calibre</option>${op.calibres.map(c => '<option>' + c + '</option>').join('')}
+                  <option value="">${op.rotCalibre || 'calibre'}</option>${op.calibres.map(c => '<option>' + c + '</option>').join('')}
                 </select>
-                <select data-campo="local" data-disp="${utils.escapeAttr(valor)}" style="flex:2;min-width:120px" onchange="anestesia.disp.montarDet(${utils.jsArg(valor)})">
+                ${op.locais ? `<select data-campo="local" data-disp="${utils.escapeAttr(valor)}" style="flex:2;min-width:120px" onchange="anestesia.disp.montarDet(${utils.jsArg(valor)})">
                   <option value="">local</option>${op.locais.map(l => '<option>' + l + '</option>').join('')}
-                </select>
+                </select>` : ''}
                 ${op.tecnicas ? `<select data-campo="tecnica" data-disp="${utils.escapeAttr(valor)}" style="flex:2;min-width:150px" onchange="anestesia.disp.montarDet(${utils.jsArg(valor)})">
                   <option value="">técnica</option>${op.tecnicas.map(t => '<option>' + t + '</option>').join('')}
                 </select>` : ''}
@@ -37728,6 +37809,7 @@ const anestesia = {
               <input type="text" name="disp_det[]" data-disp="${valor}" placeholder="montado do que você marcou" style="margin-top:6px"
                 oninput="this.dataset.manual='1'; anestesia.eventos.atualizarDescricoes()">
               ${anestesia.disp._previoHTML(valor)}`;
+            div.querySelector('[name="disp_det[]"]').placeholder = 'montado do que você marcou — 📝 acrescenta o texto padrão';
           } else {
             div.innerHTML = `<label>${valor} <small style="color:var(--text-mute);font-weight:400">— detalhes</small></label>
               ${anestesia.disp._horaHTML(valor)}
@@ -37735,6 +37817,7 @@ const anestesia = {
               ${anestesia.disp._previoHTML(valor)}`;
           }
           cont.appendChild(div);
+          try { anestesia.disp._botaoPadrao(valor); } catch (e) {}
         }
       } else {
         const el = document.getElementById(fieldId);
@@ -37833,9 +37916,10 @@ const anestesia = {
         const partes = { texto: el.value || '' };
         ['tipo', 'calibre', 'local', 'tecnica'].forEach(c => { const v = sel(c); if (v) partes[c] = v; });
         if (anestesia.disp.ehPrevio(k)) partes.previo = true;
+        if (el.dataset.extra) partes.extra = el.dataset.extra;
         /* formato antigo (só texto) continua válido na leitura; aqui gravamos
            o objeto só quando há seleção, para não inchar registro sem motivo */
-        det[k] = (partes.tipo || partes.calibre || partes.local || partes.tecnica || partes.previo) ? partes : partes.texto;
+        det[k] = (partes.tipo || partes.calibre || partes.local || partes.tecnica || partes.previo || partes.extra) ? partes : partes.texto;
       });
       return det;
     },
@@ -37854,6 +37938,7 @@ const anestesia = {
           });
           const pv = document.querySelector('[name="disp_previo[]"][data-disp="' + k + '"]');
           if (pv) pv.checked = !!v.previo;
+          if (el && v.extra) el.dataset.extra = v.extra;
         } else if (el && texto) {
           /* veio só o texto (ficha antiga ou digitada à mão): não deixar uma
              seleção posterior sobrescrever o que está gravado */

@@ -18288,7 +18288,9 @@ await test('Cada ambiente tem a sua logomarca, seu Drive, seus cadastros e seus 
 
     /* o que segue a PESSOA segue mesmo — e não é dado de clínica */
     out.pessoaSoPreferencias = configSync.CHAVES.every(k =>
-      ['medsys.v7.theme', 'medsys.v7.grafico_modo', 'medsys.v7.realtime.on'].indexOf(k) >= 0);
+      /* + o tempo de bloqueio padrão DA PESSOA (caixa "Só neste aparelho"
+         desmarcada, 03/12): preferência dela, não dado de clínica */
+      ['medsys.v7.theme', 'medsys.v7.grafico_modo', 'medsys.v7.realtime.on', 'medsys.v7.auth.timeout_pessoa'].indexOf(k) >= 0);
 
     /* ---- e agora a PROVA, com a logomarca ---- */
     __smokeBindOrg('org-uma');
@@ -26809,6 +26811,83 @@ await test('Pacote 02/12c: O₂ com fluxo na lista de medicações, Diazepam, SR
   assert(r.srpaAssinada, 'SRPA assinada: ' + JSON.stringify(r));
   assert(r.naoSobrescreveu && r.umaSo && r.abaOculta && r.carregar && r.buscar && r.banner && r.listaRascunhos && r.finEscopo && r.volta, 'rascunhos/escopo: ' + JSON.stringify(r));
   assert(r.anexoFin && r.anexoCad && r.podeExcluir && r.excluiu && r.janelaCad && r.cadSalvo, 'anexos/cadastro: ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Pacote 03/12a: sondas com tipo/tamanho e 📝, alergias/comorbidades no Meu paciente, bloqueio "só neste aparelho" e "não bloquear" só do gestor', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    window.confirm = () => true;
+    /* sondas */
+    ui.navegar('anestesia'); await new Promise(res => setTimeout(res, 200));
+    const cx = document.querySelector('#form-anestesia [name="dispositivos[]"][value="Sonda vesical"]');
+    if (!cx.checked) { cx.checked = true; anestesia.disp.alternar(cx); }
+    const sel = c => document.querySelector('[data-campo="' + c + '"][data-disp="Sonda vesical"]');
+    const tipo = sel('tipo'), tam = sel('calibre');
+    out.opcoes = !!tipo && !!tam && Array.from(tipo.options).some(o => o.value === 'Foley 2 vias') && Array.from(tam.options).some(o => o.value === '14Fr') && !sel('local');
+    tipo.value = 'Foley 2 vias'; tipo.dispatchEvent(new Event('change', { bubbles: true }));
+    tam.value = '14Fr'; tam.dispatchEvent(new Event('change', { bubbles: true }));
+    textosPadrao.set('anestesia', anestesia.disp._chavePadrao('Sonda vesical'), 'técnica asséptica pela enfermagem');
+    const det = document.querySelector('[name="disp_det[]"][data-disp="Sonda vesical"]');
+    const btn = document.querySelector('[data-disp-padrao="Sonda vesical"]');
+    btn.click();
+    out.texto = det.value === 'Foley 2 vias 14Fr, técnica asséptica pela enfermagem';
+    tam.value = '16Fr'; tam.dispatchEvent(new Event('change', { bubbles: true }));
+    out.remonta = det.value === 'Foley 2 vias 16Fr, técnica asséptica pela enfermagem';
+    const salvo = anestesia.disp.coletarDetalhes()['Sonda vesical'];
+    out.salva = salvo && salvo.extra === 'técnica asséptica pela enfermagem' && salvo.tipo === 'Foley 2 vias';
+    out.insercao = /Horário da inserção/.test(document.getElementById('disp_det_Sonda_vesical').textContent);
+    const cg = document.querySelector('#form-anestesia [name="dispositivos[]"][value="Sonda gástrica"]');
+    if (!cg.checked) { cg.checked = true; anestesia.disp.alternar(cg); }
+    out.gastrica = Array.from(document.querySelector('[data-campo="tipo"][data-disp="Sonda gástrica"]').options).some(o => /Nasogástrica/.test(o.value));
+    const cd = document.querySelector('#form-anestesia [name="dispositivos[]"][value="Dreno torácico"]');
+    if (cd && !cd.checked) { cd.checked = true; anestesia.disp.alternar(cd); }
+    out.drenoPadrao = !!document.querySelector('[data-disp-padrao="Dreno torácico"]');
+    textosPadrao.renderAjustes && textosPadrao.renderAjustes();
+    out.ajustes = !document.getElementById('textos-padrao-editor') || !!document.querySelector('[data-tp-campo="' + anestesia.disp._chavePadrao('Sonda vesical') + '"]');
+    /* alergias e comorbidades */
+    const pac = store.save('pacientes', { nome: 'Clinico Sintetico Teste', nascimento: '1980-01-01' });
+    store.save('pre', { nome: 'Clinico Sintetico Teste', _patientRef: pac._id, data: '2026-10-01', alergias: 'Dipirona', comorbidades: 'HAS', _updatedAt: '2026-10-01T10:00:00Z' });
+    store.save('consulta', { nome: 'Clinico Sintetico Teste', _patientRef: pac._id, data: '2026-11-20', alergias: 'Nega', antecedentes: 'HAS, DM2', _updatedAt: '2026-11-20T10:00:00Z' });
+    store.save('anestesia', { paciente_nome: 'Clinico Sintetico Teste', paciente: { nome: 'Clinico Sintetico Teste' }, _patientRef: pac._id, data_anestesia: '2026-11-25', pre_alergias: 'Látex', _updatedAt: '2026-11-25T10:00:00Z' });
+    meuPaciente._pac = store.getById('pacientes', pac._id);
+    const cli = meuPaciente.clinicoResumo();
+    out.alergiaSoma = cli.alergia.tipo === 'tem' && /Dipirona/.test(cli.alergia.texto) && /Látex/.test(cli.alergia.texto);
+    out.comorbRecente = cli.comorb.tipo === 'tem' && cli.comorb.texto === 'HAS, DM2' && cli.comorb.fontes[0].fonte === 'consulta';
+    const pac2 = store.save('pacientes', { nome: 'Nega Sintetico Teste' });
+    store.save('pre', { nome: 'Nega Sintetico Teste', _patientRef: pac2._id, data: '2026-10-01', alergias: 'Nega alergias', comorbidades: '' });
+    meuPaciente._pac = store.getById('pacientes', pac2._id);
+    const c2 = meuPaciente.clinicoResumo();
+    out.nega = c2.alergia.texto === 'Nega alergias' && c2.comorb.texto === 'Sem registro';
+    const h = meuPaciente._htmlClinico(c2);
+    out.html = /Nega alergias/.test(h) && /Sem registro/.test(h) && /mp-cli-nega/.test(h);
+    meuPaciente._pac = null;
+    /* bloqueio */
+    localStorage.removeItem(auth.TIMEOUT_KEY); localStorage.removeItem(auth.TIMEOUT_PESSOA_KEY); localStorage.removeItem(auth.SEM_BLOQ_KEY);
+    auth.definirTimeout(60, false);
+    out.pessoa = localStorage.getItem(auth.TIMEOUT_PESSOA_KEY) === '60' && !localStorage.getItem(auth.TIMEOUT_KEY) && auth._timeoutMin() === 60 &&
+      configSync.CHAVES.indexOf(auth.TIMEOUT_PESSOA_KEY) >= 0 && configSync.CHAVES.indexOf(auth.SEM_BLOQ_KEY) < 0;
+    auth.definirTimeout(15, true);
+    out.aparelho = auth._timeoutMin() === 15 && auth.soNesteAparelho();
+    auth.definirTimeout(0, true);
+    out.zeroRecusado = auth._timeoutMs() === 5 * 60 * 1000;
+    const u0 = auth.usuarioAtual;
+    auth.usuarioAtual = () => ({ id: 'u-sec', role: 'secretaria' });
+    out.naoGestorRecusado = auth.definirSemBloqueio(true, true) === false && auth._timeoutMs() > 0;
+    auth.usuarioAtual = () => ({ id: 'u-gest', role: 'gestor' });
+    out.gestorLiga = auth.definirSemBloqueio(true, true) === true && auth._timeoutMs() === 0;
+    auth.usuarioAtual = () => ({ id: 'u-outro', role: 'gestor' });
+    out.soParaEle = auth._timeoutMs() > 0;
+    auth.usuarioAtual = () => ({ id: 'u-gest', role: 'gestor' });
+    auth.definirSemBloqueio(false);
+    out.desliga = auth._timeoutMs() > 0;
+    auth.usuarioAtual = u0;
+    localStorage.removeItem(auth.TIMEOUT_PESSOA_KEY); auth.definirTimeout(5, true);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
   await page.close();
 });
 
