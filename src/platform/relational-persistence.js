@@ -1550,10 +1550,26 @@ const cloudRel = {
       const baseVersion = opts.baseVersion || (tabela === 'drafts' && local && local._draftVersion) || cloudRel._versao(local) || null;
       const serverVersion = opts.serverVersion || (tabela === 'drafts' && nuvem && nuvem._draftVersion) || cloudRel._versao(nuvem) || null;
       const operation = opts.operation || 'upsert';
-      const fingerprint = [mod, tabela, legacy, operation, baseVersion || '', serverVersion || '',
-        cloudRel._hashConflito(local), cloudRel._hashConflito(nuvem)].join('|');
-      const existente = cloudRel._conflitosLer().find(x => x.status === 'pending' && x.fingerprint === fingerprint);
-      if (existente) { cloudRel._enviarConflito(existente); return existente; }
+      /* A IMPRESSÃO DIGITAL É O CONTEÚDO. Antes ela levava também os carimbos
+         técnicos (versão, hora do servidor): o MESMO conflito, a cada nova
+         tentativa de envio, ganhava impressão nova e virava outro registro —
+         e outra chamada à nuvem. Foram mais de mil num dia. Agora, mesmo
+         registro com o mesmo conteúdo dos dois lados é o mesmo conflito: só
+         se atualiza o que já existe, sem nova chamada. */
+      const conteudo = o => { const x = {}; Object.keys(o || {}).sort().forEach(k => { if (k[0] !== '_') x[k] = o[k]; }); return x; };
+      const fingerprint = [mod, tabela, legacy, operation,
+        cloudRel._hashConflito(conteudo(local)), cloudRel._hashConflito(conteudo(nuvem))].join('|');
+      const existente = cloudRel._conflitosLer().find(x => x.status === 'pending' && !x.resolutionRequested &&
+        (x.fingerprint === fingerprint || (x.mod === mod && x.legacyId === String(legacy) && x.operation === operation &&
+          cloudRel._hashConflito(conteudo(x.proposed)) === cloudRel._hashConflito(conteudo(local)) &&
+          cloudRel._hashConflito(conteudo(x.canonical)) === cloudRel._hashConflito(conteudo(nuvem)))));
+      if (existente) {
+        existente.serverVersion = serverVersion || existente.serverVersion;
+        existente.canonical = cloudRel._clone(nuvem); existente.fingerprint = fingerprint;
+        cloudRel._conflitoSalvar(existente);
+        if (!existente.synced) cloudRel._enviarConflito(existente);
+        return existente;
+      }
       const changedFields = cloudRel._camposDivergentes(local, nuvem);
       const entry = {
         clientId: utils.uid(), ownerId,
@@ -1926,17 +1942,23 @@ const cloudRel = {
        frente para sempre, e os de trás nunca eram alcançados — os conflitos
        se acumulavam às centenas. Quem já foi tentado nesta sessão sem decisão
        vai para o fim; a rodada seguinte pega os próximos. */
-    const tentados = cloudRel._tentadosUltima || (cloudRel._tentadosUltima = new Set());
+    /* E NÃO INSISTE. Quem já foi tentado sem decisão espera 15 min; um
+       registro cuja gravação a nuvem recusou de novo espera 30 min. Sem
+       isso, cada rodada reenviava os mesmos registros — e cada recusa virava
+       mais um conflito e mais chamadas. */
+    if (!(cloudRel._tentadosUltima instanceof Map)) cloudRel._tentadosUltima = new Map();
+    if (!(cloudRel._recusados instanceof Map)) cloudRel._recusados = new Map();
+    const tentados = cloudRel._tentadosUltima, recusados = cloudRel._recusados, agora = Date.now();
+    const esperando = x => (agora - (tentados.get(x.clientId) || 0)) < 15 * 60e3 ||
+      (agora - (recusados.get(x.mod + '|' + x.legacyId) || 0)) < 30 * 60e3;
     try {
-      const todos = cloudRel._conflitosLer().filter(x => x && x.status === 'pending' && !x.resolutionRequested &&
-        x.organizationId === contexto.organizationId);
-      const pend = todos.filter(x => !tentados.has(x.clientId)).concat(todos.filter(x => tentados.has(x.clientId)))
-        .slice(0, Number(opts.limite) || 60);
+      const pend = cloudRel._conflitosLer().filter(x => x && x.status === 'pending' && !x.resolutionRequested &&
+        x.organizationId === contexto.organizationId && !esperando(x)).slice(0, Number(opts.limite) || 60);
       for (const e of pend) {
         if (!cloudRel._contextoValido(contexto, contexto.organizationId)) break;
         let ok = false;
         try { ok = await cloudRel._decidirPelaUltima(e, contexto); } catch (er) {}
-        if (ok) { n++; tentados.delete(e.clientId); } else tentados.add(e.clientId);
+        if (ok) { n++; tentados.delete(e.clientId); } else tentados.set(e.clientId, Date.now());
       }
       if (n) { try { cloudRel.enviarDecisoes(); } catch (e) {} }
     } finally { cloudRel._resolvendoUltima = false; }
@@ -2022,7 +2044,9 @@ const cloudRel = {
       if (novo) return cloudRel.resolverConflito(e.clientId, 'local', Object.assign({ comoNovo: novo._id }, auto), { adiarEnvio: true });
     }
     if (r && r.conflict && r.conflictClientId && r.conflictClientId !== e.clientId) {
-      /* a nuvem andou de novo: este fica decidido, o novo segue a mesma regra */
+      /* a nuvem recusou de novo: este fica decidido, o novo segue a mesma
+         regra — mas só daqui a 30 min, para não virar laço */
+      try { (cloudRel._recusados || (cloudRel._recusados = new Map())).set(e.mod + '|' + e.legacyId, Date.now()); } catch (er) {}
       return cloudRel.resolverConflito(e.clientId, 'local', Object.assign({ novoConflito: r.conflictClientId }, auto), { adiarEnvio: true });
     }
     return false;
@@ -2095,17 +2119,19 @@ const cloudRel = {
      contagens e nomes de campo, nada do conteúdo */
   resumoConflitos() {
     const pend = cloudRel._conflitosLer().filter(x => x && x.status === 'pending' && !x.resolutionRequested);
-    const porMod = {}, porDia = {}, porCampo = {}, porOperacao = {};
+    const porMod = {}, porDia = {}, porCampo = {}, porOperacao = {}, porMotivo = {};
     let semDiferenca = 0;
     pend.forEach(x => {
       const m = x.mod || x.tabela || '?'; porMod[m] = (porMod[m] || 0) + 1;
       const d = String(x.createdAt || '').slice(0, 10) || '?'; porDia[d] = (porDia[d] || 0) + 1;
       const op = x.operation || 'upsert'; porOperacao[op] = (porOperacao[op] || 0) + 1;
+      const mo = (x.metadata && x.metadata.motivo) || '?'; porMotivo[mo] = (porMotivo[mo] || 0) + 1;
       const cs = (x.metadata && x.metadata.changedFields) || [];
       if (!cs.length) semDiferenca++;
       cs.forEach(c => { porCampo[c] = (porCampo[c] || 0) + 1; });
     });
-    return { total: pend.length, porMod, porDia, porCampo, porOperacao, semDiferenca };
+    const registros = new Set(pend.map(x => x.mod + '|' + x.legacyId)).size;
+    return { total: pend.length, registros, porMod, porDia, porCampo, porOperacao, porMotivo, semDiferenca };
   },
   async abrirConflitosPendentes() {
     /* A última edição vale: o que a regra decide não chega a virar pergunta. */

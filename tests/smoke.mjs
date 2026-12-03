@@ -11038,6 +11038,13 @@ await test('Edição ao vivo: eco do próprio salvamento não é conflito, e a l
       if (e) e.createdAt = '2026-10-15T17:0' + i + ':00Z';
     }
     cloudRel.registrarConflito('pre', { _id: 'pre-outro', obs: 'a' }, { _id: 'pre-outro', obs: 'b' }, { motivo: 'teste' });
+    /* mesmo conteúdo, carimbos técnicos diferentes (versão, hora): é o MESMO
+       conflito — não vira outro registro a cada tentativa */
+    const antesRep = cloudRel._conflitosLer().filter(x => x.status === 'pending').length;
+    const r1 = cloudRel.registrarConflito('pre', { _id: 'pre-rep', obs: 'aqui', _relVersion: 3 }, { _id: 'pre-rep', obs: 'lá', _relVersion: 4, _relUpdatedAt: 'a' }, { motivo: 'teste' });
+    const r2 = cloudRel.registrarConflito('pre', { _id: 'pre-rep', obs: 'aqui', _relVersion: 4 }, { _id: 'pre-rep', obs: 'lá', _relVersion: 5, _relUpdatedAt: 'b' }, { motivo: 'teste' });
+    out.mesmoConflito = !!r1 && !!r2 && r1.clientId === r2.clientId && cloudRel._conflitosLer().filter(x => x.status === 'pending').length === antesRep + 1;
+    cloudRel.resolverConflito(r1.clientId, 'remote', null, { adiarEnvio: true });
     /* aqui só a consolidação; a regra da última edição tem teste próprio */
     const regra = cloudRel.resolverPelaUltimaEdicao;
     cloudRel.resolverPelaUltimaEdicao = async () => 0;
@@ -11054,6 +11061,7 @@ await test('Edição ao vivo: eco do próprio salvamento não é conflito, e a l
   assert(r.versaoAvancou, 'e só atualiza o número da versão');
   assert(r.outroAindaConflita, 'conteúdo que esta aba não enviou continua sendo preservado como conflito');
   assert(r.umPorDocumento, 'a lista fica com o conflito mais recente de cada documento (veio ' + JSON.stringify(r.restam) + ')');
+  assert(r.mesmoConflito, 'mesmo conteúdo com carimbos técnicos diferentes é o mesmo conflito, não um novo');
   await page.close();
 });
 
@@ -26853,6 +26861,56 @@ await test('Extrato: lançar junta mesmo paciente/dia/hospital, avisa código su
       depois.filter(x => !x.cirurgiao).length === 2;
     try { modal.close(); } catch (e) {}
     store.setList('financeiro', []);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Agenda em visão única: Hoje/Semana/Quinzena/Mês, faixa automática, sobrepostos lado a lado, balão com ações e relatório do período', async () => {
+  const page = await novaPagina();
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const hoje = utils.hojeISO();
+    store.setList('agenda', []);
+    const a1 = store.save('agenda', { data: hoje, hora: '16:20', tipo: 'Consulta', paciente: 'Nadir Barbosa da Silva Teste', status: 'confirmado', procedimento: 'Laparotomia exploradora longa descrição', local: 'Hospital Teste' });
+    const a2 = store.save('agenda', { data: hoje, hora: '16:30', tipo: 'Consulta', paciente: 'Adriana Nunes Teste', status: 'agendado' });
+    store.save('agenda', { data: hoje, hora: '17:50', tipo: 'Cirurgia', paciente: 'Fabiana Oliveira Teste', status: 'cancelado' });
+    ui.navegar('agenda'); await new Promise(res => setTimeout(res, 300));
+    agTimeline.modo('dia'); agTimeline.hoje();
+    const horas = Array.from(document.querySelectorAll('#ag-tl-body .ag-tl-horas span')).map(s => s.textContent);
+    out.faixaAutomatica = horas[0] === '15:00' && horas.length <= 5;
+    const b1 = document.querySelector('[data-agv-id="' + a1._id + '"]'), b2 = document.querySelector('[data-agv-id="' + a2._id + '"]');
+    out.ladoALado = !!b1 && !!b2 && Math.abs(b1.getBoundingClientRect().left - b2.getBoundingClientRect().left) > 20;
+    out.resumido = /16:20 · Nadir B\. Teste/.test(b1.textContent) && !/Laparotomia/.test(b1.textContent);
+    out.listaEscondida = document.getElementById('ag-relatorio').style.display === 'none' && document.querySelector('.ag-cal-card').style.display === 'none';
+    b1.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    let pop = document.getElementById('agv-pop');
+    if (pop.style.display === 'none') b1.click();
+    pop = document.getElementById('agv-pop');
+    out.balao = pop.style.display === 'block' && /Laparotomia/.test(pop.textContent) && /Atender/.test(pop.textContent) && /Editar/.test(pop.textContent);
+    const z0 = document.querySelector('#ag-tl-body .ag-tl').style.height;
+    agTimeline.zoom(1);
+    out.zoom = document.querySelector('#ag-tl-body .ag-tl').style.height !== z0;
+    agTimeline.modo('semana');
+    out.semana = document.querySelectorAll('.agv-col').length === 7 && !!document.querySelector('.agv-col.agv-hoje');
+    agTimeline.modo('quinzena');
+    out.quinzena = document.querySelectorAll('.agv-col').length === 14;
+    agTimeline.modo('mes');
+    const celHoje = document.querySelector('.agv-mes-cel.agv-hoje');
+    out.mes = !!celHoje && celHoje.querySelectorAll('.agv-item').length === 3;
+    celHoje.click();
+    out.diaPeloMes = agTimeline.estado().modo === 'dia';
+    agTimeline.relatorio('agendado');
+    const rel = document.getElementById('ag-relatorio');
+    const linhas = Array.from(document.querySelectorAll('#agenda-tbody tr')).filter(tr => !tr.classList.contains('empty-row'));
+    out.relatorio = rel.style.display === '' && linhas.length === 1 && /Adriana/.test(linhas[0].textContent) && /A confirmar/.test(document.getElementById('ag-relatorio-titulo').textContent);
+    agTimeline.fecharRelatorio();
+    out.fecha = rel.style.display === 'none';
+    agTimeline.modo('dia');
+    store.setList('agenda', []);
     return out;
   });
   const falhas = Object.keys(r).filter(k => !r[k]);

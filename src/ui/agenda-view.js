@@ -170,6 +170,12 @@ const agendaView = {
     setV('ag-f-tipo', '');
     setV('ag-f-status', status);
     setV('ag-f-busca', '');
+    /* com a visão única, os cartões do dia abrem o relatório de hoje */
+    if (window.agTimeline) {
+      agTimeline.irPara(hoje, 'dia');
+      agTimeline.relatorio(status || 'todos');
+      return;
+    }
     agenda.render();
     /* Rola até a tabela */
     setTimeout(() => {
@@ -195,6 +201,7 @@ const agendaView = {
         if (m && (x.modalidade || '') !== m) return false;
       }
       if (fStatus && x.status !== fStatus) return false;
+      if (agendaView._soWhatsapp && !(x._wa && (x._wa.resposta || x._wa.pediuRemarcar))) return false;
       if (fBusca) {
         if (!agendaView._fmt('contem', (x.paciente || '') + ' ' + (x.cirurgiao || '') + ' ' + (x.procedimento || ''), fBusca)) return false;
       }
@@ -209,6 +216,8 @@ const agendaView = {
   render() {
     /* Renderiza o calendário mensal */
     try { agenda.cal.render(); } catch (e) {}
+    /* e a visão única (Hoje / Semana / Quinzena / Mês) */
+    try { if (window.agTimeline) agTimeline.render(); } catch (e) {}
     /* Atualiza os contadores do dia (sempre, mesmo se a lista estiver vazia) */
     agenda._atualizarContador();
     const list = agenda.filtrar();
