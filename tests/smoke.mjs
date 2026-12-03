@@ -26082,6 +26082,11 @@ await test('Extrato (PDF): Coopanest e Unimed lidos, conciliados com o Financeir
     document.getElementById('extrato-data').value = '2026-11-10';
     document.querySelector('.extrato-lancar[data-i="0"]').checked = true;
     const ap = extratoConc.aplicar();
+    /* primeiro abre a tabela de completar os lançados (sem anestesista); ao
+       fechá-la, vem a janela de dúvidas */
+    await new Promise(res => setTimeout(res, 400));
+    out.completarAbriu = /Completar os lançamentos do extrato/.test(document.getElementById('modal-title').textContent);
+    extratoConc.fecharCompletar();
     /* sem referência para alguns códigos: a janela de dúvidas abre e ele confirma (padrão = a mais simples) */
     await new Promise(res => setTimeout(res, 400));
     out.duvidasAbriu = ap.duvidas === 0 || /O que aconteceu/.test(document.getElementById('modal-title').textContent);
@@ -26811,6 +26816,47 @@ await test('Pacote 02/12c: O₂ com fluxo na lista de medicações, Diazepam, SR
   assert(r.srpaAssinada, 'SRPA assinada: ' + JSON.stringify(r));
   assert(r.naoSobrescreveu && r.umaSo && r.abaOculta && r.carregar && r.buscar && r.banner && r.listaRascunhos && r.finEscopo && r.volta, 'rascunhos/escopo: ' + JSON.stringify(r));
   assert(r.anexoFin && r.anexoCad && r.podeExcluir && r.excluiu && r.janelaCad && r.cadSalvo, 'anexos/cadastro: ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Extrato: lançar junta mesmo paciente/dia/hospital, avisa código substituído e abre tabela para completar anestesista de uma vez', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    window.confirm = () => true;
+    store.setList('financeiro', []);
+    const ext = { fonte: 'Unimed', competencia: '2026-10', arquivo: 'sintetico.pdf', dataPagamento: '2026-11-10', glosas: [
+      { paciente: 'GLOSADO SINTETICO TESTE', data: '2026-09-15', motivo: 'Procedimento cancelado para substituição de código' }], linhas: [
+      { ref: 'j1', paciente: 'JOAO SINTETICO TESTE', data: '2026-09-15', codigo: '31009115', descricao: 'Herniorrafia inguinal', pago: 217.04, glosa: 0, convenio: 'Unimed' },
+      { ref: 'j2', paciente: 'JOAO SINTETICO TESTE', data: '2026-09-15', codigo: '31009166', descricao: 'Herniorrafia umbilical', pago: 151.93, glosa: 0, convenio: 'Unimed' },
+      { ref: 'k1', paciente: 'MARIA SINTETICA TESTE', data: '2026-09-16', codigo: '31602240', descricao: 'Anestesia', pago: 312.98, glosa: 0, convenio: 'Unimed' },
+      { ref: 'g1', paciente: 'GLOSADO SINTETICO TESTE', data: '2026-09-15', codigo: '31602240', descricao: 'Anestesia', pago: 312.98, glosa: 0, convenio: 'Unimed' }
+    ] };
+    extratoConc.revisar(ext);
+    out.aviso = !!document.querySelector('[data-extrato-substituido]') && /provável código substituído/.test(document.getElementById('modal-body').textContent);
+    document.querySelectorAll('.extrato-lancar').forEach(x => { x.checked = !/GLOSADO/.test(x.closest('tr').textContent); });
+    const aprender = document.getElementById('extrato-aprender'); if (aprender) aprender.checked = false;
+    const ap = extratoConc.aplicar();
+    const lst = store.list('financeiro').filter(x => x._origemTipo === 'extrato');
+    const joao = lst.find(x => /Joao/.test(x.paciente)) || {};
+    out.juntou = ap.criados === 2 && lst.length === 2 && (joao.codigos || []).length === 2 && joao.valor_recebido === 368.97 && /\+/.test(joao.procedimento);
+    out.anestBranco = lst.every(x => !x.anestesista);
+    await new Promise(res => setTimeout(res, 400));
+    out.tabela = /Completar os lançamentos do extrato/.test(document.getElementById('modal-title').textContent) &&
+      document.querySelectorAll('[data-completar-id]').length === 2;
+    document.querySelector('[data-completar-todos="anestesista"]').value = 'Dr Sintetico Teste';
+    document.querySelector('[data-completar-aplicar="anestesista"]').click();
+    const primeiraHosp = document.querySelector('[data-completar="hospital"]'); primeiraHosp.value = 'Hospital Sintetico';
+    extratoConc.salvarCompletar();
+    const depois = store.list('financeiro').filter(x => x._origemTipo === 'extrato');
+    out.salvou = depois.every(x => x.anestesista === 'Dr Sintetico Teste') && depois.filter(x => x.hospital === 'Hospital Sintetico').length === 1 &&
+      depois.filter(x => !x.cirurgiao).length === 2;
+    try { modal.close(); } catch (e) {}
+    store.setList('financeiro', []);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
   await page.close();
 });
 
