@@ -679,6 +679,46 @@ const printPreview = {
     toast('Não consegui imprimir' + (motivo ? ': ' + motivo : '.') +
       ' Enquanto isso, use ☁️ Salvar PDF na nuvem — esse caminho não depende da janela de impressão.', 'error');
   },
+  /* Soft aberto como app (ícone na tela inicial do iPhone/Android) */
+  modoApp() {
+    try {
+      if (window.navigator && window.navigator.standalone === true) return true;
+      return !!(window.matchMedia && (window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: fullscreen)').matches));
+    } catch (e) { return false; }
+  },
+  /* PDF / Compartilhar: gera o PDF da folha aqui mesmo (sem janela de
+     impressão) e abre o "Compartilhar" do aparelho — AirDrop, WhatsApp,
+     Arquivos, Imprimir. Sem compartilhamento, baixa o arquivo. */
+  async compartilharPDF() {
+    const btn = document.getElementById('ppt-share-btn');
+    try {
+      const overlay = document.getElementById('print-preview-overlay');
+      if (!overlay || !overlay.classList.contains('show')) { toast('Abra a pré-visualização primeiro', 'warn'); return false; }
+      const J = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
+      if (!J) { toast('Biblioteca de PDF não carregada', 'error'); return false; }
+      const ppp = document.getElementById('ppp');
+      if (!ppp) { toast('Conteúdo de preview não encontrado', 'error'); return false; }
+      if (btn) btn.disabled = true;
+      const doc = printPreview._gerarDocDeTexto(J, ppp);
+      const nomeArq = printPreview._gerarNomeArquivo().replace(/[^\w.\-]+/g, '_') + '.pdf';
+      const blob = doc.output('blob');
+      let file = null;
+      try { file = new File([blob], nomeArq, { type: 'application/pdf' }); } catch (e) {}
+      if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file], title: nomeArq }); return true; }
+        catch (e) { if (e && e.name === 'AbortError') return true; }
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = nomeArq; document.body.appendChild(a); a.click();
+      setTimeout(() => { try { document.body.removeChild(a); URL.revokeObjectURL(url); } catch (e) {} }, 1500);
+      toast('📄 PDF gerado: ' + nomeArq, 'success');
+      return true;
+    } catch (e) {
+      toast('Não consegui gerar o PDF: ' + (e.message || ''), 'error');
+      return false;
+    } finally { if (btn) btn.disabled = false; }
+  },
   imprimir() {
     try {
       const overlay = document.getElementById('print-preview-overlay');
@@ -805,7 +845,7 @@ const printPreview = {
 
       const barraVoltar = `
   <div class="pp-voltar-bar">
-    <button type="button" class="pp-voltar-btn" onclick="window.close();setTimeout(function(){if(!window.closed){history.back();}},250);">← Voltar ao SisAnestesia</button>
+    <button type="button" class="pp-voltar-btn" onclick="window.close();setTimeout(function(){if(!window.closed){history.back();}},250);">← Voltar ao Soft</button>
     <button type="button" class="pp-print-btn" onclick="window.print()">🖨️ Imprimir / PDF</button>
   </div>`;
 
@@ -830,7 +870,9 @@ ${TAG_CLOSE_HTML}`;
       /* ESTRATÉGIA iOS-robusta: abre o conteúdo numa nova janela e dispara o
          print a partir DELA (gesto do usuário preservado). Se o pop-up for
          bloqueado, cai para o método do iframe. */
-      const win = window.open('', '_blank');
+      /* NO APP DO IPHONE (tela inicial, modo standalone) a janela nova abre
+         fora do app e a impressão não volta: imprime-se a própria página */
+      const win = printPreview.modoApp() ? null : window.open('', '_blank');
       if (win && win.document) {
         win.document.open();
         win.addEventListener('afterprint', () => { setTimeout(() => win.close(), 400); }, { once: true });
@@ -1845,14 +1887,16 @@ ${TAG_CLOSE_HTML}`;
       const f = document.getElementById(ctx.formId);
       if (!f) return '';
       const id = (f.querySelector('[name="_id"]') || {}).value || '';
-      if (!id) return ' · <strong>Rascunho não salvo</strong>';
+      /* A via do paciente nunca leva marca de rascunho: o aviso fica só na
+         tela (.so-tela sai da impressão, do PDF e do SP Data) */
+      if (!id) return '<span class="so-tela"> · <strong>Rascunho não salvo</strong></span>';
       const rec = store.getById(ctx.mod, id);
       if (!rec) return '';
       const rev = rec._rev || 1;
-      const status = rec._finalizado ? 'Finalizado' : 'Rascunho';
       const quando = rec._updatedAt ? new Date(rec._updatedAt).toLocaleString('pt-BR') : '';
       const cod = String(id).slice(-6).toUpperCase();
-      return ' · Doc ' + cod + ' · Rev. ' + rev + ' · ' + status + (quando ? ' em ' + quando : '');
+      const status = rec._finalizado ? ' · Finalizado' : '<span class="so-tela"> · Rascunho</span>';
+      return ' · Doc ' + cod + ' · Rev. ' + rev + status + (quando ? ' em ' + quando : '');
     } catch (e) { return ''; }
   },
 

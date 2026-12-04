@@ -3784,6 +3784,8 @@ body.tem-modal .fab-dial, body.tem-modal .cronometros-wrap { display: none !impo
     background: #fff !important;
   }
   body.printing-preview .print-preview-toolbar { display: none !important; }
+  /* o que é só da tela (adendos de operador, "Rascunho") não vai ao papel */
+  body.printing-preview #ppp .so-tela { display: none !important; }
   body.printing-preview .print-preview-content {
     padding: 0; overflow: visible; display: block;
   }
@@ -4706,6 +4708,36 @@ body[data-mod="anestesia"] .dose-quickbar { display: flex; }
 /* TCLE emprestado à pré: sem o título e a barra do módulo */
 .pre-tcle-embutido > .page-title, .pre-tcle-embutido > .form-toolbar { display: none; }
 .pre-tcle-embutido { padding: 0 !important; max-width: none !important; }
+/* SRPA emprestada à ficha de anestesia (src/ui/ficha-srpa.js) */
+.ficha-srpa-embutida > .page-title, .ficha-srpa-embutida > .form-toolbar { display: none; }
+.ficha-srpa-embutida { padding: 0 !important; max-width: none !important; }
+/* BARRA ENXUTA (src/ui/area-trabalho.js) */
+.be-mais[hidden] { display: none !important; }
+.be-menu-btn { font-size: 1.05rem; font-weight: 700; min-width: 42px; }
+.be-menu-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.be-menu-item { justify-content: flex-start; text-align: left; width: 100%; }
+/* AJUSTES — Salvar */
+.ajustes-salvar-barra { position: sticky; bottom: 0; z-index: 20; display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--surface); border-top: 1px solid var(--border); box-shadow: 0 -4px 12px rgba(0,0,0,.06); }
+.ajs-estado { font-size: .84rem; color: var(--success, #2e7d52); font-weight: 600; }
+.ajs-estado.ajs-pendente { color: var(--warning, #b26a00); }
+#ajustes-salvar-btn.ajs-sujo { box-shadow: 0 0 0 3px rgba(178,106,0,.35); }
+#ajustes-salvar-btn.ajs-ok { box-shadow: 0 0 0 4px rgba(46,125,82,.45); }
+/* ÁREA DE TRABALHO */
+.at-tit { font-size: .92rem; margin: 14px 0 8px; }
+.at-novos { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
+.at-novo { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 14px 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); cursor: pointer; font: inherit; font-size: .86rem; font-weight: 600; color: var(--text); }
+.at-novo:hover { border-color: var(--primary); background: var(--primary-soft); }
+.at-novo-ico { font-size: 1.6rem; }
+.at-abas { display: flex; flex-wrap: wrap; gap: 6px; }
+.at-aba { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 5px 6px 5px 12px; font-size: .84rem; cursor: pointer; }
+.at-aba:hover { border-color: var(--primary); }
+.at-aba small { color: var(--text-mute); }
+.at-aba-x { border: 0; background: var(--surface-alt); border-radius: 50%; width: 22px; height: 22px; cursor: pointer; font: inherit; line-height: 1; }
+.at-vazio { font-size: .82rem; color: var(--text-mute); margin: 0 0 8px; }
+.at-lista { list-style: none; margin: 0 0 12px; padding: 0; font-size: .84rem; }
+.at-lista li { padding: 4px 0; border-bottom: 1px solid var(--border); }
+.at-link { border: 0; background: none; padding: 0; font: inherit; color: var(--primary); cursor: pointer; text-align: left; }
+@media (max-width: 860px) { #at-pagina.mp-pagina { grid-template-columns: 1fr; } }
 .modal-arrastavel .modal-header { cursor: move; touch-action: none; user-select: none; }
 /* AGENDA EM VISÃO ÚNICA */
 .agv-modos { display: flex; gap: 4px; flex-wrap: wrap; }
@@ -4996,9 +5028,11 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
   <div class="sidebar-section">Módulos</div>
   <nav class="sidebar-nav" id="sidebar-nav">
     <a class="nav-item" data-module="dashboard"  href="#dashboard"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17l5-6 4 4 7-9"></path><path d="M4 21h16"></path></svg></span><span class="nav-label">Dashboard</span></a>
+    <a class="nav-item" data-module="trabalho"   href="#trabalho"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M3 9h18M9 4v5"></path></svg></span><span class="nav-label">Área de trabalho</span></a>
     <a class="nav-item" data-module="pacientes"  href="#pacientes"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4 21c0-4 3.5-6 8-6s8 2 8 6"></path></svg></span><span class="nav-label">Pacientes</span></a>
     <a class="nav-item nav-sub" data-module="meupaciente" href="#meupaciente"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"></circle><path d="M2.5 20c0-3.6 2.9-5.5 6.5-5.5s6.5 1.9 6.5 5.5"></path><path d="M16 4.5h5M16 8.5h5M18 12.5h3"></path></svg></span><span class="nav-label">Meu paciente</span></a>
     <a class="nav-item" data-module="agenda"     href="#agenda"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="3"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="16" y1="2" x2="16" y2="6"></line></svg></span><span class="nav-label">Agenda</span></a>
+    <a class="nav-item nav-sub" data-module="conectado" href="#conectado"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg></span><span class="nav-label">Paciente conectado</span></a>
     <a class="nav-item" data-module="consulta"   href="#consulta"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3v6a5 5 0 0 0 10 0V3"></path><path d="M10 14v2a5 5 0 0 0 10 0v-1"></path><circle cx="20" cy="12" r="2"></circle></svg></span><span class="nav-label">Consulta / Dor</span></a>
     <a class="nav-item" data-module="pre"        href="#pre"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="3"></rect><line x1="9" y1="8" x2="15" y2="8"></line><line x1="9" y1="12" x2="15" y2="12"></line><line x1="9" y1="16" x2="13" y2="16"></line></svg></span><span class="nav-label">Pré-anestésica</span></a>
     <a class="nav-item nav-sub" data-module="termo"      href="#termo"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"></path><path d="M9 13l2 2 4-4"></path></svg></span><span class="nav-label">Termo (TCLE)</span></a>
@@ -5008,6 +5042,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     <a class="nav-item" data-module="prescricao" href="#prescricao"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="9" width="16" height="7" rx="3.5" transform="rotate(-45 12 12.5)"></rect><line x1="8.5" y1="8.5" x2="15.5" y2="15.5"></line></svg></span><span class="nav-label">Receituário</span></a>
     <a class="nav-item" data-module="documentos" href="#documentos"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"></path><path d="M14 3v5h5"></path><line x1="8.5" y1="13" x2="15.5" y2="13"></line><line x1="8.5" y1="17" x2="13" y2="17"></line></svg></span><span class="nav-label">Documentos</span></a>
     <a class="nav-item" data-module="financeiro" href="#financeiro"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"></rect><path d="M3 10h18"></path><path d="M7 15h4"></path></svg></span><span class="nav-label">Financeiro</span></a>
+    <a class="nav-item nav-sub" data-module="contabil" href="#contabil"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><path d="M14 2v6h6M8 13h8M8 17h5"></path></svg></span><span class="nav-label">Contábil</span></a>
     <a class="nav-item" data-module="orcamento"  href="#orcamento"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20"></path><path d="M17 6H9.5a3 3 0 0 0 0 6h5a3 3 0 0 1 0 6H6"></path></svg></span><span class="nav-label">Orçamentos</span></a>
     <a class="nav-item" data-module="doses"      href="#doses"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="3"></rect><line x1="9" y1="7" x2="15" y2="7"></line><circle cx="9" cy="12" r=".8"></circle><circle cx="15" cy="12" r=".8"></circle><circle cx="9" cy="17" r=".8"></circle><circle cx="15" cy="17" r=".8"></circle></svg></span><span class="nav-label">Doses &amp; Infusões</span></a>
     <a class="nav-item" data-module="ajustes"    href="#ajustes"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.2 2.2M16.9 16.9l2.2 2.2M19.1 4.9l-2.2 2.2M7.1 16.9l-2.2 2.2"></path></svg></span><span class="nav-label">Ajustes</span></a>
@@ -5042,7 +5077,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-03d</b><br>
+    v7.1 · build <b id="build-tag">2026-12-04a</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -7677,6 +7712,19 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
 
     <div class="print-only print-footer">Soft Anestesia · Ficha de Anestesia</div>
   </form>
+  <!-- SRPA — a última seção da ficha é a própria SRPA (src/ui/ficha-srpa.js) -->
+  <section class="card container no-print" id="ficha-srpa-card">
+    <div class="card-header">
+      <div class="card-title-wrap"><span class="card-num">🛏️</span><h2>Recuperação pós-anestésica (SRPA)<small>A mesma SRPA do módulo SRPA — preenche aqui, finaliza na alta e imprime junto com a ficha</small></h2></div>
+    </div>
+    <div class="card-body">
+      <p id="ficha-srpa-estado" style="font-size:.82rem;color:var(--text-soft);margin:0 0 8px">Não incluída — a ficha sai sozinha.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn btn-sm btn-primary" id="ficha-srpa-abrir" onclick="fichaSrpa.abrir()">🛏️ Incluir a SRPA neste atendimento</button>
+      </div>
+      <div id="ficha-srpa-host" style="display:none;margin-top:10px"></div>
+    </div>
+  </section>
 </div>
 
 <!-- ===========================================================================
@@ -9885,6 +9933,58 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
 <!-- ===========================================================================
      MEU PACIENTE — tudo de um paciente num lugar só (src/ui/meu-paciente.js)
 =========================================================================== -->
+<div class="module" id="module-conectado" data-module="conectado">
+  <div class="container">
+    <div class="page-title"><h1>Paciente conectado</h1><span class="subtitle">WhatsApp e e-mail: configuração, envios dos próximos dias e as respostas dos pacientes</span></div>
+    <section class="card no-collapse"><div class="card-body">
+      <div id="cx-wa-host">
+        <div id="wa-ajustes" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:14px;padding:11px 12px;background:var(--surface-alt);border-radius:8px">
+          <div style="flex:1;min-width:220px">
+            <label style="font-size:.8rem;font-weight:600;display:block;margin-bottom:3px">📲 WhatsApp — confirmação de consulta</label>
+            <small style="font-size:.72rem;color:var(--text-mute)">Envia ao paciente (celular do cadastro) o primeiro nome, a data, a hora e o local, com os botões <b>Confirmar / Remarcar / Cancelar</b>; a resposta volta sozinha para a Agenda.
+              Exige a função <b>whatsapp</b> publicada e as chaves da Meta nos Secrets do Supabase (veja <code>docs/whatsapp/FASE-0-PASSO-A-PASSO.md</code>). Só o gestor muda. <b>Vale para a clínica.</b></small>
+          </div>
+          <label class="check" style="display:inline-flex;font-size:.8rem"><input type="checkbox" id="wa-ativo" onchange="whatsappConf.definir()"> <span>Enviar automaticamente</span></label>
+          <select id="wa-horas" onchange="whatsappConf.definir()" style="font-size:.85rem;padding:6px 8px">
+            <option value="12">12 h antes</option><option value="24">24 h antes</option><option value="48">48 h antes</option><option value="72">72 h antes</option>
+          </select>
+          <button type="button" class="btn btn-sm" onclick="whatsappConf.testar()">🔎 Testar ligação</button>
+          <span id="wa-estado" style="font-size:.76rem;color:var(--text-mute);flex-basis:100%"></span>
+        </div>
+      </div>
+        <div id="em-ajustes" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:14px;padding:11px 12px;background:var(--surface-alt);border-radius:8px">
+          <div style="flex:1;min-width:220px">
+            <label style="font-size:.8rem;font-weight:600;display:block;margin-bottom:3px">✉️ E-mail — confirmação e lembrete de consulta</label>
+            <small style="font-size:.72rem;color:var(--text-mute)">Envia ao e-mail do <b>cadastro do paciente</b> o primeiro nome, a data, a hora e o local. Nada clínico.
+              Exige a função <b>email</b> publicada e a chave do Resend nos Secrets do Supabase (veja <code>docs/conectado/EMAIL-PASSO-A-PASSO.md</code>). Só o gestor muda. <b>Vale para a clínica.</b></small>
+          </div>
+          <label class="check" style="display:inline-flex;font-size:.8rem"><input type="checkbox" id="em-ativo" onchange="emailConf.definir()"> <span>Lembrete automático</span></label>
+          <select id="em-horas" onchange="emailConf.definir()" style="font-size:.85rem;padding:6px 8px">
+            <option value="12">12 h antes</option><option value="24">24 h antes</option><option value="48">48 h antes</option><option value="72">72 h antes</option>
+          </select>
+          <button type="button" class="btn btn-sm" onclick="emailConf.testar()">🔎 Testar ligação</button>
+          <span id="em-estado" style="font-size:.76rem;color:var(--text-mute);flex-basis:100%"></span>
+        </div>
+      <button type="button" class="btn btn-sm" onclick="pacienteConectado.atualizarRespostas()">🔄 Buscar respostas agora</button>
+    </div></section>
+    <div id="cx-conteudo"></div>
+  </div>
+</div>
+
+<div class="module" id="module-contabil" data-module="contabil">
+  <div class="container">
+    <div class="page-title"><h1>Contábil</h1><span class="subtitle">Notas fiscais (NFS-e) dos lançamentos, totais do mês e planilha para o contador</span></div>
+    <div id="ct-conteudo"></div>
+  </div>
+</div>
+
+<div class="module" id="module-trabalho" data-module="trabalho">
+  <div class="container">
+    <div class="page-title"><h1>Área de trabalho</h1><span class="subtitle">Novo documento numa aba; tudo o que está aberto e o que está pendente hoje, numa página só</span></div>
+    <div id="at-pagina" class="mp-pagina"></div>
+  </div>
+</div>
+
 <div class="module" id="module-meupaciente" data-module="meupaciente">
   <div class="container">
     <div class="page-title"><h1>Meu paciente</h1><span class="subtitle">Escolha o paciente: tudo o que dá para fazer com ele, e a linha do tempo, numa página só</span></div>
@@ -10414,19 +10514,6 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
             <option value="todos">Todos com acesso ao paciente</option>
           </select>
         </div>
-        <div id="wa-ajustes" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:14px;padding:11px 12px;background:var(--surface-alt);border-radius:8px">
-          <div style="flex:1;min-width:220px">
-            <label style="font-size:.8rem;font-weight:600;display:block;margin-bottom:3px">📲 WhatsApp — confirmação de consulta</label>
-            <small style="font-size:.72rem;color:var(--text-mute)">Envia ao paciente (celular do cadastro) o primeiro nome, a data, a hora e o local, com os botões <b>Confirmar / Remarcar / Cancelar</b>; a resposta volta sozinha para a Agenda.
-              Exige a função <b>whatsapp</b> publicada e as chaves da Meta nos Secrets do Supabase (veja <code>docs/whatsapp/FASE-0-PASSO-A-PASSO.md</code>). Só o gestor muda. <b>Vale para a clínica.</b></small>
-          </div>
-          <label class="check" style="display:inline-flex;font-size:.8rem"><input type="checkbox" id="wa-ativo" onchange="whatsappConf.definir()"> <span>Enviar automaticamente</span></label>
-          <select id="wa-horas" onchange="whatsappConf.definir()" style="font-size:.85rem;padding:6px 8px">
-            <option value="12">12 h antes</option><option value="24">24 h antes</option><option value="48">48 h antes</option><option value="72">72 h antes</option>
-          </select>
-          <button type="button" class="btn btn-sm" onclick="whatsappConf.testar()">🔎 Testar ligação</button>
-          <span id="wa-estado" style="font-size:.76rem;color:var(--text-mute);flex-basis:100%"></span>
-        </div>
 
       </div>
     </section>
@@ -10704,6 +10791,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </label>
     <span id="ppt-filename" style="font-size:.72rem;color:#cbd5e0;background:rgba(255,255,255,.08);padding:4px 10px;border-radius:4px;white-space:nowrap"></span>
     <button class="btn btn-success" onclick="printPreview.imprimir()" title="Abre a janela de impressão do aparelho — escolha a impressora (AirPrint) para papel ou 'Salvar em PDF'"><span class="icon">🖨️</span> Imprimir / PDF</button>
+    <button class="btn" id="ppt-share-btn" onclick="printPreview.compartilharPDF()" title="Gera o PDF aqui mesmo e abre o Compartilhar do aparelho (AirDrop, WhatsApp, Arquivos, Imprimir) — o caminho que funciona no app do iPhone"><span class="icon">📄</span> PDF / Compartilhar</button>
     <button class="btn" onclick="spdata.abrir()" title="Levar este documento ao SP Data do hospital: a evolução em texto para colar e o PDF para a área de anexos"><span class="icon">🏥</span> SP Data</button>
     <button class="btn" id="ppt-cloud-btn" onclick="printPreview.salvarPDFnaNuvem()" title="Gera o PDF e envia para o backup na nuvem (Supabase/Drive)"><span class="icon">☁️</span> Salvar PDF na nuvem</button>
     <button class="btn" onclick="printPreview.fechar()">✕ Fechar</button>
@@ -12707,9 +12795,11 @@ const importProd = {
     const tipoPag = /particular/i.test(convenio) ? 'Particular' : /^sus$/i.test(convenio) ? 'SUS' : cortesia ? 'Cortesia' : 'Convênio';
     const tipoAt = /pr[eé].?anest/i.test(txtProc) ? 'consulta_pre'
       : (/consulta/i.test(txtProc) || (codigos.length && codigos.every(c => /^1010/.test(c)))) ? 'consulta_geral' : 'procedimento';
-    const ap = importProd._sim(v('ap')) || /apart/i.test(v('ap'));
-    const emerg = importProd._sim(v('emergencia')) || /urg|emerg/i.test(v('emergencia'));
-    const majTxt = v('majorado');
+    /* consulta: sempre eletiva e ambulatorial — AP e majorado da planilha não valem */
+    const ehCons = tipoAt !== 'procedimento';
+    const ap = !ehCons && (importProd._sim(v('ap')) || /apart/i.test(v('ap')));
+    const emerg = !ehCons && (importProd._sim(v('emergencia')) || /urg|emerg/i.test(v('emergencia')));
+    const majTxt = ehCons ? '' : v('majorado');
     const majNum = importFin._num(majTxt);
     const fatorMaj = majNum != null && majNum >= 1 && majNum <= 3 ? majNum : 1;
     const majorado = fatorMaj > 1 || importProd._sim(majTxt);
@@ -17382,6 +17472,7 @@ const ui = {
       }
       try { if (typeof meuPaciente !== 'undefined') meuPaciente._aoNavegar(modName); } catch (e) {}
       try { if (window.preTcle) preTcle.aoNavegar(modName); } catch (e) {}
+      try { if (window.fichaSrpa) fichaSrpa.aoNavegar(modName); } catch (e) {}
       document.querySelectorAll('.module').forEach(m => m.classList.remove('active'));
       const target = document.getElementById('module-' + modName);
       if (!target) { ui.navegar('dashboard'); return; }
@@ -17435,7 +17526,7 @@ const ui = {
         financeiro: 'Financeiro', agenda: 'Agenda',
         orcamento: 'Orçamentos',
         doses: 'Doses & Infusões',
-        pacientes: 'Pacientes', ajustes: 'Ajustes', meupaciente: 'Meu paciente',
+        pacientes: 'Pacientes', ajustes: 'Ajustes', meupaciente: 'Meu paciente', trabalho: 'Área de trabalho', conectado: 'Paciente conectado', contabil: 'Contábil',
         programador: 'Programador'
       };
       const bc = document.getElementById('breadcrumb-current');
@@ -17460,6 +17551,9 @@ const ui = {
         else if (modName === 'doses') { setTimeout(() => { try { doses.init(); } catch (e) { console.error('doses.init', e); } }, 60); }
         else if (modName === 'programador') { setTimeout(() => { try { programador.render(); } catch (e) { console.error('programador.render', e); } }, 60); }
         else if (modName === 'meupaciente') { setTimeout(() => { try { meuPaciente.render(); } catch (e) { console.error('meuPaciente.render', e); } }, 30); }
+        else if (modName === 'conectado') { setTimeout(() => { try { pacienteConectado.render(); } catch (e) { console.error('pacienteConectado.render', e); } }, 30); }
+        else if (modName === 'contabil') { setTimeout(() => { try { contabil.render(); } catch (e) { console.error('contabil.render', e); } }, 30); }
+        else if (modName === 'trabalho') { setTimeout(() => { try { areaTrabalho.render(); } catch (e) { console.error('areaTrabalho.render', e); } }, 30); }
       } catch (e) {
         console.error('Erro ao renderizar módulo ' + modName + ':', e);
       }
@@ -17493,6 +17587,9 @@ const ui = {
         }, 200);
       }
 
+      /* entrou PELO MENU: o módulo abre em branco (o que estava aberto fica
+         guardado na aba de rascunho) — src/ui/area-trabalho.js */
+      try { if (window.emBranco) emBranco.depoisDeNavegar(modName); } catch (e) {}
       /* Fecha sidebar mobile */
       const sb = document.getElementById('sidebar');
       const sbk = document.getElementById('sidebar-backdrop');
@@ -20492,7 +20589,9 @@ const recuperacao = {
     setSavedStatus('Protegendo alteração…');
     markClean();
     if (finalizar) { try { pdfBackup.autoAoFinalizar('recuperacao'); } catch (e) {} }
-    if (finalizar) { try { rascunhos.removerAtivo('recuperacao'); } catch (e) {} }
+    /* dentro da ficha (src/ui/ficha-srpa.js) a SRPA não tem aba própria: a aba
+       ativa do módulo SRPA é de OUTRO atendimento e não pode ser apagada */
+    if (finalizar && !opts._dentroDaFicha) { try { rascunhos.removerAtivo('recuperacao'); } catch (e) {} }
     if (finalizar) { try { fechamento.aoFinalizarFilho('recuperacao', store.getById('recuperacao', saved._id) || saved); } catch (e) {} }
     /* Gravação automática não anuncia: um aviso a cada pausa de digitação
        vira ruído e a pessoa para de ler todos os avisos, inclusive os que
@@ -22410,6 +22509,7 @@ const clinicaSync = {
     'medsys.v5.fin.regras_convenio': 'fin_regras_convenio',
     /* WhatsApp: ligado/desligado e quantas horas antes — vale para a clínica */
     'medsys.v7.whatsapp_cfg': 'whatsapp_cfg',
+    'medsys.v7.email_cfg': 'email_cfg',
     /* O IDENTIFICADOR DO GOOGLE É DA CLÍNICA, NÃO DO APARELHO.
        Ele morava só no localStorage, e por isso se perdia: a cada aparelho
        novo, e de novo no mesmo aparelho sempre que a gaveta local era limpa
@@ -24243,7 +24343,49 @@ const programador = {
       esc(r.source_module || '—') + '</td><td>' + esc(programador._legacyStatus[r.status] || r.status || '—') +
       '</td><td style="text-align:right">' + Number(r.row_count || 0) + '</td><td style="text-align:right">' +
       armazenamento._fmt(Number(r.total_bytes || 0)) + '</td></tr>').join('');
-    host.innerHTML = '<div style="max-height:250px;overflow:auto"><table class="dash-detail-table" style="margin:0"><thead><tr><th>Conta</th><th>Módulo</th><th>Estado</th><th style="text-align:right">Linhas</th><th style="text-align:right">Tamanho</th></tr></thead><tbody>' + linhas + '</tbody></table></div>';
+    /* A LISTA NÃO ZERA, E ESTÁ CERTO: a origem é preservada e as linhas só
+       mudam de estado. O que importa é o resumo por conta — migrado X de Y,
+       Z sem destino, 0 pendentes. A tabela detalhada fica recolhida. */
+    const resumo = programador.resumoLegadoPorConta(rows);
+    const cartao = c => {
+      const okTudo = c.pendentes === 0;
+      return '<div class="prog-legado-conta" data-conta="' + esc(c.id) + '" style="border:1px solid var(--border);border-left:4px solid ' + (okTudo ? '#2e7d52' : '#c77700') +
+        ';border-radius:8px;padding:7px 10px;margin:0 0 6px;font-size:.82rem">' +
+        '<b>' + esc(c.email) + '</b> <span class="prog-legado-fora" style="color:var(--text-mute)"></span><br>' +
+        (okTudo ? '✅ ' : '⏳ ') + 'Migrado <b>' + c.migrados + '</b> de <b>' + c.total + '</b>' +
+        (c.semDestino ? ' · <b>' + c.semDestino + '</b> sem destino (rascunho/configuração — não é prontuário)' : '') +
+        ' · <b>' + c.pendentes + '</b> pendente(s)' +
+        (c.revertidos ? ' · ' + c.revertidos + ' revertido(s)' : '') + '</div>';
+    };
+    host.innerHTML = '<p style="font-size:.78rem;color:var(--text-mute);margin:2px 0 8px">A lista do inventário nunca esvazia: a origem fica preservada e cada linha só muda de estado. Pendente é o que ainda precisa de ação.</p>' +
+      resumo.map(cartao).join('') +
+      '<details style="margin-top:6px"><summary style="cursor:pointer;font-size:.8rem">Ver tabela detalhada (' + rows.length + ' grupo(s))</summary>' +
+      '<div style="max-height:250px;overflow:auto;margin-top:6px"><table class="dash-detail-table" style="margin:0"><thead><tr><th>Conta</th><th>Módulo</th><th>Estado</th><th style="text-align:right">Linhas</th><th style="text-align:right">Tamanho</th></tr></thead><tbody>' + linhas + '</tbody></table></div></details>';
+    /* contas fora da declaração do dono ficam marcadas */
+    try {
+      programador._contasDeclaradas().then(decl => {
+        resumo.forEach(c => {
+          const el = host.querySelector('.prog-legado-conta[data-conta="' + (window.CSS && CSS.escape ? CSS.escape(c.id) : c.id) + '"] .prog-legado-fora');
+          if (el) el.textContent = decl.has(c.id) ? '— conta declarada (Minha Clínica de Anestesiologia)' : '— outra conta, fora da declaração';
+        });
+      }).catch(() => {});
+    } catch (e) {}
+  },
+  resumoLegadoPorConta(rows) {
+    const MIGRADO = ['validated', 'copied'], SEM_DESTINO = ['unsupported'], REVERTIDO = ['rolled_back'];
+    const contas = new Map();
+    (rows || []).forEach(r => {
+      if (!r) return;
+      const id = r.source_user_id || r.source_email || '?';
+      if (!contas.has(id)) contas.set(id, { id, email: r.source_email || r.source_user_id || '—', total: 0, migrados: 0, semDestino: 0, revertidos: 0, pendentes: 0 });
+      const c = contas.get(id), n = Number(r.row_count || 0);
+      c.total += n;
+      if (MIGRADO.includes(r.status)) c.migrados += n;
+      else if (SEM_DESTINO.includes(r.status)) c.semDestino += n;
+      else if (REVERTIDO.includes(r.status)) c.revertidos += n;
+      else c.pendentes += n;
+    });
+    return Array.from(contas.values()).sort((a, b) => (b.pendentes - a.pendentes) || String(a.email).localeCompare(String(b.email)));
   },
   async inventariarLegado() {
     if (!confirm('Inventariar a origem legada congelada?\n\nO banco calculará hashes, datas e tamanhos. Nenhum conteúdo clínico volta para a tela, nenhuma clínica será escolhida e nenhuma linha será movida ou apagada.')) return;
@@ -25586,6 +25728,7 @@ const cloudDiag = {
           '<b>Módulos:</b> ' + top(rc.porMod, 8) + '<br><b>Dias:</b> ' + top(rc.porDia, 6) +
           '<br><b>Registros diferentes:</b> ' + rc.registros + ' · <b>Motivo:</b> ' + top(rc.porMotivo, 4) +
           '<br><b>Campos que divergem:</b> ' + (top(rc.porCampo, 8) || '—') +
+          '<br><b>Por que ainda não saiu:</b> ' + (top(rc.porBloqueio || {}, 6) || '—') +
           (rc.semDiferenca ? '<br>Sem diferença real (saem sozinhos): <b>' + rc.semDiferenca + '</b>' : '') + '</div>';
       }
     } catch (e) {}
@@ -44014,6 +44157,8 @@ const anestesia = {
       linker.link('anestesia', saved._id, anestesia._linkPendente.mod, anestesia._linkPendente.id);
       anestesia._linkPendente = null;
     }
+    /* a SRPA da última seção grava (e, com a alta, finaliza) junto */
+    try { if (window.fichaSrpa) fichaSrpa.aoSalvarFicha(saved, opts); } catch (e) {}
     /* Financeiro SÓ na finalização, e perguntando antes: uma janela só, igual
        nos três módulos (ver fin.finalizacao). O lançamento não nasce mais
        calado — ele é conferido antes de virar cobrança. */
@@ -44606,6 +44751,7 @@ const anestesia = {
     ui.atualizarDocStatus('anestesia', item);
     ui.fecharBanner('banner-anestesia');
     try { adendos.renderInline('anestesia'); } catch (e) {}
+    setTimeout(() => { try { if (window.fichaSrpa) fichaSrpa.aoCarregarFicha(item); } catch (e) {} }, 150);
     markClean();
     toast('Ficha carregada'); ui.expandirTodos('anestesia');
   },
@@ -44635,6 +44781,7 @@ const anestesia = {
     toast('Campos limpos');
   },
   limparSilencioso() {
+    try { if (window.fichaSrpa) fichaSrpa.aoZerarFicha(); } catch (e) {}
     anestesia.graficoUI._contexto = 'anestesia';   /* garante o contexto da ficha */
     utils.clearForm('form-anestesia');
     /* os detalhes por técnica vivem fora do formulário: sem isto, a ficha
@@ -44884,6 +45031,17 @@ const fin = {
      pré-anestésica lançam no Financeiro. O VALOR não mora aqui: vem da
      tabela de preços configurada (ver precos.base). */
   CODIGO_CONSULTA: '1.01.01.01-2',
+  /* CONSULTA NÃO TEM MAJORAÇÃO (regra do dono, 04/12): consulta — pré-
+     anestésica, geral ou de dor — é sempre eletiva e ambulatorial. Não há
+     faixa de horário, urgência nem diferença por o plano ser apartamento. */
+  TIPOS_CONSULTA: ['consulta_pre', 'consulta_geral', 'consulta_dor'],
+  ehConsulta(f) {
+    if (!f) return false;
+    if (fin.TIPOS_CONSULTA.indexOf(String(f.tipo_atendimento || '')) >= 0) return true;
+    /* a linha do próprio atendimento de uma pré/consulta (procedimento feito
+       na consulta — bloqueio, infiltração — tem _origemLinhaId e é procedimento) */
+    return (f._origemTipo === 'pre' || f._origemTipo === 'consulta') && !f._origemLinhaId && !f.tipo_atendimento;
+  },
 
   /* Descrição oficial do código de consulta, lida da própria tabela CBHPM.
      O Financeiro passa a mostrar CÓDIGO + DESCRIÇÃO DO CÓDIGO — o que de fato
@@ -44968,9 +45126,59 @@ const fin = {
     return { corrigidos: detalhes.length, detalhes: detalhes };
   },
 
+  /* CONSULTA SEM MAJORAÇÃO — correção do que já existe (regra do dono,
+     04/12). A conciliação do extrato chegou a levar "horário 2×" e
+     "apartamento" para consultas, que nunca têm. Volta os fatores a 1:
+       • ainda não recebido: o previsto é recalculado sem os fatores;
+       • já recebido: o valor NÃO muda — só ganha a marca para conferir.
+     Varredura sem escrita quando não há nada a corrigir. */
+  repararMajoracaoDeConsulta(opts = {}) {
+    let lista;
+    try { lista = store.list('financeiro') || []; } catch (e) { return null; }
+    const num = v => { const n = parseFloat(v); return Number.isFinite(n) ? n : 0; };
+    const detalhes = [];
+    lista.forEach(f => {
+      if (!f || !fin.ehConsulta(f)) return;
+      const maj = num(f.fator_majoracao) || 1, acom = num(f.fator_acomodacao) || 1;
+      const perc = f.urgencia ? num(f.perc_urgencia) : 0;
+      if (maj <= 1 && acom <= 1 && !perc && !f.majoracao_faixa && f.acomodacao !== 'apartamento') return;
+      let quitado = false;
+      try { quitado = financeiro.ehQuitado(f.status); } catch (e) {}
+      const recebido = quitado || !!f.pago || ['recebido', 'parcial', 'finalizado'].indexOf(String(f.status || '')) >= 0 || num(f.valor_recebido) > 0;
+      const novo = Object.assign({}, f, { fator_majoracao: 1, fator_acomodacao: 1, urgencia: false, perc_urgencia: 0 });
+      delete novo.majoracao_faixa; delete novo.majoracao_motivo;
+      if (novo.acomodacao === 'apartamento') novo.acomodacao = 'ambulatorial';
+      const div = maj * acom * (1 + perc / 100);
+      /* SÓ DIVIDE O QUE FOI MULTIPLICADO AQUI. O previsto só sai dos fatores
+         quando ele é, de fato, a soma das linhas de código × os fatores (a
+         janela de cobrança do Soft). Valor que veio da PLANILHA ou que a
+         CONCILIAÇÃO só anotou é o valor real — não se divide: vai para conferir. */
+      const base = (Array.isArray(f.codigos) ? f.codigos : []).reduce((t, c) => t + num(c && c.valor_previsto), 0);
+      const veioDeFora = !!f._importProd || /concilia/i.test(String(f.majoracao_motivo || ''));
+      const calculadoAqui = !veioDeFora && base > 0 && div > 1 && Math.abs(base * div - num(f.valor_previsto)) < 0.05;
+      let nota;
+      if (!recebido && calculadoAqui) {
+        novo.valor_previsto = Number(base.toFixed(2));
+        nota = 'Consulta sem majoração/apartamento (regra 04/12): previsto ' + f.valor_previsto + ' → ' + novo.valor_previsto + '.';
+      } else {
+        novo._conferirMajoracao = true;
+        nota = 'Consulta sem majoração/apartamento (regra 04/12): fatores zerados; valor mantido — conferir.';
+      }
+      novo.observacoes = [f.observacoes, nota].filter(Boolean).join(' · ');
+      if (!opts.simular) { try { store.save('financeiro', novo); } catch (e) { return; } }
+      detalhes.push({ id: f._id, recebido, recalculado: !recebido && calculadoAqui });
+    });
+    return { corrigidos: detalhes.length, detalhes };
+  },
+
   /* Chamado na abertura e quando os registros chegam da nuvem. Avisa só
      quando de fato corrigiu — varredura silenciosa não interrompe ninguém. */
   repararEAvisar() {
+    try {
+      const m = fin.repararMajoracaoDeConsulta();
+      if (m && m.corrigidos) toast('🩺 ' + m.corrigidos + ' consulta(s) sem majoração/apartamento: fatores voltaram a 1' +
+        (m.detalhes.some(d => !d.recalculado) ? ' (as que não puderam ser recalculadas ficaram marcadas para conferir)' : ''), 'success');
+    } catch (e) {}
     let r = null;
     try { r = fin.repararLancamentosDeConsulta(); } catch (e) { return null; }
     if (!r || !r.corrigidos) return r;
@@ -45458,6 +45666,7 @@ const fin = {
       const linhas = mod === 'avulso' ? [] : fin.linhasDe(mod, doc).map(l => Object.assign({}, l));
       fin.finalizacao._ctx = { mod, docId: doc._id, cab, aoFechar, doc };
       fin.finalizacao._feriadoManual = null;
+      const consultaFz = mod === 'pre' || mod === 'consulta';
       const e = utils.escapeHTML, ea = utils.escapeAttr;
       let planos = [];
       try { planos = precos._conveniosUsados(); } catch (x) {}
@@ -45518,6 +45727,7 @@ const fin = {
           : '<div class="field col-4"><label>Data do atendimento</label><input type="date" name="fz_data" value="' + ea(cab.dataProc || utils.hojeISO()) + '" onchange="fin.finalizacao.aoTrocarHorario()"></div>') +
         '<div class="field col-2"><label>Início <small style="color:var(--text-mute);font-weight:400">— define a faixa</small></label><input type="time" name="fz_hora" value="' + ea(avulso ? '' : fin.finalizacao._horaDe(mod, doc)) + '" onchange="fin.finalizacao.aoTrocarHorario()"></div>' +
         '<div class="field col-2"><label>Fim</label><input type="time" name="fz_hora_fim" value="' + ea(avulso ? '' : fin.finalizacao._horaFimDe(mod, doc)) + '"></div>' +
+        (consultaFz ? '<div style="display:none">' : '') +
         '<div class="field col-4"><label>Urgência / emergência</label><div style="padding-top:6px"><label class="check" style="display:inline-flex"><input type="checkbox" name="fz_urgencia" onchange="fin.finalizacao._somar()"> <span>+<input type="number" name="fz_perc_urg" value="30" min="0" step="1" style="width:52px;margin:0 3px" oninput="fin.finalizacao._somar()">%</span></label></div></div>' +
         '<div class="field ' + (avulso ? 'col-4' : 'col-12') + '"><label>Acomodação <small style="color:var(--text-mute);font-weight:400">— do cadastro; ambulatorial paga como enfermaria</small></label>' +
         '<select name="fz_acomodacao" onchange="fin.finalizacao._aoTrocarAcomodacao()">' +
@@ -45527,6 +45737,7 @@ const fin = {
            acerta (tabela própria do plano, regra do convênio, acordo do dia) */
         '<span style="display:inline-flex;align-items:center;gap:4px;margin-left:8px" title="Fator da acomodação — vem calculado; pode ajustar">× <input type="number" name="fz_fator_acom" step="0.1" min="0" style="width:66px" oninput="this.dataset.manual=\'1\'; fin.finalizacao._notaAcomodacao(); fin.finalizacao._somar()"></span>' +
         '<small id="fz-acom-nota" style="display:block;color:var(--text-mute);margin-top:3px"></small></div>' +
+        (consultaFz ? '</div>' : '') +
         '<div class="field col-12" id="fz-majoracao"></div>' +
         '</div></form>' +
         '<h3 style="font-size:.86rem;color:var(--primary-darker);margin:14px 0 6px;border-top:1px solid var(--border);padding-top:12px">' +
@@ -45729,6 +45940,8 @@ const fin = {
     /* Acomodação: a da FICHA vale mais que a do cadastro (é a desta
        internação); sem nenhuma das duas, fica em branco em vez de supor. */
     _acomodacaoDe(mod, doc) {
+      /* consulta é sempre ambulatorial (regra do dono, 04/12) */
+      if (mod === 'pre' || mod === 'consulta') return 'ambulatorial';
       try {
         const daFicha = String((doc.paciente && doc.paciente.acomodacao) || doc.acomodacao || '').toLowerCase();
         if (daFicha === 'apartamento' || daFicha === 'enfermaria') return daFicha;
@@ -45796,6 +46009,11 @@ const fin = {
     },
     aoTrocarHorario() {
       const box = document.getElementById('fz-majoracao');
+      if (fin.finalizacao._ehConsulta()) {
+        if (box) box.innerHTML = '<small style="color:var(--text-mute)">🩺 Consulta: sempre eletiva e ambulatorial — sem majoração de horário, urgência ou apartamento.</small>';
+        fin.finalizacao._somar();
+        return;
+      }
       const calc = fin.finalizacao._calcMajoracao();
       if (box) {
         if (!calc) { box.innerHTML = ''; }
@@ -46101,7 +46319,12 @@ const fin = {
     /* Os fatores que valem: a majoração da Unimed (multiplicador) e a urgência
        (percentual). São coisas diferentes e se somam nesta ordem — primeiro a
        faixa de horário sobre a tabela, depois o acréscimo de urgência. */
+    _ehConsulta() {
+      const c = fin.finalizacao._ctx;
+      return !!c && (c.mod === 'pre' || c.mod === 'consulta');
+    },
     _fatores() {
+      if (fin.finalizacao._ehConsulta()) return { maj: 1, perc: 0, calc: null, acom: 1, acomodacao: '', consulta: true };
       const f = fin.finalizacao._f();
       const q = n => f && f.querySelector('[name="' + n + '"]');
       const majCk = document.querySelector('[name="fz_majorar"]');
@@ -46333,6 +46556,7 @@ const fin = {
       item.fator_majoracao = fa.maj;
       item.fator_acomodacao = fa.acom;
       if (fa.acomodacao) item.acomodacao = fa.acomodacao;
+      if (fa.consulta) { delete item.majoracao_faixa; delete item.majoracao_motivo; }
       item.urgencia = fa.perc > 0;
       item.perc_urgencia = fa.perc;
       if (fa.calc && fa.maj !== 1) {
@@ -55220,7 +55444,7 @@ const doses = {
       '<p style="font-size:7.5pt;color:#888;margin-top:8px">Valores de referência da literatura — conferir antes de administrar. Gerado por Soft Anestesia.</p></div>';
     const jan = window.open('', '_blank');
     if (!jan) { toast('Permita pop-ups para gerar o cartão', 'warn'); return; }
-    jan.document.write('<html><head><title>Cartão de doses</title><meta charset="utf-8"><style>@page{size:A5;margin:0 12mm}body{margin:0;padding:12mm 0}@media print{.pp-voltar-bar{display:none!important}}.pp-voltar-bar{position:sticky;top:0;z-index:9999;background:#1a2332;padding:10px;display:flex;gap:10px;justify-content:center}.pp-voltar-bar button{font-size:15px;padding:10px 16px;border-radius:8px;border:0;font-family:inherit}</style></head><body onload="setTimeout(function(){window.print()},250)" ><div class="pp-voltar-bar"><button type="button" style="background:#fff;color:#1a2332;font-weight:700" onclick="window.close();setTimeout(function(){if(!window.closed){history.back();}},250);">← Voltar ao SisAnestesia</button><button type="button" style="background:#2e7d52;color:#fff" onclick="window.print()">🖨️ Imprimir</button></div>' + html + '</body></html>');
+    jan.document.write('<html><head><title>Cartão de doses</title><meta charset="utf-8"><style>@page{size:A5;margin:0 12mm}body{margin:0;padding:12mm 0}@media print{.pp-voltar-bar{display:none!important}}.pp-voltar-bar{position:sticky;top:0;z-index:9999;background:#1a2332;padding:10px;display:flex;gap:10px;justify-content:center}.pp-voltar-bar button{font-size:15px;padding:10px 16px;border-radius:8px;border:0;font-family:inherit}</style></head><body onload="setTimeout(function(){window.print()},250)" ><div class="pp-voltar-bar"><button type="button" style="background:#fff;color:#1a2332;font-weight:700" onclick="window.close();setTimeout(function(){if(!window.closed){history.back();}},250);">← Voltar ao Soft</button><button type="button" style="background:#2e7d52;color:#fff" onclick="window.print()">🖨️ Imprimir</button></div>' + html + '</body></html>');
     jan.document.close();
   }
 };
@@ -55974,7 +56198,7 @@ const orcamento = {
       '.hon{font-weight:bold;font-size:11.5pt;}.hon b{color:#155a3c;}.obs{color:#444;font-size:9.5pt;}ul{margin:4px 0 8px 0;}' +
       '.assin{margin-top:18px;}.rodape{color:#555;font-size:9pt;}' +
       '@media print{.pp-voltar-bar{display:none!important}}.pp-voltar-bar{position:sticky;top:0;z-index:9999;background:#1a2332;padding:10px;display:flex;gap:10px;justify-content:center}.pp-voltar-bar button{font-size:15px;padding:10px 16px;border-radius:8px;border:0;font-family:inherit}</style></head><body>' +
-      '<div class="pp-voltar-bar"><button type="button" style="background:#fff;color:#1a2332;font-weight:700" onclick="window.close();setTimeout(function(){if(!window.closed){history.back();}},250);">← Voltar ao SisAnestesia</button><button type="button" style="background:#2e7d52;color:#fff" onclick="window.print()">🖨️ Imprimir</button></div>' +
+      '<div class="pp-voltar-bar"><button type="button" style="background:#fff;color:#1a2332;font-weight:700" onclick="window.close();setTimeout(function(){if(!window.closed){history.back();}},250);">← Voltar ao Soft</button><button type="button" style="background:#2e7d52;color:#fff" onclick="window.print()">🖨️ Imprimir</button></div>' +
       (logoUsuario.daClinica()
         ? '<img src="' + logoUsuario.daClinica() + '" alt="" style="max-height:72px;max-width:360px;object-fit:contain;display:block;margin:0 0 6px">'
         : '') +
@@ -56804,6 +57028,9 @@ const agenda = {
 <script src="src/finance/extrato-conciliacao.js"></script>
 <script src="src/ui/meu-paciente.js"></script>
 <script src="src/ui/pre-tcle.js"></script>
+<script src="src/ui/ficha-srpa.js"></script>
+<script src="src/ui/area-trabalho.js"></script>
+<script src="src/ui/conectado-contabil.js"></script>
 <script src="src/ui/uso-botoes.js"></script>
 <script src="src/integrations/whatsapp.js"></script>
 <script src="src/ui/global-command-search.js"></script>

@@ -457,13 +457,22 @@ const extratoConc = {
     } catch (e) {}
     return null;
   },
+  /* consulta (código 1.01.01.01-2 ou lançamento de consulta): sempre eletiva
+     e ambulatorial — regra do dono, 04/12 */
+  _ehConsulta(l) {
+    if (!l) return false;
+    if (String(l.codigo || '').replace(/\D/g, '') === '10101012') return true;
+    try { const f = l._finId && store.getById('financeiro', l._finId); if (f && fin.ehConsulta(f)) return true; } catch (e) {}
+    return false;
+  },
   opcoes(l, ref) {
     const T = Number(l.pago) || 0;
-    const ehUni = /unimed/i.test(l.convenio || '');
+    const ehCons = extratoConc._ehConsulta(l);
+    const ehUni = !ehCons && /unimed/i.test(l.convenio || '');
     let calc = null;
     try { if (ehUni) calc = fin.majoracao.calcular(l.data, l.hora); } catch (e) {}
-    const acoms = [[1, 'enfermaria'], [2, 'apartamento']];
-    const hors = ehUni
+    const acoms = ehCons ? [[1, 'consulta ambulatorial']] : [[1, 'enfermaria'], [2, 'apartamento']];
+    const hors = ehCons ? [[1, 'eletiva']] : ehUni
       ? [[1, 'horário 1×'], [2, 'horário 2×'], [3, 'horário 3×']]
       : [[1, 'horário normal'], [1.3, 'urgência +30%']];
     let vias;
@@ -624,7 +633,8 @@ const extratoConc = {
       const levar = document.querySelector('.duv-levar[data-i="' + i + '"]');
       if (levar && levar.checked && d.linha._finId && (op.acom > 1 || op.hor > 1)) {
         const f = store.getById('financeiro', d.linha._finId);
-        if (f) {
+        /* consulta nunca recebe majoração nem apartamento */
+        if (f && !fin.ehConsulta(f)) {
           if (op.acom > 1) { f.acomodacao = 'apartamento'; f.fator_acomodacao = op.acom; }
           if (op.hor > 1) { f.fator_majoracao = op.hor; f.majoracao_faixa = op.hor + '×'; f.majoracao_motivo = 'confirmado na conciliação do extrato'; }
           const salvo = store.save('financeiro', f);

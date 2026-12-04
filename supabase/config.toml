@@ -427,3 +427,8 @@ verify_jwt = false
 # sessão e a clínica dentro da função.
 [functions.whatsapp]
 verify_jwt = false
+
+# E-mail (Resend): confirmação e lembrete de consulta. A função confere a
+# sessão e a clínica dentro dela; a porta também exige JWT.
+[functions.email]
+verify_jwt = true
