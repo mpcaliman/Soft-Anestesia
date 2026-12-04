@@ -61,7 +61,7 @@ No app da Meta → **WhatsApp → Configuração → Webhook → Editar**:
 - Assine o campo **messages**.
 
 ## 8. Ligar no Soft
-**Ajustes → Bloqueio de tela / segurança → 📲 WhatsApp**: clique em
+**Paciente conectado** (menu ou ícone na Área de trabalho) → **📲 WhatsApp**: clique em
 **🔎 Testar ligação** (deve aparecer "✅ WhatsApp pronto"). Para envio
 automático, marque **Enviar automaticamente** e escolha quantas horas antes.
 O celular usado é o do **cadastro do paciente**.

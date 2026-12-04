@@ -5670,9 +5670,12 @@ await test('Ficha: ações do topo viram um menu recolhível e Salvar/Finalizar 
     /* cabeçalho existe nos quatro módulos pedidos */
     out.cabecalhos = mods.every(m => !!document.getElementById('acoes-cab-' + m));
     /* a barra de botões e as abas de rascunho foram para dentro dele */
+    /* barra enxuta (pacote 04/12): os essenciais ficam sempre à vista, o
+       resto mora no ☰ — o cabeçalho recolhível sai de cena nesses módulos */
     out.recolheu = mods.every(m => {
       const caixa = document.getElementById('acoes-caixa-' + m);
-      return caixa && caixa.querySelector('.action-bar') && caixa.style.display === 'none';
+      return caixa && caixa.querySelector('.action-bar') && caixa.style.display !== 'none' &&
+        document.getElementById('acoes-cab-' + m).style.display === 'none';
     });
     /* "Reaproveitar" segue o mesmo estado — é ação, não preenchimento */
     const tb = document.querySelector('#form-pre .form-toolbar');
@@ -5684,7 +5687,7 @@ await test('Ficha: ações do topo viram um menu recolhível e Salvar/Finalizar 
       && JSON.parse(localStorage.getItem(acoesUI.KEY)).pre === true
       && (!tb || tb.style.display !== 'none');
     acoesUI.alternar('pre');
-    out.fecha = document.getElementById('acoes-caixa-pre').style.display === 'none';
+    out.fecha = !tb || tb.style.display === 'none';
 
     /* Salvar e Finalizar no FIM da página, dentro do formulário */
     out.rodapes = mods.every(m => {
@@ -5714,7 +5717,7 @@ await test('Ficha: ações do topo viram um menu recolhível e Salvar/Finalizar 
     return out;
   });
   assert(r.cabecalhos, 'os quatro módulos deveriam ganhar o cabeçalho de ações');
-  assert(r.recolheu, 'a barra de botões deveria ficar dentro dele, recolhida por padrão');
+  assert(r.recolheu, 'a barra enxuta deveria ficar dentro dele e sempre à vista (o cabeçalho recolhível some)');
   assert(r.reaproveitarJunto, 'o bloco Reaproveitar deveria seguir o mesmo estado');
   assert(r.abre && r.fecha, 'abrir/fechar deveria funcionar e ser lembrado');
   assert(r.rodapes, 'Salvar e Finalizar deveriam existir no fim de cada ficha');
@@ -6553,6 +6556,8 @@ await test('Dashboard da auxiliar avisa, no topo, o que foi devolvido e o que fa
   const r = await page.evaluate(() => {
     const out = {};
     store.setList('pre', []); store.setList('anestesia', []);
+    /* o sistema abre pela Área de trabalho (04/12): o teste vai ao Dashboard */
+    ui.navegar('dashboard');
     const aux = { id: 's1', nome: 'Sec', perfil: 'secretaria', role: 'auxiliar' };
     auth.usuarioAtual = () => aux;
 
@@ -16796,7 +16801,7 @@ await test('Unimed: majoração por horário — faixa calculada, aviso sempre �
   const r = await page.evaluate(async () => {
     const out = {};
     try { modal.close(); } catch (e) {}
-    ['pre', 'financeiro', 'pacientes'].forEach(m => store.setList(m, []));
+    ['pre', 'anestesia', 'financeiro', 'pacientes'].forEach(m => store.setList(m, []));
     const M = fin.majoracao;
     /* 2026: 15/06 segunda, 20/06 sábado, 21/06 domingo */
     const seg = '2026-06-15', sab = '2026-06-20', dom = '2026-06-21';
@@ -16836,8 +16841,17 @@ await test('Unimed: majoração por horário — faixa calculada, aviso sempre �
       && !M.ehUnimed('Bradesco Saúde') && !M.ehUnimed('Particular');
 
     /* 5) na janela de finalização: o aviso aparece e a aplicação é opcional */
-    const p1 = store.save('pre', { nome: 'NOTURNO', data: seg, convenio: 'Unimed', _finalizado: true });
-    fin.finalizacao.abrir('pre', p1);
+    /* consulta nunca tem majoração (regra do dono, 04/12): a janela de uma
+       pré só avisa; a faixa de horário vale para a ficha de anestesia */
+    const pc = store.save('pre', { nome: 'CONSULTA NOTURNA', data: seg, convenio: 'Unimed', _finalizado: true });
+    fin.finalizacao.abrir('pre', pc);
+    await new Promise(res => setTimeout(res, 350));
+    out.consultaSemMajoracao = /sempre eletiva e ambulatorial/.test(document.getElementById('fz-majoracao').innerHTML) && !document.querySelector('[name="fz_majorar"]');
+    fin.finalizacao.cancelar();
+    await new Promise(res => setTimeout(res, 150));
+    const p1 = store.save('anestesia', { paciente: { nome: 'NOTURNO', convenio: 'Unimed' }, data_anestesia: seg,
+      procedimento: { data: seg, descricao: 'Artroplastia', codigo: '3.07.15.05-0' }, _finalizado: true });
+    fin.finalizacao.abrir('anestesia', p1);
     await new Promise(res => setTimeout(res, 350));
     const f = document.getElementById('form-fin-final');
     f.querySelector('[name="fz_hora"]').value = '23:00';
@@ -16879,8 +16893,9 @@ await test('Unimed: majoração por horário — faixa calculada, aviso sempre �
       && l.hora_proc === '23:00';
 
     /* 8) plano que não é Unimed não recebe o aviso */
-    const p2 = store.save('pre', { nome: 'OUTRO PLANO', data: seg, convenio: 'Bradesco Saúde', _finalizado: true });
-    fin.finalizacao.abrir('pre', p2);
+    const p2 = store.save('anestesia', { paciente: { nome: 'OUTRO PLANO', convenio: 'Bradesco Saúde' }, data_anestesia: seg,
+      procedimento: { data: seg, descricao: 'Artroplastia', codigo: '3.07.15.05-0' }, _finalizado: true });
+    fin.finalizacao.abrir('anestesia', p2);
     await new Promise(res => setTimeout(res, 350));
     out.semUnimedSemAviso = document.getElementById('fz-majoracao').innerHTML.trim() === '';
     fin.finalizacao.cancelar();
@@ -16896,6 +16911,7 @@ await test('Unimed: majoração por horário — faixa calculada, aviso sempre �
   assert(r.feriadoManual, 'feriado municipal, que o sistema não tem como saber, é marcado à mão');
   assert(r.semHoraNaoInventa, 'sem horário informado não inventa faixa');
   assert(r.soUnimed, 'a regra vale só para a Unimed');
+  assert(r.consultaSemMajoracao, 'consulta (pré) nunca oferece majoração');
   assert(r.mostraARegra, 'a janela mostra a regra inteira e a faixa deste atendimento');
   assert(r.ofereceAplicar && r.totalMajorado, 'e oferece aplicar o multiplicador sobre o previsto');
   assert(r.desmarcarVolta, 'desmarcar volta ao valor de tabela — é opção, não imposição');
@@ -26018,15 +26034,22 @@ await test('Barra de opções também no fim da página: espelha a de cima e aci
     pre.salvar = () => { chamou++; };
     try { salvar.click(); } finally { pre.salvar = orig; }
     out.aciona = chamou === 1;
-    /* botão novo no topo aparece embaixo */
-    const topo = document.querySelector('#module-pre > .action-bar');
+    /* botão novo no topo aparece embaixo (módulo sem barra enxuta) */
+    const topo = document.querySelector('#module-documentos > .action-bar');
+    const fimDoc = document.querySelector('#module-documentos > .action-bar-fim');
     const x = document.createElement('button'); x.className = 'btn'; x.textContent = 'Teste espelho'; topo.appendChild(x);
     await new Promise(res => setTimeout(res, 100));
-    out.espelha = Array.from(fim.querySelectorAll('button')).some(b => b.textContent === 'Teste espelho');
+    out.espelha = !!fimDoc && Array.from(fimDoc.querySelectorAll('button')).some(b => b.textContent === 'Teste espelho');
     x.remove();
+    /* na barra enxuta (pré), o botão novo vai para o ☰ e embaixo fica o espelho enxuto */
+    const topoPre = document.querySelector('#module-pre .action-bar');
+    const y = document.createElement('button'); y.className = 'btn'; y.textContent = 'Teste menu'; topoPre.appendChild(y);
+    await new Promise(res => setTimeout(res, 150));
+    out.vaiProMenu = topoPre.querySelector('.be-mais').contains(y) && !Array.from(fim.querySelectorAll('button')).some(b => b.textContent === 'Teste menu');
+    y.remove();
     return out;
   });
-  assert(r.nosModulos && r.semNoDashboard && r.ultimo && r.semExpandir && r.semIds && r.aciona && r.espelha, 'barra no fim: ' + JSON.stringify(r));
+  assert(r.nosModulos && r.semNoDashboard && r.ultimo && r.semExpandir && r.semIds && r.aciona && r.espelha && r.vaiProMenu, 'barra no fim: ' + JSON.stringify(r));
   await page.close();
 });
 
@@ -27382,6 +27405,395 @@ await test('Conciliação completa a data do procedimento pelo extrato; relatór
   });
   assert(r.casouPelaSenha && r.naoCasouSoNome && r.dataDoExtrato && r.semDataContinua, 'data pelo extrato: ' + JSON.stringify(r));
   assert(r.periodo && r.listaSemData && r.menu && r.limpou, 'relatório com período: ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Consulta sem majoração: janela de cobrança, conciliação, planilha e correção dos dados existentes', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    out.ehConsulta = fin.ehConsulta({ tipo_atendimento: 'consulta_dor' }) && fin.ehConsulta({ tipo_atendimento: 'consulta_pre' }) &&
+      !fin.ehConsulta({ tipo_atendimento: 'procedimento' }) && !fin.ehConsulta({ _origemTipo: 'pre', _origemLinhaId: 'x' });
+    /* janela de cobrança de uma pré: fatores sempre 1 */
+    fin.finalizacao._ctx = { mod: 'pre' };
+    const fa = fin.finalizacao._fatores();
+    out.janela = fa.maj === 1 && fa.acom === 1 && fa.perc === 0 && fa.consulta === true;
+    out.ambulatorial = fin.finalizacao._acomodacaoDe('consulta', {}) === 'ambulatorial';
+    fin.finalizacao._ctx = null;
+    /* conciliação: consulta não oferece apartamento nem horário */
+    const op = extratoConc.opcoes({ pago: 200, codigo: '1.01.01.01-2', convenio: 'Unimed', data: '2026-12-02', hora: '23:09' }, null);
+    out.conciliacao = op.ops.every(o => o.acom === 1 && o.hor === 1);
+    /* dados existentes */
+    store.setList('financeiro', []);
+    const a = store.save('financeiro', { paciente: 'Consulta Aberta Teste', tipo_atendimento: 'consulta_pre', fator_majoracao: 2, majoracao_faixa: '2×', valor_previsto: 400, status: 'pendente', codigos: [{ codigo: '1.01.01.01-2', valor_previsto: 200 }] });
+    const b = store.save('financeiro', { paciente: 'Consulta Paga Teste', tipo_atendimento: 'consulta_geral', fator_acomodacao: 2, acomodacao: 'apartamento', valor_previsto: 400, valor_recebido: 400, status: 'recebido' });
+    const c = store.save('financeiro', { paciente: 'Cirurgia Teste', tipo_atendimento: 'procedimento', fator_majoracao: 2, valor_previsto: 900 });
+    const d = store.save('financeiro', { paciente: 'Consulta Planilha Teste', tipo_atendimento: 'consulta_pre', _importProd: true, fator_majoracao: 2, valor_previsto: 200, status: 'pendente' });
+    const rr = fin.repararMajoracaoDeConsulta();
+    const A = store.getById('financeiro', a._id), B = store.getById('financeiro', b._id), C = store.getById('financeiro', c._id), D = store.getById('financeiro', d._id);
+    out.corrigiu = rr.corrigidos === 3;
+    out.abertoRecalculado = A.fator_majoracao === 1 && A.valor_previsto === 200 && !A.majoracao_faixa;
+    out.pagoSoMarcado = B.fator_acomodacao === 1 && B.valor_previsto === 400 && B._conferirMajoracao === true && B.acomodacao === 'ambulatorial';
+    out.planilhaNaoDivide = D.fator_majoracao === 1 && D.valor_previsto === 200 && D._conferirMajoracao === true && /conferir/.test(D.observacoes || '');
+    out.cirurgiaIntacta = C.fator_majoracao === 2 && C.valor_previsto === 900;
+    out.idempotente = fin.repararMajoracaoDeConsulta().corrigidos === 0;
+    store.setList('financeiro', []);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Conflitos que travavam: lançamento de consulta fica sem majoração; pré finalizada não retifica assinatura; Diagnóstico diz o motivo', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const orig = cloudRel.resolverConflito;
+    const decisoes = [];
+    cloudRel.resolverConflito = (id, lado, meta) => { decisoes.push({ id, lado, meta }); return true; };
+    try {
+      store.setList('financeiro', []);
+      /* consulta: vale a ÚLTIMA edição (aqui, mais nova, recebida) — nada se
+         descarta; a correção normaliza os fatores do vencedor */
+      const loc = store.save('financeiro', { paciente: 'Conflito Consulta Teste', tipo_atendimento: 'consulta_pre', fator_majoracao: 2, majoracao_faixa: '2×', valor_previsto: 400, status: 'recebido', valor_recebido: 400, _updatedAt: '2026-12-03T10:00:00Z' });
+      const nuv = Object.assign({}, loc, { fator_majoracao: 1, valor_previsto: 200, status: 'pendente', valor_recebido: '', _relVersion: 3, _relUpdatedAt: '2026-12-01T10:00:00Z' });
+      delete nuv.majoracao_faixa;
+      const sp = persistenciaCloudFirst.salvar; persistenciaCloudFirst.salvar = async () => ({ ok: true, row: { version: 4 } });
+      const svn = cloudRel._versaoNaNuvem; cloudRel._versaoNaNuvem = async () => 3;
+      const scv = cloudRel._contextoValido; cloudRel._contextoValido = () => true;
+      const okF = await cloudRel._decidirPelaUltima({ clientId: 'c1', mod: 'financeiro', proposed: Object.assign({}, loc), canonical: nuv, metadata: { cloudUpdatedAt: '2026-12-01T10:00:00Z' } }, cloudRel._capturarContexto() || {});
+      persistenciaCloudFirst.salvar = sp; cloudRel._versaoNaNuvem = svn; cloudRel._contextoValido = scv;
+      fin.repararMajoracaoDeConsulta();
+      const fF = store.getById('financeiro', loc._id);
+      out.financeiro = okF === true && decisoes[0] && decisoes[0].lado === 'local' && fF.status === 'recebido' && Number(fF.fator_majoracao) === 1 && fF._conferirMajoracao === true;
+      /* pré finalizada na nuvem, diferença só na assinatura: fica a da nuvem, sem retificação */
+      store.setList('pre', []);
+      const p = store.save('pre', { nome: 'Pre Assinada Teste', conclusao: 'Liberado', _finalizado: true });
+      const nuvem = Object.assign({}, p, { crm: '1234', anestesiologista: 'Dra. Nuvem', data_assinatura: '2026-12-01', _finalizado: true, _relUpdatedAt: '2026-12-01T10:00:00Z' });
+      const local = Object.assign({}, p, { crm: '9999', anestesiologista: 'Dr. Aqui', data_assinatura: '2026-12-02', _updatedAt: '2026-12-03T10:00:00Z' });
+      let corrigiu = false; const sc = adendos.salvarComoCorrecao; adendos.salvarComoCorrecao = () => { corrigiu = true; return true; };
+      const ok = await cloudRel._decidirPelaUltima({ clientId: 'c2', mod: 'pre', proposed: local, canonical: nuvem, metadata: {} }, cloudRel._capturarContexto() || {});
+      adendos.salvarComoCorrecao = sc;
+      out.pre = ok === true && !corrigiu && decisoes[1] && decisoes[1].lado === 'remote' && store.getById('pre', p._id).crm === '1234';
+      /* motivo de não decidir */
+      cloudRel._motivoNaoDecidido({ clientId: 'c3' }, 'exclusao_mais_nova');
+      const lst = cloudRel._conflitosLer ? cloudRel._conflitosLer() : [];
+      out.temCampo = typeof cloudRel.resumoConflitos().porBloqueio === 'object' && /apagar nunca/.test(cloudRel.MOTIVOS_NAO_DECIDIDO.exclusao_mais_nova);
+      out.assinaturaDetectada = cloudRel._campoDeAssinatura('data_assinatura2') && cloudRel._campoDeAssinatura('crm') && !cloudRel._campoDeAssinatura('conclusao');
+    } finally {
+      cloudRel.resolverConflito = orig;
+      store.setList('financeiro', []); store.setList('pre', []);
+    }
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Impressão no app do iPhone: imprime na própria página, PDF/Compartilhar, "Voltar ao Soft" e sem "Rascunho" na via do paciente', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    store.setList('documentos', []);
+    ui.navegar('documentos'); await new Promise(res => setTimeout(res, 200));
+    const f = document.getElementById('form-documentos');
+    const nome = f.querySelector('[name="nome"]') || f.querySelector('[name="paciente"]');
+    if (nome) nome.value = 'Atestado Sintetico Teste';
+    printPreview.abrir(); await new Promise(res => setTimeout(res, 250));
+    out.botaoPdf = !!document.getElementById('ppt-share-btn');
+    const ppp = document.getElementById('ppp');
+    out.rascunhoSoNaTela = !/Rascunho/.test(printPreview._htmlDaFolha(ppp));
+    /* modo app: nada de janela nova */
+    const wo = window.open; let abriu = false; window.open = () => { abriu = true; return null; };
+    const mo = printPreview.modoApp; printPreview.modoApp = () => true;
+    const wp = window.print; window.print = () => {};
+    printPreview.imprimir(); await new Promise(res => setTimeout(res, 250));
+    out.semPopup = !abriu && document.body.classList.contains('printing-preview');
+    window.dispatchEvent(new Event('afterprint'));
+    window.open = wo; printPreview.modoApp = mo; window.print = wp;
+    out.limpou = !document.body.classList.contains('printing-preview');
+    try { printPreview.fechar(); } catch (e) {}
+    return out;
+  });
+  const fonte = (await import('node:fs')).readFileSync(new URL('../src/print/print-preview.js', import.meta.url), 'utf8');
+  assert(/Voltar ao Soft/.test(fonte) && !/SisAnestesia/.test(fonte), 'barra de voltar renomeada');
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Migração do legado: resumo por conta (migrado X de Y, sem destino, pendentes)', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(() => {
+    const rows = [
+      { source_user_id: 'u1', source_email: 'conta1@exemplo.test', source_module: 'pre', status: 'validated', row_count: 10 },
+      { source_user_id: 'u1', source_email: 'conta1@exemplo.test', source_module: 'rascunho', status: 'unsupported', row_count: 3 },
+      { source_user_id: 'u2', source_email: 'conta2@exemplo.test', source_module: 'pre', status: 'quarantined', row_count: 4 }
+    ];
+    const res = programador.resumoLegadoPorConta(rows);
+    const c1 = res.find(c => c.id === 'u1'), c2 = res.find(c => c.id === 'u2');
+    return { c1: c1.total === 13 && c1.migrados === 10 && c1.semDestino === 3 && c1.pendentes === 0,
+      c2: c2.pendentes === 4, ordem: res[0].id === 'u2' };
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Barra enxuta, Ajustes com Salvar e módulo aberto pelo menu em branco', async () => {
+  const page = await novaPagina();
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const r = await page.evaluate(async () => {
+    const out = {};
+    window.confirm = () => true;
+    ui.navegar('pre'); await new Promise(res => setTimeout(res, 300));
+    const bar = document.querySelector('#module-pre .action-bar');
+    const vis = Array.from(bar.children).filter(el => !el.classList.contains('be-mais') && el.offsetParent !== null);
+    const papeis = vis.map(el => barraEnxuta.papel(el, 'pre'));
+    out.ordem = JSON.stringify(papeis) === JSON.stringify(['novo', 'salvar', 'finalizar', 'limpar', 'imprimir', 'expandir', 'menu']);
+    out.barraVisivel = bar.offsetParent !== null;
+    const itens = barraEnxuta._itensDoMenu('pre').map(b => b.textContent);
+    out.menuTemResto = itens.some(t => /Exportar/.test(t)) && itens.some(t => /Salvar como novo/.test(t));
+    barraEnxuta.abrirMenu('pre');
+    out.menuAbre = !!document.querySelector('#modal [data-be-acao="apagar"]');
+    modal.close();
+    out.fimEspelha = !!document.querySelector('#module-pre .action-bar-fim') &&
+      document.querySelectorAll('#module-pre .action-bar-fim button').length <= 7;
+    /* apagar: rascunho vai para a lixeira; finalizado não */
+    store.setList('pre', []);
+    pre._zerar();
+    const fp = document.getElementById('form-pre');
+    fp.querySelector('[name="nome"]').value = 'Apagar Sintetico Teste';
+    pre.salvar({ _dupOk: true });
+    const id1 = fp.querySelector('[name="_id"]').value;
+    out.apagaRascunho = barraEnxuta.apagar('pre') === true && !store.getById('pre', id1);
+    const fin1 = store.save('pre', { nome: 'Final Sintetico Teste', _finalizado: true });
+    pre.carregar(fin1); await new Promise(res => setTimeout(res, 200));
+    out.naoApagaFinalizado = barraEnxuta.apagar('pre') === false && !!store.getById('pre', fin1._id);
+    modal.close();
+    /* entrar pelo menu: em branco, e o que estava aberto fica na aba */
+    pre._zerar();
+    fp.querySelector('[name="nome"]').value = 'Aba Guardada Teste'; markDirty();
+    rascunhos.salvarAtual('pre');
+    ui.navegar('dashboard'); await new Promise(res => setTimeout(res, 150));
+    emBranco.marcarPedido('pre');
+    ui.navegar('pre'); await new Promise(res => setTimeout(res, 300));
+    out.emBranco = !fp.querySelector('[name="nome"]').value;
+    out.abaGuardada = rascunhos.list('pre').some(x => /Aba Guardada Teste/.test(x.label || '') || (x.dados && x.dados.nome === 'Aba Guardada Teste'));
+    /* sem pedido do menu (aberto por um registro), não zera */
+    fp.querySelector('[name="nome"]').value = 'Nao Zera Teste';
+    ui.navegar('dashboard'); await new Promise(res => setTimeout(res, 150));
+    ui.navegar('pre'); await new Promise(res => setTimeout(res, 300));
+    out.semPedidoMantem = fp.querySelector('[name="nome"]').value === 'Nao Zera Teste';
+    /* Ajustes: Salvar com confirmação */
+    ui.navegar('ajustes'); await new Promise(res => setTimeout(res, 300));
+    const btn = document.getElementById('ajustes-salvar-btn');
+    out.botaoAjustes = !!btn;
+    const sel = document.getElementById('seg-timeout');
+    if (sel) sel.dispatchEvent(new Event('change', { bubbles: true }));
+    out.marcaSujo = ajustesSalvar.sujo() === true && /não salvas/.test(document.getElementById('ajustes-salvar-estado').textContent);
+    await ajustesSalvar.salvar();
+    out.salvo = ajustesSalvar.sujo() === false && /Salvo às/.test(document.getElementById('ajustes-salvar-estado').textContent);
+    store.setList('pre', []);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Área de trabalho: Novo (pré, consulta, dor, ficha, SRPA) em abas e a faixa de abas abertas', async () => {
+  const page = await novaPagina();
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const r = await page.evaluate(async () => {
+    const out = {};
+    window.confirm = () => true;
+    out.menu = !!document.querySelector('.nav-item[data-module="trabalho"]');
+    ui.navegar('trabalho'); await new Promise(res => setTimeout(res, 200));
+    out.ativo = document.getElementById('module-trabalho').classList.contains('active');
+    out.cinco = document.querySelectorAll('#at-pagina [data-at-novo]').length === 5;
+    out.novoRet = areaTrabalho.novo('dor'); await new Promise(res => setTimeout(res, 300));
+    out.dor = state.currentModule === 'consulta' && document.querySelector('#form-consulta [name="tipo_atendimento"]').value === 'consulta_dor';
+    document.querySelector('#form-consulta [name="nome"]').value = 'Aba Dor Teste';
+    rascunhos.salvarAtual('consulta');
+    ui.navegar('trabalho'); await new Promise(res => setTimeout(res, 200));
+    out.faixa = /Aba Dor Teste/.test(document.querySelector('#at-pagina .at-abas').textContent);
+    const aba = areaTrabalho.abas().find(a => a.nome === 'Aba Dor Teste');
+    if (!aba) { out.achouAba = false; return out; }
+    areaTrabalho.irPara(aba.mod, aba.id); await new Promise(res => setTimeout(res, 200));
+    out.volta = state.currentModule === 'consulta' && document.querySelector('#form-consulta [name="nome"]').value === 'Aba Dor Teste';
+    areaTrabalho.novo('pre'); await new Promise(res => setTimeout(res, 300));
+    out.novaAbaEmBranco = state.currentModule === 'pre' && !document.querySelector('#form-pre [name="nome"]').value;
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('SRPA como última seção da ficha: mesma SRPA, em andamento sem alta, finaliza junto com a alta, volta ao módulo SRPA', async () => {
+  const page = await novaPagina();
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const r = await page.evaluate(async () => {
+    const out = {};
+    window.confirm = () => true;
+    const s = { deve: fin.finalizacao.deveAbrir, fech: fechamento.abrir };
+    fin.finalizacao.deveAbrir = () => false; fechamento.abrir = () => {};
+    try {
+      store.setList('anestesia', []); store.setList('recuperacao', []);
+      ui.navegar('anestesia'); await new Promise(res => setTimeout(res, 300));
+      anestesia.limparSilencioso();
+      const fa = document.getElementById('form-anestesia');
+      fa.querySelector('[name="paciente_nome"]').value = 'Srpa Sintetica Teste';
+      fa.querySelector('[name="data_anestesia"]').value = utils.hojeISO();
+      out.fechadaAntes = fichaSrpa.ativo() === false;
+      fichaSrpa.abrir({ silencioso: true });
+      const fr = document.getElementById('form-recuperacao');
+      out.mesmoFormulario = document.getElementById('ficha-srpa-host').contains(fr);
+      out.preenchida = fr.querySelector('[name="nome"]').value === 'Srpa Sintetica Teste';
+      if (!fr.querySelector('[name="data"]').value) fr.querySelector('[name="data"]').value = utils.hojeISO();
+      /* sem alta: grava e liga, não finaliza */
+      fr.querySelector('[name="alta"]').value = '';
+      anestesia.salvar({ finalizar: true, _dupOk: true, _herdOk: true });
+      await new Promise(res => setTimeout(res, 250));
+      let srs = store.list('recuperacao');
+      const ficha = store.list('anestesia')[0];
+      out.emAndamento = srs.length === 1 && !srs[0]._finalizado && ficha._links && ficha._links.recuperacao_id === srs[0]._id;
+      /* nova ficha, alta preenchida: finaliza as duas juntas */
+      anestesia.limparSilencioso();
+      fa.querySelector('[name="paciente_nome"]').value = 'Alta Sintetica Teste';
+      fa.querySelector('[name="data_anestesia"]').value = utils.hojeISO();
+      fichaSrpa.abrir({ silencioso: true });
+      const fr2 = document.getElementById('form-recuperacao');
+      if (!fr2.querySelector('[name="data"]').value) fr2.querySelector('[name="data"]').value = utils.hojeISO();
+      fr2.querySelector('[name="alta"]').value = '10:30';
+      anestesia.salvar({ finalizar: true, _dupOk: true, _herdOk: true });
+      await new Promise(res => setTimeout(res, 250));
+      const s2 = store.list('recuperacao').find(x => /Alta Sintetica/.test(x.nome || ''));
+      out.finalizaJunto = !!s2 && s2._finalizado === true;
+      /* volta ao módulo SRPA */
+      ui.navegar('recuperacao'); await new Promise(res => setTimeout(res, 250));
+      out.volta = document.getElementById('module-recuperacao').contains(document.getElementById('form-recuperacao'));
+      out.desligou = fichaSrpa.ativo() === false;
+    } finally {
+      fin.finalizacao.deveAbrir = s.deve; fechamento.abrir = s.fech;
+      try { fichaSrpa.fechar(); } catch (e) {}
+      store.setList('anestesia', []); store.setList('recuperacao', []);
+    }
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Abre pela Área de trabalho (ícones de Ajustes, Paciente conectado e Contábil); Paciente conectado com WhatsApp e e-mail; Contábil com nota, totais e planilha', async () => {
+  const page = await novaPagina();
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const r = await page.evaluate(async () => {
+    const out = {};
+    window.confirm = () => true;
+    out.comecaNaArea = state.currentModule === 'trabalho' || location.hash === '#trabalho';
+    ui.navegar('trabalho'); await new Promise(res => setTimeout(res, 200));
+    const atalhos = Array.from(document.querySelectorAll('#at-pagina [data-at-ir-mod]')).map(b => b.dataset.atIrMod);
+    out.atalhos = ['conectado', 'contabil', 'ajustes'].every(m => atalhos.indexOf(m) >= 0);
+    out.menu = ['conectado', 'contabil'].every(m => !!document.querySelector('.nav-item[data-module="' + m + '"]'));
+    /* Paciente conectado */
+    const hoje = utils.hojeISO();
+    store.setList('pacientes', []); store.setList('agenda', []);
+    store.save('pacientes', { nome: 'Conectado Sintetico Teste', celular: '(73) 99999-0000', email: 'conectado@exemplo.test' });
+    const ag = store.save('agenda', { data: hoje, hora: '23:50', paciente: 'Conectado Sintetico Teste', status: 'agendado' });
+    ui.navegar('conectado'); await new Promise(res => setTimeout(res, 200));
+    out.waNoModulo = document.getElementById('module-conectado').contains(document.getElementById('wa-ajustes')) && !!document.getElementById('em-ajustes');
+    out.botoes = !!document.querySelector('[data-cx-wa="' + ag._id + '"]') && !!document.querySelector('[data-cx-em="' + ag._id + '"]');
+    out.emailDoCadastro = emailConf.emailDe(ag) === 'conectado@exemplo.test';
+    emailConf.salvarCfg({ ativo: true, horasAntes: 48 });
+    out.lembrete = emailConf.pendentesAutomaticos().some(x => x._id === ag._id);
+    emailConf.salvarCfg({ ativo: false });
+    out.sincroniza = !!clinicaSync.CHAVES['medsys.v7.email_cfg'];
+    /* Contábil */
+    store.setList('financeiro', []);
+    const mes = hoje.slice(0, 7);
+    const f1 = store.save('financeiro', { paciente: 'Nota Sintetica Teste', data_proc: hoje, valor_previsto: 500, valor_recebido: 450, data_recebimento: hoje, status: 'recebido' });
+    store.save('financeiro', { paciente: 'Sem Nota Teste', data_proc: hoje, valor_previsto: 300, valor_recebido: 300, data_recebimento: hoje, status: 'recebido' });
+    contabil.registrarNota(f1._id, { numero: '123', data: hoje });
+    const t = contabil.totais(mes);
+    out.totais = t.lancamentos === 2 && t.recebido === 750 && t.comNota === 1 && t.semNota === 1;
+    out.planilha = /Nota Sintetica Teste/.test(contabil.csv(mes)) && /;123;/.test(contabil.csv(mes));
+    ui.navegar('contabil'); await new Promise(res => setTimeout(res, 200));
+    out.tela = /Recebidos sem nota/.test(document.getElementById('ct-conteudo').textContent);
+    contabil.emitir();
+    out.emitirExplica = /certificado digital/i.test(document.getElementById('modal-body').textContent);
+    modal.close();
+    store.setList('financeiro', []); store.setList('agenda', []); store.setList('pacientes', []);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('SRPA na ficha não mexe no rascunho de OUTRO paciente do módulo SRPA; barra enxuta sem laço de atualização', async () => {
+  const page = await novaPagina();
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const r = await page.evaluate(async () => {
+    const out = {};
+    window.confirm = () => true;
+    const s = { deve: fin.finalizacao.deveAbrir, fech: fechamento.abrir };
+    fin.finalizacao.deveAbrir = () => false; fechamento.abrir = () => {};
+    try {
+      store.setList('anestesia', []); store.setList('recuperacao', []);
+      /* ALFA: rascunho aberto no módulo SRPA, não salvo */
+      ui.navegar('recuperacao'); await new Promise(res => setTimeout(res, 300));
+      rascunhos._zerar('recuperacao');
+      const fr = document.getElementById('form-recuperacao');
+      fr.querySelector('[name="nome"]').value = 'Paciente Alfa Teste';
+      rascunhos.salvarAtual('recuperacao');
+      const abaAlfa = rascunhos.ativo('recuperacao');
+      /* BETA: ficha com a SRPA incluída, finalizada com alta */
+      ui.navegar('anestesia'); await new Promise(res => setTimeout(res, 300));
+      anestesia.limparSilencioso();
+      const fa = document.getElementById('form-anestesia');
+      fa.querySelector('[name="paciente_nome"]').value = 'Paciente Beta Teste';
+      fa.querySelector('[name="data_anestesia"]').value = utils.hojeISO();
+      fichaSrpa.abrir({ silencioso: true });
+      out.linkNaoVaza = !recuperacao._linkPendente;
+      const fr2 = document.getElementById('form-recuperacao');
+      if (!fr2.querySelector('[name="data"]').value) fr2.querySelector('[name="data"]').value = utils.hojeISO();
+      fr2.querySelector('[name="alta"]').value = '11:00';
+      anestesia.salvar({ finalizar: true, _dupOk: true, _herdOk: true });
+      await new Promise(res => setTimeout(res, 250));
+      /* volta ao módulo SRPA: a aba do ALFA continua do ALFA, com o ALFA na tela */
+      ui.navegar('recuperacao'); await new Promise(res => setTimeout(res, 300));
+      const aba = rascunhos.list('recuperacao').find(x => x.id === abaAlfa);
+      out.abaAlfaInteira = !!aba && (!aba.dados || aba.dados.nome === 'Paciente Alfa Teste') && !/Beta/.test(aba.label || '');
+      out.alfaNaTela = document.querySelector('#form-recuperacao [name="nome"]').value === 'Paciente Alfa Teste';
+      out.abaAtiva = rascunhos.ativo('recuperacao') === abaAlfa;
+      /* barra enxuta: acrescentar um botão não vira laço */
+      ui.navegar('pre'); await new Promise(res => setTimeout(res, 200));
+      const bar = document.querySelector('#module-pre .action-bar');
+      let n = 0;
+      const mo = new MutationObserver(recs => { n += recs.length; });
+      mo.observe(bar, { childList: true, subtree: true });
+      const b = document.createElement('button'); b.className = 'btn'; b.textContent = 'Injetado'; bar.appendChild(b);
+      await new Promise(res => setTimeout(res, 400));
+      mo.disconnect();
+      out.semLaco = n < 20 && bar.querySelector('.be-mais').contains(b);
+      /* apagar respeita a trava de edição do paciente */
+      const g = meuPaciente.guardaEdicao; meuPaciente.guardaEdicao = () => true;
+      out.respeitaTrava = barraEnxuta.apagar('pre') === false;
+      meuPaciente.guardaEdicao = g;
+    } finally {
+      fin.finalizacao.deveAbrir = s.deve; fechamento.abrir = s.fech;
+      try { fichaSrpa.fechar(); } catch (e) {}
+      store.setList('anestesia', []); store.setList('recuperacao', []);
+    }
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
   await page.close();
 });
 

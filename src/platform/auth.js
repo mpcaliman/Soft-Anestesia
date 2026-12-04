@@ -293,6 +293,12 @@ const auth = {
        o mesmo acesso do cadastro de pacientes (cada módulo aberto ali dentro
        continua conferindo a própria permissão) */
     if (modKey === 'meupaciente') return auth.podeAcessar('pacientes');
+    /* "Área de trabalho" abre os documentos clínicos: vale para quem tem ao
+       menos um deles (cada módulo continua conferindo a própria permissão) */
+    /* Paciente conectado: quem cuida da agenda; Contábil: quem vê o financeiro */
+    if (modKey === 'conectado') return auth.podeAcessar('agenda');
+    if (modKey === 'contabil') return auth.podeAcessar('financeiro');
+    if (modKey === 'trabalho') return ['pre', 'consulta', 'anestesia', 'recuperacao'].some(m => auth.podeAcessar(m));
     /* aba do PROGRAMADOR: só a conta do programador (nem outros admins) */
     if (modKey === 'programador') {
       try { return typeof programador !== 'undefined' && programador.souProgramador(); }

@@ -137,5 +137,12 @@ window.preTcle = (() => {
       else if (ativo) { devolver(); ativo = false; pintar(); }
     }
   }
-  return { abrir, fechar, aoSalvarPre, aoCarregarPre, aoZerarPre, aoNavegar, ativo: () => ativo, pintar };
+  /* a pré aberta tem TCLE ligado? (a barra enxuta imprime os dois juntos) */
+  function temTermoLigado() {
+    const preId = (document.querySelector('#form-pre [name="_id"]') || {}).value || '';
+    const doc = preId ? store.getById('pre', preId) : null;
+    const tid = doc && doc._links && doc._links.termo_id;
+    return !!(tid && store.getById('termo', tid));
+  }
+  return { abrir, fechar, aoSalvarPre, aoCarregarPre, aoZerarPre, aoNavegar, temTermoLigado, ativo: () => ativo, pintar };
 })();

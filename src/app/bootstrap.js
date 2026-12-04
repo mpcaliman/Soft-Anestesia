@@ -484,7 +484,16 @@ document.addEventListener('DOMContentLoaded', () => {
     /* Tab é nativo do browser — não preciso interceptar */
   });
 
-  /* 14. Navegar para o módulo da hash inicial */
+  /* 14. O sistema SEMPRE começa pela Área de trabalho (pedido dele, 04/12).
+     Exceções: o retorno do login por e-mail (#access_token=…) e a página
+     pública de validação de documento. Sem acesso à Área de trabalho, a
+     navegação leva ao primeiro módulo permitido. */
+  try {
+    const h0 = String(window.location.hash || '');
+    if (!/access_token=|error_description=|validar/i.test(h0)) {
+      history.replaceState(null, '', window.location.pathname + window.location.search + '#trabalho');
+    }
+  } catch (e) {}
   navegarPorHash();
 
   /* 15. Listener de mudança de orientação — re-renderiza gráfico */

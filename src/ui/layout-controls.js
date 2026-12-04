@@ -56,7 +56,11 @@ const acoesUI = {
     const caixa = document.getElementById('acoes-caixa-' + mod);
     if (!cab || !caixa) return;
     const aberto = acoesUI.aberto(mod);
-    caixa.style.display = aberto ? '' : 'none';
+    /* barra enxuta (pacote 04/12): os botões essenciais ficam sempre à
+       vista — o resto mora no ☰, então não há o que recolher */
+    const enxuta = typeof window !== 'undefined' && window.barraEnxuta && window.barraEnxuta.ativo(mod);
+    caixa.style.display = (aberto || enxuta) ? '' : 'none';
+    cab.style.display = enxuta ? 'none' : '';
     cab.classList.toggle('aberto', aberto);
     cab.innerHTML = '<span class="ac-seta">' + (aberto ? '▾' : '▸') + '</span>' +
       '<b>⚙️ Ações da ' + (acoesUI.ROT[mod] || 'ficha') + '</b>' +

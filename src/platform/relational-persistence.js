@@ -1965,10 +1965,42 @@ const cloudRel = {
       }
       cloudRel._esperaGravar();
       if (n) { try { cloudRel.enviarDecisoes(); } catch (e) {} }
+      /* consulta sem majoração: normaliza o lançamento que venceu */
+      if (n) { try { if (typeof fin !== 'undefined' && fin.repararMajoracaoDeConsulta) fin.repararMajoracaoDeConsulta(); } catch (e) {} }
     } finally { cloudRel._resolvendoUltima = false; }
     return n;
   },
+  /* POR QUE NÃO DECIDIU — o Diagnóstico mostra o motivo de cada conflito que
+     ficou (código curto, sem dado clínico). */
+  MOTIVOS_NAO_DECIDIDO: {
+    exclusao_mais_nova: 'exclusão é a mais nova (apagar nunca é automático)',
+    sem_dados: 'registro ausente neste aparelho',
+    nuvem_recusou: 'a nuvem recusou a gravação',
+    retificacao_falhou: 'retificação do finalizado não pôde ser gravada',
+    contexto_trocado: 'trocou de clínica/usuário no meio',
+    erro: 'erro inesperado'
+  },
+  _motivoNaoDecidido(e, codigo) {
+    try {
+      if (!(cloudRel._motivos instanceof Map)) cloudRel._motivos = new Map();
+      if (e && e.clientId) { if (codigo) cloudRel._motivos.set(e.clientId, codigo); else cloudRel._motivos.delete(e.clientId); }
+    } catch (er) {}
+  },
   async _decidirPelaUltima(e, contexto) {
+    let ok = false;
+    cloudRel._motivoNaoDecidido(e, null);   /* o motivo é o desta tentativa */
+    try { ok = await cloudRel._decidirPelaUltimaInterno(e, contexto); }
+    catch (er) { cloudRel._motivoNaoDecidido(e, 'erro'); return false; }
+    if (ok) cloudRel._motivoNaoDecidido(e, null);
+    else if (e && e.clientId && !(cloudRel._motivos instanceof Map && cloudRel._motivos.has(e.clientId))) cloudRel._motivoNaoDecidido(e, 'nuvem_recusou');
+    return ok;
+  },
+  /* campos de assinatura/identidade do profissional: o banco não aceita
+     retificá-los — a assinatura que vale é a do documento finalizado */
+  _campoDeAssinatura(k) {
+    return /^(assinatura|data_assinatura|sig_|signature|carimbo|crm|rqe|anestesiologista|_profissional)/i.test(String(k)) || /dataurl$/i.test(String(k));
+  },
+  async _decidirPelaUltimaInterno(e, contexto) {
     if (!e) return false;
     const auto = { automatico: 'ultima_edicao' };
     /* EXCLUSÃO TAMBÉM SEGUE A ÚLTIMA MODIFICAÇÃO.
@@ -1980,7 +2012,7 @@ const cloudRel = {
       const tPedido = Date.parse(e.createdAt || '') || 0;
       const tNuvem = Date.parse((e.metadata && e.metadata.cloudUpdatedAt) || (e.canonical && e.canonical._relUpdatedAt) || '') || 0;
       const permanente = e.operation === 'delete' && e.canonical && e.canonical._finalizado;
-      if (!permanente && tPedido && tNuvem && tPedido > tNuvem) return false;
+      if (!permanente && tPedido && tNuvem && tPedido > tNuvem) { cloudRel._motivoNaoDecidido(e, 'exclusao_mais_nova'); return false; }
       if (e.tabela !== 'drafts' && e.canonical && e.mod && typeof store !== 'undefined') {
         const lista = store.list(e.mod) || [];
         const i = lista.findIndex(x => x && x._id === e.canonical._id);
@@ -1992,9 +2024,25 @@ const cloudRel = {
     if (e.tabela === 'drafts') {
       return cloudRel.resolverConflito(e.clientId, 'merged', Object.assign({ arquivado: true }, auto), { adiarEnvio: true });
     }
-    const mod = e.mod, local = e.proposed;
+    const mod = e.mod;
+    let local = e.proposed;
     const nuvem = e.canonical || {};
-    if (!mod || !local || typeof store === 'undefined') return false;
+    if (!mod || !local || typeof store === 'undefined') { cloudRel._motivoNaoDecidido(e, 'sem_dados'); return false; }
+    /* Lançamento de CONSULTA com majoração: vale a última edição, como em
+       tudo; depois a correção "consulta sem majoração"
+       (fin.repararMajoracaoDeConsulta) normaliza o vencedor — sem descartar
+       um "recebido" nem um valor corrigido de nenhum dos lados. */
+    /* finalizado na nuvem: a assinatura que vale é a da nuvem — campos de
+       assinatura/profissional da versão daqui não entram na retificação */
+    /* (só com a nuvem COM conteúdo: com a casca vazia, o que vale é o daqui) */
+    if (nuvem._finalizado && !cloudRel._semConteudo(nuvem)) {
+      const l2 = Object.assign({}, local);
+      Object.keys(nuvem).forEach(k => { if (cloudRel._campoDeAssinatura(k)) l2[k] = nuvem[k]; });
+      /* assinatura que só existe aqui não entra na comparação nem na
+         retificação (o banco recusa) — o registro guardado não é alterado */
+      Object.keys(l2).forEach(k => { if (cloudRel._campoDeAssinatura(k) && !(k in nuvem)) delete l2[k]; });
+      local = l2;
+    }
     const lista = store.list(mod) || [];
     const ix = lista.findIndex(x => x && x._id === local._id);
     const atual = ix >= 0 ? lista[ix] : null;
@@ -2016,7 +2064,7 @@ const cloudRel = {
         store.setList(mod, lista);
         adendos.salvarComoCorrecao(mod, original, local);
         return cloudRel.resolverConflito(e.clientId, 'merged', Object.assign({ como: 'adendo' }, auto), { adiarEnvio: true });
-      } catch (er) { return false; }
+      } catch (er) { cloudRel._motivoNaoDecidido(e, 'retificacao_falhou'); return false; }
     }
     if (!nuvemVazia && (nuvem._finalizado || tNuvem >= tAqui)) {
       if (!atual || cloudRel._quando(atual) <= tNuvem || nuvem._finalizado) {
@@ -2031,14 +2079,14 @@ const cloudRel = {
     /* sobe por cima da versão ATUAL da nuvem — sem ela a gravação é recusada
        e o mesmo conflito voltava a cada tentativa */
     const versao = await cloudRel._versaoNaNuvem(mod, base, contexto, nuvem._relVersion || e.serverVersion);
-    if (!cloudRel._contextoValido(contexto, contexto.organizationId)) return false;
+    if (!cloudRel._contextoValido(contexto, contexto.organizationId)) { cloudRel._motivoNaoDecidido(e, 'contexto_trocado'); return false; }
     const envio = Object.assign({}, base, {
       _relVersion: versao || undefined, _relUpdatedAt: nuvem._relUpdatedAt || (e.metadata && e.metadata.cloudUpdatedAt) || '',
       _relUpdatedBy: nuvem._relUpdatedBy || '', _relOrg: nuvem._relOrg || base._relOrg
     });
     if (ix >= 0) { lista[ix] = envio; store.setList(mod, lista); }
     const r = await persistenciaCloudFirst.salvar(mod, envio, { decisaoDeConflito: true });
-    if (!cloudRel._contextoValido(contexto, contexto.organizationId)) return false;
+    if (!cloudRel._contextoValido(contexto, contexto.organizationId)) { cloudRel._motivoNaoDecidido(e, 'contexto_trocado'); return false; }
     if (r && (r.ok || r.remoteConfirmed || r.queued)) {
       return cloudRel.resolverConflito(e.clientId, 'local',
         Object.assign({ version: r.row && r.row.version }, auto), { adiarEnvio: true });
@@ -2163,7 +2211,14 @@ const cloudRel = {
       cs.forEach(c => { porCampo[c] = (porCampo[c] || 0) + 1; });
     });
     const registros = new Set(pend.map(x => x.mod + '|' + x.legacyId)).size;
-    return { total: pend.length, registros, porMod, porDia, porCampo, porOperacao, porMotivo, semDiferenca };
+    /* por que a regra automática não decidiu cada um */
+    const porBloqueio = {};
+    pend.forEach(x => {
+      const c = (cloudRel._motivos instanceof Map && cloudRel._motivos.get(x.clientId)) || 'ainda_nao_tentado';
+      const rot = (cloudRel.MOTIVOS_NAO_DECIDIDO[c]) || (c === 'ainda_nao_tentado' ? 'na fila (ainda não tentado)' : c);
+      porBloqueio[rot] = (porBloqueio[rot] || 0) + 1;
+    });
+    return { total: pend.length, registros, porMod, porDia, porCampo, porOperacao, porMotivo, porBloqueio, semDiferenca };
   },
   async abrirConflitosPendentes() {
     /* A última edição vale: o que a regra decide não chega a virar pergunta. */
