@@ -5077,7 +5077,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-04a</b><br>
+    v7.1 · build <b id="build-tag">2026-12-04b</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -5779,14 +5779,17 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     <div class="print-only print-footer">Soft Anestesia · Avaliação pré-anestésica</div>
   </form>
   <!-- 8. TCLE — a última seção da pré é o próprio termo (src/ui/pre-tcle.js) -->
+  <!-- seção como as outras: cabeçalho numerado abre/fecha e obedece ao "Expandir tudo" -->
   <section class="card container no-print" id="pre-tcle-card">
-    <div class="card-header">
+    <div class="card-header" onclick="ui.toggleCard(this)">
       <div class="card-title-wrap"><span class="card-num">8</span><h2>Termo de Consentimento (TCLE)<small>O mesmo termo do módulo TCLE — preenche aqui, finaliza e imprime junto com a pré</small></h2></div>
+      <div class="card-actions"><span class="toggle-icon">▾</span></div>
     </div>
     <div class="card-body">
       <p id="pre-tcle-estado" style="font-size:.82rem;color:var(--text-soft);margin:0 0 8px">Não incluído — a pré sai sozinha.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button type="button" class="btn btn-sm btn-primary" id="pre-tcle-abrir" onclick="preTcle.abrir()">📝 Incluir o TCLE neste atendimento</button>
+        <button type="button" class="btn btn-sm" id="pre-tcle-riscos" style="display:none" onclick="riscosTermo.abrir()" title="Escolher os riscos adicionais redigidos, com sugestão a partir desta pré-anestésica">⚠️ Riscos adicionais</button>
       </div>
       <div id="pre-tcle-host" style="display:none;margin-top:10px"></div>
     </div>
@@ -7713,14 +7716,18 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     <div class="print-only print-footer">Soft Anestesia · Ficha de Anestesia</div>
   </form>
   <!-- SRPA — a última seção da ficha é a própria SRPA (src/ui/ficha-srpa.js) -->
+  <!-- seção como as outras: cabeçalho numerado abre/fecha e obedece ao "Expandir tudo" -->
   <section class="card container no-print" id="ficha-srpa-card">
-    <div class="card-header">
-      <div class="card-title-wrap"><span class="card-num">🛏️</span><h2>Recuperação pós-anestésica (SRPA)<small>A mesma SRPA do módulo SRPA — preenche aqui, finaliza na alta e imprime junto com a ficha</small></h2></div>
+    <div class="card-header" onclick="ui.toggleCard(this)">
+      <div class="card-title-wrap"><span class="card-num">15</span><h2>Recuperação pós-anestésica (SRPA)<small>A mesma SRPA do módulo SRPA — preenche aqui, finaliza na alta e imprime junto com a ficha</small></h2></div>
+      <div class="card-actions"><span class="toggle-icon">▾</span></div>
     </div>
     <div class="card-body">
       <p id="ficha-srpa-estado" style="font-size:.82rem;color:var(--text-soft);margin:0 0 8px">Não incluída — a ficha sai sozinha.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button type="button" class="btn btn-sm btn-primary" id="ficha-srpa-abrir" onclick="fichaSrpa.abrir()">🛏️ Incluir a SRPA neste atendimento</button>
+        <button type="button" class="btn btn-sm btn-primary" id="ficha-srpa-abrir" onclick="fichaSrpa.abrir()" title="Abre a SRPA aqui na ficha, já com os dados da anestesia">🛏️ Preencher SRPA (editável)</button>
+        <button type="button" class="btn btn-sm" id="ficha-srpa-auto" onclick="fichaSrpa.automatica()" title="Só a entrada e a alta: sinais vitais estáveis do fim do caso, Aldrete 10, PADSS 10 e textos padrão — sai finalizada e ligada à ficha">⚡ SRPA automática sem intercorrências</button>
+        <button type="button" class="btn btn-sm" id="ficha-srpa-padrao" style="display:none" onclick="fichaSrpa.preencherPadrao()" title="Gera sinais vitais normais (15/15 min) entre a ENTRADA e a ALTA informadas, com Aldrete 10/10, PADSS 10/10 e textos padrão onde estiver vazio">🧪 Preencher padrão (entrada → alta)</button>
       </div>
       <div id="ficha-srpa-host" style="display:none;margin-top:10px"></div>
     </div>

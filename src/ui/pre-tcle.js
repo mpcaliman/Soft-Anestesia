@@ -35,6 +35,7 @@ window.preTcle = (() => {
   function pintar() {
     const b = document.getElementById('pre-tcle-abrir'), s = document.getElementById('pre-tcle-estado');
     if (b) b.style.display = ativo ? 'none' : '';
+    const rb = document.getElementById('pre-tcle-riscos'); if (rb) rb.style.display = ativo ? '' : 'none';
     const h = host(); if (h) h.style.display = ativo ? '' : 'none';
     if (s) {
       let txt = 'Não incluído — a pré sai sozinha.';
@@ -79,7 +80,12 @@ window.preTcle = (() => {
     pintar();
     const f = formTermo();
     if (f && !f._preTcleLigado) { f._preTcleLigado = true; f.addEventListener('change', pintar); f.addEventListener('input', pintar); }
-    if (!opts.silencioso) { try { document.getElementById('pre-tcle-card').scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {} }
+    /* incluiu pelo botão: a seção e os campos do termo aparecem abertos */
+    if (!opts.silencioso) {
+      try { document.getElementById('pre-tcle-card').classList.remove('collapsed'); } catch (e) {}
+      try { (formTermo() || document).querySelectorAll('.card.collapsed').forEach(c => c.classList.remove('collapsed')); } catch (e) {}
+      try { document.getElementById('pre-tcle-card').scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+    }
   }
   function fechar() { devolver(); ativo = false; pintar(); }
 

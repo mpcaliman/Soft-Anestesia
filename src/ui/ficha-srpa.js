@@ -86,6 +86,8 @@ window.fichaSrpa = (() => {
   function pintar() {
     const b = document.getElementById('ficha-srpa-abrir'), s = document.getElementById('ficha-srpa-estado');
     if (b) b.style.display = ativo ? 'none' : '';
+    const au = document.getElementById('ficha-srpa-auto'); if (au) au.style.display = ativo ? 'none' : '';
+    const pp = document.getElementById('ficha-srpa-padrao'); if (pp) pp.style.display = ativo ? '' : 'none';
     const h = host(); if (h) h.style.display = ativo ? '' : 'none';
     if (s) {
       let txt = 'Não incluída — a ficha sai sozinha.';
@@ -175,10 +177,29 @@ window.fichaSrpa = (() => {
     }
     setTimeout(() => { ctxSrpa(); try { recuperacao.grafico.atualizar(); } catch (e) {} ctxFicha(); }, 60);
     ctxFicha();
-    if (!opts.silencioso) { try { document.getElementById('ficha-srpa-card').scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {} }
+    /* incluiu pelo botão: a seção e os campos da SRPA aparecem abertos */
+    if (!opts.silencioso) {
+      try { document.getElementById('ficha-srpa-card').classList.remove('collapsed'); } catch (e) {}
+      try { (formSrpa() || document).querySelectorAll('.card.collapsed').forEach(c => c.classList.remove('collapsed')); } catch (e) {}
+      try { document.getElementById('ficha-srpa-card').scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+    }
     return true;
   }
   function fechar() { salvarSeSujo(); fecharSecao(); }
+  /* ⚡ SRPA automática sem intercorrências — o mesmo fluxo de sempre
+     (anestesia._srpaAutomatica): só a entrada e a alta, sai finalizada e
+     ligada à ficha. A ficha precisa estar gravada. */
+  function automatica() {
+    let ficha = fichaAtual();
+    if (!ficha) {
+      if (!val(formFicha(), 'paciente_nome')) { toast('Preencha o paciente da ficha antes da SRPA.', 'warn'); return false; }
+      try { anestesia.salvar({ auto: true }); } catch (e) {}
+      ficha = fichaAtual();
+      if (!ficha) { toast('Salve a ficha antes da SRPA.', 'warn'); return false; }
+    }
+    if (srpaDe(ficha._id)) { abrir(); toast('Esta ficha já tem SRPA — aberta aqui para revisar.', 'info'); return false; }
+    try { anestesia._srpaAutomatica(ficha._id); return true; } catch (e) { return false; }
+  }
 
   /* chamado por anestesia.salvar depois de gravar a ficha */
   function aoSalvarFicha(fichaSalva, opts) {
@@ -222,6 +243,12 @@ window.fichaSrpa = (() => {
     document.addEventListener('pointerdown', seguir, true);
     document.addEventListener('focusin', seguir, true);
   }
-  return { abrir, fechar, aoSalvarFicha, aoCarregarFicha, aoZerarFicha, aoNavegar, antesDeImprimir, salvarSeSujo, temSrpaLigada,
+  /* 🧪 da SRPA a partir do botão da seção: o gráfico é o da SRPA */
+  function preencherPadrao() {
+    ctxSrpa();
+    try { recuperacao.preencherPadrao(); } finally { ctxFicha(); }
+    sujo = true;
+  }
+  return { abrir, fechar, automatica, preencherPadrao, aoSalvarFicha, aoCarregarFicha, aoZerarFicha, aoNavegar, antesDeImprimir, salvarSeSujo, temSrpaLigada,
     ativo: () => ativo, pintar, ctxFicha };
 })();
