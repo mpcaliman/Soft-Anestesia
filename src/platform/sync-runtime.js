@@ -730,6 +730,8 @@ const nuvemEstado = {
       nuvemEstado.renderMenu();
       setInterval(() => { try { if (!nuvemEstado._ocupado) nuvemEstado.renderMenu(); } catch (e) {} }, 30000);
     } catch (e) {}
+    /* conflitos se resolvem pela última edição sozinhos, em lotes */
+    try { cloudRel.iniciarFaxinaConflitos(); } catch (e) {}
   },
   render() {
     try { nuvemEstado.renderMenu(); } catch (e) {}

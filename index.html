@@ -4702,7 +4702,42 @@ body[data-mod="anestesia"] .dose-quickbar { display: flex; }
 .ag-tl-agora { position: absolute; left: -4px; right: 0; height: 2px; background: var(--danger); z-index: 5; }
 .ag-tl-agora::before { content: ''; position: absolute; left: 0; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); }
 .ag-tl-vazio { font-size: .82rem; color: var(--text-mute); font-weight: 600; padding: 14px 4px; }
-@media print { .ag-timeline-card { display: none !important; } }
+@media print { .ag-timeline-card { display: none !important; } #ag-relatorio { display: block !important; } }
+/* TCLE emprestado à pré: sem o título e a barra do módulo */
+.pre-tcle-embutido > .page-title, .pre-tcle-embutido > .form-toolbar { display: none; }
+.pre-tcle-embutido { padding: 0 !important; max-width: none !important; }
+.modal-arrastavel .modal-header { cursor: move; touch-action: none; user-select: none; }
+/* AGENDA EM VISÃO ÚNICA */
+.agv-modos { display: flex; gap: 4px; flex-wrap: wrap; }
+.agv-zoom { display: flex; gap: 4px; margin-left: auto; }
+.ag-timeline-card { position: relative; }
+.agv-bloco { min-height: 24px !important; padding: 3px 8px !important; display: flex; align-items: center; }
+.agv-bloco .tlb-pac { font-size: .76rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agv-ponto { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: middle; background: var(--primary); }
+.agv-ponto.st-agendado { background: var(--warning); } .agv-ponto.st-confirmado { background: var(--accent); }
+.agv-ponto.st-realizado { background: var(--text-mute); } .agv-ponto.st-cancelado { background: var(--danger); }
+.agv-nome { cursor: pointer; font-weight: 700; } .agv-nome:hover { text-decoration: underline; }
+.agv-item { font-size: .76rem; padding: 3px 4px; border-radius: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; }
+.agv-item:hover { background: var(--primary-soft); }
+.agv-semhora { font-size: .78rem; margin: 0 0 6px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.agv-colunas { display: grid; gap: 6px; }
+.agv-col { border: 1px solid var(--border); border-radius: 8px; padding: 4px; min-height: 80px; background: var(--surface); min-width: 0; }
+.agv-col-cab { font-size: .72rem; font-weight: 800; color: var(--text-soft); text-transform: uppercase; padding: 2px 4px 4px; cursor: pointer; }
+.agv-hoje { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
+.agv-vazio { color: var(--text-mute); font-size: .72rem; padding: 2px 4px; }
+.agv-mes-cab, .agv-mes { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.agv-mes-cab span { text-align: center; font-size: .7rem; font-weight: 700; color: var(--text-soft); text-transform: uppercase; }
+.agv-mes-cel { border: 1px solid var(--border); border-radius: 8px; min-height: 78px; padding: 3px; cursor: pointer; min-width: 0; background: var(--surface); }
+.agv-mes-cel.agv-fora { border: none; background: transparent; cursor: default; }
+.agv-mes-num { font-size: .72rem; font-weight: 800; color: var(--text-soft); }
+.agv-mais { font-size: .7rem; color: var(--primary); font-weight: 700; padding: 0 4px; }
+.agv-relatorios { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 8px 14px 12px; border-top: 1px solid var(--border); font-size: .78rem; color: var(--text-soft); }
+.agv-pop { position: absolute; z-index: 30; width: 290px; max-width: calc(100% - 16px); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 10px 12px; font-size: .8rem; line-height: 1.45; }
+.agv-pop-cab { display: flex; justify-content: space-between; gap: 6px; align-items: center; margin-bottom: 4px; }
+.agv-pop small { color: var(--text-mute); }
+.agv-pop-acoes { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 8px; }
+.ag-rel-cab { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 8px; }
+@media (max-width: 768px) { .agv-colunas { grid-template-columns: 1fr !important; } .agv-mes-cel { min-height: 54px; } .agv-mes .agv-item { display: none; } .agv-mes-cel .agv-mais { display: none; } }
 
 /* ===== FASE 3 — Centro de comando (dashboard) ===== */
 .hoje-hero {
@@ -5007,7 +5042,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-03b</b><br>
+    v7.1 · build <b id="build-tag">2026-12-03d</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -5708,6 +5743,19 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
 
     <div class="print-only print-footer">Soft Anestesia · Avaliação pré-anestésica</div>
   </form>
+  <!-- 8. TCLE — a última seção da pré é o próprio termo (src/ui/pre-tcle.js) -->
+  <section class="card container no-print" id="pre-tcle-card">
+    <div class="card-header">
+      <div class="card-title-wrap"><span class="card-num">8</span><h2>Termo de Consentimento (TCLE)<small>O mesmo termo do módulo TCLE — preenche aqui, finaliza e imprime junto com a pré</small></h2></div>
+    </div>
+    <div class="card-body">
+      <p id="pre-tcle-estado" style="font-size:.82rem;color:var(--text-soft);margin:0 0 8px">Não incluído — a pré sai sozinha.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn btn-sm btn-primary" id="pre-tcle-abrir" onclick="preTcle.abrir()">📝 Incluir o TCLE neste atendimento</button>
+      </div>
+      <div id="pre-tcle-host" style="display:none;margin-top:10px"></div>
+    </div>
+  </section>
 </div>
 
 <!-- ===========================================================================
@@ -9771,6 +9819,17 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
       </div>
     </div>
 
+    <!-- RELATÓRIO DO PERÍODO: a lista detalhada só aparece quando pedida
+         (Relatórios do período, na visão da agenda) -->
+    <div id="ag-relatorio" style="display:none">
+    <div class="ag-rel-cab">
+      <h2 id="ag-relatorio-titulo" style="margin:0;font-size:1rem">Relatório</h2>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button type="button" class="btn btn-sm" onclick="printPreview.abrir()">🖨️ Imprimir</button>
+        <button type="button" class="btn btn-sm" onclick="agenda.exportar()">⬇️ Exportar</button>
+        <button type="button" class="btn btn-sm" onclick="agTimeline.fecharRelatorio()">✕ Fechar lista</button>
+      </div>
+    </div>
     <!-- Filtros -->
     <div class="filter-bar">
       <div class="field" style="grid-column:auto"><label>De</label>
@@ -9813,6 +9872,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
           </table>
         </div>
       </div>
+    </div>
     </div>
 
     <div class="print-only print-footer">Soft Anestesia · Agenda</div>
@@ -17321,6 +17381,7 @@ const ui = {
         if (!confirm('Há alterações não salvas na Ficha de Anestesia. Sair mesmo assim?')) return;
       }
       try { if (typeof meuPaciente !== 'undefined') meuPaciente._aoNavegar(modName); } catch (e) {}
+      try { if (window.preTcle) preTcle.aoNavegar(modName); } catch (e) {}
       document.querySelectorAll('.module').forEach(m => m.classList.remove('active'));
       const target = document.getElementById('module-' + modName);
       if (!target) { ui.navegar('dashboard'); return; }
@@ -19092,6 +19153,7 @@ const pre = {
   },
   /* a ficha volta como na primeira abertura — sem nada do paciente anterior */
   _zerar() {
+    try { if (window.preTcle) preTcle.aoZerarPre(); } catch (e) {}
     utils.clearForm(pre.formId);
     try { pre.meds.limpar(); } catch (e) {}
     try { pre.procs.limpar(); } catch (e) {}
@@ -19156,6 +19218,9 @@ const pre = {
       linker.link('pre', saved._id, pre._linkPendente.mod, pre._linkPendente.id);
       pre._linkPendente = null;
     }
+    /* o TCLE da última seção grava (e finaliza) junto */
+    let termoJunto = null;
+    try { if (window.preTcle) termoJunto = preTcle.aoSalvarPre(saved, opts); } catch (e) {}
     /* Financeiro SÓ na finalização — a mesma janela da ficha de anestesia */
     if (finalizar) {
       const jaTem = store.list('financeiro').some(x => x._origemId === saved._id);
@@ -19192,7 +19257,13 @@ const pre = {
     /* finalizou: a marca de conferência sai da tela junto com o ato */
     if (finalizar) { try { pre.labs.marcar(f); } catch (e) {} }
     if (finalizar) { try { pdfBackup.autoAoFinalizar('pre'); } catch (e) {} }
-    if (finalizar) { try { printPreview.abrir(); } catch (e) {} }
+    if (finalizar) {
+      /* com o TCLE na pré, a impressão já sai junto */
+      try {
+        if (termoJunto) printPreview.imprimirPar('pre', store.getById('pre', saved._id) || saved, 'termo', termoJunto);
+        else printPreview.abrir();
+      } catch (e) {}
+    }
     /* Rascunho só é descartado quando finaliza; salvar normal mantém o rascunho ativo */
     if (finalizar) { try { rascunhos.removerAtivo('pre'); } catch (e) {} }
     /* Gravação automática não anuncia: um aviso a cada pausa de digitação
@@ -19424,6 +19495,7 @@ const pre = {
     if (!item) item = store.last('pre');
     if (!item) { toast('Nenhum registro salvo', 'warn'); return; }
     item = adendos.vigente('pre', item);
+    setTimeout(() => { try { if (window.preTcle) preTcle.aoCarregarPre(item); } catch (e) {} }, 150);
     utils.clearForm(pre.formId);
     utils.fillForm(pre.formId, item);
     let f = document.getElementById(pre.formId);
@@ -21196,7 +21268,7 @@ const termo = {
        abrir a do termo sozinho aqui gastaria folha à toa. */
     const voltaAoFechamento = finalizar && (() => { try { return fechamento.esperando('termo'); } catch (e) { return false; } })();
     if (finalizar) { try { pdfBackup.autoAoFinalizar('termo'); } catch (e) {} }
-    if (finalizar && !voltaAoFechamento) { try { printPreview.abrir(); } catch (e) {} }
+    if (finalizar && !voltaAoFechamento && !opts._dentroDaPre) { try { printPreview.abrir(); } catch (e) {} }
     if (finalizar) { try { rascunhos.removerAtivo('termo'); } catch (e) {} }
     if (voltaAoFechamento) { try { fechamento.aoFinalizarFilho('termo', store.getById('termo', saved._id) || saved); } catch (e) {} }
     /* Gravação automática não anuncia: um aviso a cada pausa de digitação
@@ -23616,6 +23688,152 @@ const programador = {
   },
   _legacySummary: [], _legacyItems: [], _legacyOffset: 0,
   _nomeOrg(id) { const o = programador._orgs.find(x => x.id === id); return o ? o.nome : (id || '').slice(0, 8); },
+  /* ACERVO DECLARADO PELO PROPRIETÁRIO (03/12/2026, por escrito): tudo o que
+     foi feito pelas contas dele pertence à "Minha Clínica de Anestesiologia".
+     As contas entram aqui só como SHA-256 do e-mail (o e-mail não fica no
+     código). A migração percorre o MESMO fluxo auditado do servidor —
+     conferência do lote, declaração registrada, classificação, cópia sem
+     sobrescrever e validação — conta a conta, escopo a escopo, em lotes. A
+     origem nunca é apagada e a cópia pode ser revertida por 7 dias. Conta de
+     outra pessoa nunca entra. */
+  ACERVO_DECLARADO: {
+    contas: ['c0f5072f47922d49515815cbabd41ea2b6284ccebddf27de99cb9d3add93d1d7',
+      '85228a8f8300031b1af6008a800b989e3e43e76586ba9baef58b663e1b147938',
+      'd58e203bf005375d9f2677c2ba538893e50889b983de96c25d59d032e61cf258'],
+    clinica: 'minha clinica de anestesiologia',
+    declaracao: 'Declaração escrita do proprietário em 03/12/2026: todo o acervo produzido pelas contas dele pertence à Minha Clínica de Anestesiologia.',
+    referencia: 'Autorização escrita do proprietário, 03/12/2026'
+  },
+  async _sha256(t) {
+    const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(t || '')));
+    return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join('');
+  },
+  _orgDeclarada() {
+    const alvo = programador.ACERVO_DECLARADO.clinica;
+    const norm = n => utils.semAcento(String(n || '')).replace(/\s+/g, ' ').trim();
+    /* só nome EXATO e único: uma clínica de outro cliente com nome parecido
+       nunca vira destino */
+    const exatas = (programador._orgs || []).filter(o => o && norm(o.nome) === alvo);
+    return exatas.length === 1 ? exatas[0] : null;
+  },
+  async _contasDeclaradas() {
+    const set = new Set(programador.ACERVO_DECLARADO.contas);
+    const contas = new Map();
+    for (const r of (programador._legacySummary || [])) {
+      if (!r || !r.source_user_id || !r.source_email || contas.has(r.source_user_id)) continue;
+      if (set.has(await programador._sha256(String(r.source_email).trim().toLowerCase()))) contas.set(r.source_user_id, r.source_email);
+    }
+    return contas;
+  },
+  async _itensDaConta(uid) {
+    const todos = [];
+    for (let off = 0; off < 20000; off += 250) {
+      const rows = programador._legacyArray(await programador._rpc('prog_list_legacy_documents', {
+        p_source_user: uid, p_source_module: null, p_status: null, p_limit: 250, p_offset: off }));
+      todos.push(...rows);
+      if (rows.length < 250) break;
+    }
+    return todos;
+  },
+  async migrarAcervoDeclarado(opts = {}) {
+    if (programador._migrandoAcervo || !programador.souProgramador() || !window.SoftLegacyProvenance) return null;
+    const host = document.getElementById('prog-legado-resultado');
+    const dizer = (html, tipo) => { if (host) host.innerHTML = '<div class="diag-linha ' + (tipo || 'diag-ok') + '">' + html + '</div>'; };
+    try { if (!(programador._legacySummary || []).length) await programador.carregarResumoLegado(true); } catch (e) { return null; }
+    const org = programador._orgDeclarada();
+    const contas = await programador._contasDeclaradas();
+    if (!org || !contas.size) return null;
+    const PEND = ['quarantined', 'classified', 'target_conflict', 'copied'];
+    /* carimbo de OUTRA clínica nunca é desta declaração */
+    const carimboAlheio = r => { const m = String(r.source_module || ''); return m.indexOf('@') >= 0 && (m.split('@')[1] || '').toLowerCase() !== String(org.id).toLowerCase(); };
+    const pendentes = (programador._legacySummary || []).filter(r => contas.has(r.source_user_id) && PEND.indexOf(r.status) >= 0 && !carimboAlheio(r))
+      .reduce((n, r) => n + Number(r.row_count || 0), 0);
+    if (!pendentes) return { pendentes: 0 };
+    const chaveSessao = 'medsys.v7.acervo_declarado_perguntado';
+    if (!opts.confirmado) {
+      try { if (sessionStorage.getItem(chaveSessao)) return null; sessionStorage.setItem(chaveSessao, '1'); } catch (e) {}
+      if (!window.confirm('Migrar o acervo das suas contas para "' + org.nome + '"?\n\n' + pendentes + ' registro(s) de ' + contas.size +
+        ' conta(s) suas, conforme a sua declaração de 03/12/2026. Contas de outras pessoas não entram. A origem não é apagada e dá para reverter por 7 dias.')) return null;
+    }
+    programador._migrandoAcervo = true;
+    const sel = Object.freeze({ organization: String(org.id).toLowerCase() });
+    const deps = {
+      captureAuth: () => {
+        const sess = cloud.session();
+        if (!sess || !sess.access_token || !sess.user || !programador.souProgramador()) return null;
+        return { userId: sess.user.id, context: contextoAba.capturar() };
+      },
+      isCurrent: a => {
+        const sess = cloud.session();
+        return !!a && !!sess && !!sess.access_token && !!sess.user && programador.souProgramador() &&
+          sess.user.id === a.userId && a.context.userId === a.userId && contextoAba.mesmaGeracao(a.context);
+      },
+      request: path => programador._req(path), rpc: (n, a) => programador._rpc(n, a), rows: () => programador._acervoItens || []
+    };
+    const tot = { classificados: 0, copiados: 0, validados: 0, bloqueados: 0, falhas: 0 };
+    const lotes = (arr, n) => { const out = []; for (let i = 0; i < arr.length; i += n) out.push(arr.slice(i, i + n)); return out; };
+    try {
+      for (const [uid, email] of contas) {
+        for (const scope of ['unstamped_only', 'matching_stamp_only']) {
+          const naEscopo = r => {
+            const m = String(r.source_module || '');
+            return scope === 'unstamped_only' ? m.indexOf('@') < 0 : (m.split('@')[1] || '').toLowerCase() === sel.organization;
+          };
+          programador._acervoItens = await programador._itensDaConta(uid);
+          const doEscopo = programador._acervoItens.filter(r => r.target_table && naEscopo(r));
+          if (!doEscopo.some(r => PEND.indexOf(r.status) >= 0)) continue;
+          dizer('🔄 ' + utils.escapeHTML(email) + ' · conferindo o lote (' + (scope === 'unstamped_only' ? 'sem carimbo' : 'carimbo desta clínica') + ')…', 'diag-aviso');
+          const wf = window.SoftLegacyProvenance.createWorkflow(deps);
+          const v = { sourceUser: String(uid).toLowerCase(), organization: sel.organization, scope };
+          const pv = await wf.preview(v);
+          if (!pv || pv.count < 1) continue;
+          await wf.bind(v, { statement: programador.ACERVO_DECLARADO.declaracao, reference: programador.ACERVO_DECLARADO.referencia, reviewed: true });
+          const classificar = doEscopo.filter(r => ['quarantined', 'classified', 'target_conflict'].indexOf(r.status) >= 0 && (!r.organization_id || r.organization_id === sel.organization));
+          for (const l of lotes(classificar.map(r => r.registry_id), 250)) {
+            const r = await wf.classify(v, l, programador.ACERVO_DECLARADO.declaracao); tot.classificados += r.classified;
+            dizer('🔄 ' + utils.escapeHTML(email) + ' · classificados ' + tot.classificados + '…', 'diag-aviso');
+          }
+          programador._acervoItens = await programador._itensDaConta(uid);
+          const copiar = programador._acervoItens.filter(r => r.target_table && naEscopo(r) && r.organization_id === sel.organization &&
+            ['classified', 'target_conflict'].indexOf(r.status) >= 0).map(r => r.registry_id);
+          for (const l of lotes(copiar, 250)) {
+            const r = await wf.copy(v, l); tot.copiados += r.copied; tot.bloqueados += r.blocked; tot.falhas += r.failed;
+            dizer('🔄 ' + utils.escapeHTML(email) + ' · copiados ' + tot.copiados + '…', 'diag-aviso');
+          }
+          programador._acervoItens = await programador._itensDaConta(uid);
+          const validar = programador._acervoItens.filter(r => r.target_table && naEscopo(r) && r.organization_id === sel.organization &&
+            r.status === 'copied').map(r => r.registry_id);
+          for (const l of lotes(validar, 250)) {
+            const r = await wf.validate(v, l); tot.validados += r.validated; tot.bloqueados += r.blocked;
+          }
+        }
+      }
+      dizer('✅ Acervo migrado para ' + utils.escapeHTML(org.nome) + ': ' + tot.classificados + ' classificado(s), ' + tot.copiados + ' copiado(s), ' +
+        tot.validados + ' validado(s)' + (tot.bloqueados || tot.falhas ? ' · ' + tot.bloqueados + ' preservado(s) por divergência no destino, ' + tot.falhas + ' falha(s) — ficam listados abaixo' : '') + '.');
+      try { toast('✅ Acervo migrado para ' + org.nome, 'success'); } catch (e) {}
+      /* o que ficou só neste aparelho: mesma declaração, mas só se a clínica
+         declarada está aberta e nenhuma outra clínica usou este navegador */
+      try {
+        const aqui = cofre.legadoPorChave();
+        let ultimoUid = '';
+        try { ultimoUid = localStorage.getItem('medsys.v7.cloud.last_uid') || ''; } catch (e) {}
+        const daConta = !ultimoUid || contas.has(ultimoUid) || ultimoUid === ((cloud.session() || {}).user || {}).id;
+        if (aqui.length && daConta && ambiente.id() === org.id && cofre.gavetasNoAparelho().length <= 1) {
+          const u = (cloud.session() || {}).user || {};
+          const rl = await cofre.adotarLegadoDeclarado({ confirmado: true, justificativa: programador.ACERVO_DECLARADO.declaracao,
+            orgNome: org.nome, porEmail: String(u.email || ''), porUid: String(u.id || '') });
+          if (rl && rl.ok) { try { programador.pintarLegadoLocal(); ambiente.pintar(); cloud._repintarTelaAtual(); } catch (e) {} }
+        }
+      } catch (e) {}
+    } catch (e) {
+      dizer('❌ A migração parou: ' + utils.escapeHTML(e.message || 'erro') + '. O que já foi feito está gravado; abrir o Programador de novo continua de onde parou.', 'diag-erro');
+      try { sessionStorage.removeItem(chaveSessao); } catch (er) {}
+    } finally {
+      programador._migrandoAcervo = false;
+      try { await programador.carregarResumoLegado(true); await programador.carregarItensLegado(0); } catch (e) {}
+    }
+    return tot;
+  },
   _emailDe(uid) { const p = programador._perfis.find(x => x.id === uid); return p ? (p.email || p.nome || uid.slice(0, 8)) : uid.slice(0, 8); },
 
   async render() {
@@ -23650,6 +23868,8 @@ const programador = {
       /* Só consulta metadados já inventariados. Varrer a origem é uma ação
          separada e explícita no botão "Inventariar". */
       try { programador.carregarResumoLegado(true); } catch (e) {}
+      /* o acervo que o proprietário já declarou migra sozinho (uma confirmação) */
+      setTimeout(() => { try { programador.migrarAcervoDeclarado(); } catch (e) {} }, 1200);
     } catch (e) {
       box.innerHTML = '<p style="color:#b3261e">Erro ao carregar: ' + utils.escapeHTML(e.message) +
         '</p><p style="font-size:.8rem;color:var(--text-mute)">Confira se a migração <b>0009_programador_ambientes.sql</b> já foi executada no Supabase e se você está logado na nuvem como ' + programador.EMAIL + '.</p>';
@@ -25354,8 +25574,23 @@ const cloudDiag = {
     if (fila) cab.push('⏳ ' + fila + ' na fila');
     if (ultimo) cab.push('🕐 última sync ' + new Date(ultimo).toLocaleString('pt-BR'));
 
+    /* conflitos: de onde vieram (módulo, dia, campos) — só contagens */
+    let conflHTML = '';
+    try {
+      const rc = cloudRel.resumoConflitos();
+      if (rc.total) {
+        const top = (o, n) => Object.keys(o).sort((a, b) => o[b] - o[a]).slice(0, n)
+          .map(k => utils.escapeHTML(k) + ' <b>' + o[k] + '</b>').join(' · ');
+        conflHTML = '<div data-diag-conflitos style="font-size:.8rem;background:var(--warning-soft,#fff4e5);border-radius:8px;padding:8px 10px;margin:0 0 8px">' +
+          '⚠️ <b>' + rc.total + ' conflito(s) esperando</b> — a regra da última edição está resolvendo em segundo plano, em lotes.<br>' +
+          '<b>Módulos:</b> ' + top(rc.porMod, 8) + '<br><b>Dias:</b> ' + top(rc.porDia, 6) +
+          '<br><b>Registros diferentes:</b> ' + rc.registros + ' · <b>Motivo:</b> ' + top(rc.porMotivo, 4) +
+          '<br><b>Campos que divergem:</b> ' + (top(rc.porCampo, 8) || '—') +
+          (rc.semDiferenca ? '<br>Sem diferença real (saem sozinhos): <b>' + rc.semDiferenca + '</b>' : '') + '</div>';
+      }
+    } catch (e) {}
     box.innerHTML = '<div style="font-size:.82rem;margin-bottom:8px">' + cab.map(x => '<span style="display:inline-block;margin:2px 8px 2px 0">' + x + '</span>').join('') + '</div>' +
-      '<div id="clouddiag-tab">⏳ Consultando a nuvem…</div>';
+      conflHTML + '<div id="clouddiag-tab">⏳ Consultando a nuvem…</div>';
 
     if (!configurado || !logado || !online) {
       document.getElementById('clouddiag-tab').innerHTML = '<p style="font-size:.82rem;color:var(--text-mute)">Conecte-se à nuvem (logado + online) para comparar com o banco relacional. Abaixo, o que está carregado nesta sessão:</p>' + cloudDiag._tabelaLocalSo();
@@ -45324,6 +45559,7 @@ const fin = {
         : '<button class="btn" onclick="fin.finalizacao.cancelar()">Não gerar</button>' +
           '<button class="btn" onclick="fin.finalizacao.confirmar()">Gerar lançamento</button>' +
           '<button class="btn btn-primary" onclick="fin.finalizacao.confirmar({ imprimir: true })">Gerar e imprimir 🖨️</button>');
+      try { modal.arrastavel(); } catch (e) {}
       /* A COBRANÇA NÃO PODE SUMIR SEM RESPOSTA. Era por aqui que atendimentos
          finalizados ficavam sem lançamento: um clique fora da janela, um Esc,
          ou outra janela (conflito, pendências) abrindo por cima, e ela fechava
@@ -56567,6 +56803,7 @@ const agenda = {
 </div>
 <script src="src/finance/extrato-conciliacao.js"></script>
 <script src="src/ui/meu-paciente.js"></script>
+<script src="src/ui/pre-tcle.js"></script>
 <script src="src/ui/uso-botoes.js"></script>
 <script src="src/integrations/whatsapp.js"></script>
 <script src="src/ui/global-command-search.js"></script>

@@ -1550,10 +1550,27 @@ const cloudRel = {
       const baseVersion = opts.baseVersion || (tabela === 'drafts' && local && local._draftVersion) || cloudRel._versao(local) || null;
       const serverVersion = opts.serverVersion || (tabela === 'drafts' && nuvem && nuvem._draftVersion) || cloudRel._versao(nuvem) || null;
       const operation = opts.operation || 'upsert';
-      const fingerprint = [mod, tabela, legacy, operation, baseVersion || '', serverVersion || '',
-        cloudRel._hashConflito(local), cloudRel._hashConflito(nuvem)].join('|');
-      const existente = cloudRel._conflitosLer().find(x => x.status === 'pending' && x.fingerprint === fingerprint);
-      if (existente) { cloudRel._enviarConflito(existente); return existente; }
+      /* A IMPRESSÃO DIGITAL É O CONTEÚDO. Antes ela levava também os carimbos
+         técnicos (versão, hora do servidor): o MESMO conflito, a cada nova
+         tentativa de envio, ganhava impressão nova e virava outro registro —
+         e outra chamada à nuvem. Foram mais de mil num dia. Agora, mesmo
+         registro com o mesmo conteúdo dos dois lados é o mesmo conflito: só
+         se atualiza o que já existe, sem nova chamada. */
+      const conteudo = o => { const x = {}; Object.keys(o || {}).sort().forEach(k => { if (k[0] !== '_') x[k] = o[k]; }); return x; };
+      const fingerprint = [mod, tabela, legacy, operation,
+        cloudRel._hashConflito(conteudo(local)), cloudRel._hashConflito(conteudo(nuvem))].join('|');
+      const existente = cloudRel._conflitosLer().find(x => x.status === 'pending' && !x.resolutionRequested &&
+        (x.fingerprint === fingerprint || (x.mod === mod && x.legacyId === String(legacy) && x.operation === operation &&
+          cloudRel._hashConflito(conteudo(x.proposed)) === cloudRel._hashConflito(conteudo(local)) &&
+          cloudRel._hashConflito(conteudo(x.canonical)) === cloudRel._hashConflito(conteudo(nuvem)))));
+      if (existente) {
+        existente.serverVersion = serverVersion || existente.serverVersion;
+        existente.canonical = cloudRel._clone(nuvem); existente.fingerprint = fingerprint;
+        existente.metadata = Object.assign({}, existente.metadata || {}, { cloudUpdatedAt: opts.cloudUpdatedAt || (nuvem && nuvem._relUpdatedAt) || (existente.metadata || {}).cloudUpdatedAt || null });
+        cloudRel._conflitoSalvar(existente);
+        if (!existente.synced) cloudRel._enviarConflito(existente);
+        return existente;
+      }
       const changedFields = cloudRel._camposDivergentes(local, nuvem);
       const entry = {
         clientId: utils.uid(), ownerId,
@@ -1752,7 +1769,9 @@ const cloudRel = {
       x.operation !== 'delete' && x.operation !== 'draft_delete');
     const grupos = new Map();
     pend.forEach(x => {
-      const k = [x.mod, x.tabela, x.legacyId].join('|');
+      /* só fotografias do MESMO autor se consolidam: edição de outra pessoa
+         no mesmo registro não some sem ser vista */
+      const k = [x.mod, x.tabela, x.legacyId, x.ownerId || (x.metadata && x.metadata.proposedBy) || ''].join('|');
       if (!grupos.has(k)) grupos.set(k, []);
       grupos.get(k).push(x);
     });
@@ -1921,13 +1940,30 @@ const cloudRel = {
     if (!contexto) return 0;
     cloudRel._resolvendoUltima = true;
     let n = 0;
+    /* A FILA ANDA. Antes, cada rodada pegava sempre os 60 PRIMEIROS: quem a
+       regra não podia decidir (ex.: exclusão mais nova que a nuvem) ficava na
+       frente para sempre, e os de trás nunca eram alcançados — os conflitos
+       se acumulavam às centenas. Quem já foi tentado nesta sessão sem decisão
+       vai para o fim; a rodada seguinte pega os próximos. */
+    /* E NÃO INSISTE. Quem já foi tentado sem decisão espera 15 min; um
+       registro cuja gravação a nuvem recusou de novo espera 30 min. Sem
+       isso, cada rodada reenviava os mesmos registros — e cada recusa virava
+       mais um conflito e mais chamadas. */
+    if (!(cloudRel._tentadosUltima instanceof Map)) cloudRel._tentadosUltima = cloudRel._esperaLer('t');
+    if (!(cloudRel._recusados instanceof Map)) cloudRel._recusados = cloudRel._esperaLer('r');
+    const tentados = cloudRel._tentadosUltima, recusados = cloudRel._recusados, agora = Date.now();
+    const esperando = x => (agora - (tentados.get(x.clientId) || 0)) < 15 * 60e3 ||
+      (agora - (recusados.get(x.mod + '|' + x.legacyId) || 0)) < 30 * 60e3;
     try {
       const pend = cloudRel._conflitosLer().filter(x => x && x.status === 'pending' && !x.resolutionRequested &&
-        x.organizationId === contexto.organizationId).slice(0, Number(opts.limite) || 60);
+        x.organizationId === contexto.organizationId && !esperando(x)).slice(0, Number(opts.limite) || 60);
       for (const e of pend) {
         if (!cloudRel._contextoValido(contexto, contexto.organizationId)) break;
-        try { if (await cloudRel._decidirPelaUltima(e, contexto)) n++; } catch (er) {}
+        let ok = false;
+        try { ok = await cloudRel._decidirPelaUltima(e, contexto); } catch (er) {}
+        if (ok) { n++; tentados.delete(e.clientId); } else tentados.set(e.clientId, Date.now());
       }
+      cloudRel._esperaGravar();
       if (n) { try { cloudRel.enviarDecisoes(); } catch (e) {} }
     } finally { cloudRel._resolvendoUltima = false; }
     return n;
@@ -2012,7 +2048,9 @@ const cloudRel = {
       if (novo) return cloudRel.resolverConflito(e.clientId, 'local', Object.assign({ comoNovo: novo._id }, auto), { adiarEnvio: true });
     }
     if (r && r.conflict && r.conflictClientId && r.conflictClientId !== e.clientId) {
-      /* a nuvem andou de novo: este fica decidido, o novo segue a mesma regra */
+      /* a nuvem recusou de novo: este fica decidido, o novo segue a mesma
+         regra — mas só daqui a 30 min, para não virar laço */
+      try { (cloudRel._recusados || (cloudRel._recusados = new Map())).set(e.mod + '|' + e.legacyId, Date.now()); cloudRel._esperaGravar(); } catch (er) {}
       return cloudRel.resolverConflito(e.clientId, 'local', Object.assign({ novoConflito: r.conflictClientId }, auto), { adiarEnvio: true });
     }
     return false;
@@ -2058,14 +2096,74 @@ const cloudRel = {
   /* Conflito que aparece durante o trabalho não abre janela: entra na regra
      da última edição em segundo plano; o que ela não decidir fica na lista
      ("N conflitos preservados"), para ver quando quiser. */
-  _agendarResolucao() {
+  _agendarResolucao(opts) {
     if (cloudRel._resolucaoAgendada) return;
+    const lote = opts && opts.lote;
     cloudRel._resolucaoAgendada = setTimeout(async () => {
       cloudRel._resolucaoAgendada = null;
       let n = 0;
-      try { n = await cloudRel.resolverPelaUltimaEdicao(); } catch (e) {}
+      /* o que não é decisão de ninguém sai sozinho, sem tela: igual dos dois
+         lados, e as fotografias intermediárias do mesmo documento */
+      try { cloudRel.limparConflitosSemDivergencia(); } catch (e) {}
+      try { cloudRel.consolidarPorRegistro(); } catch (e) {}
+      try { n = await cloudRel.resolverPelaUltimaEdicao(lote ? { limite: lote } : {}); } catch (e) {}
       try { syncStatus.refresh(); nuvemEstado.renderMenu(); } catch (e) {}
     }, 1500);
+  },
+  /* FAXINA EM SEGUNDO PLANO. Enquanto houver conflito esperando, a regra da
+     última edição roda de minuto em minuto, em lotes, sem janela e sem botão.
+     Cada lote vai em série (enviarDecisoes já espaça os recibos). */
+  /* as esperas sobrevivem a recarregar a página (e valem para todas as abas) */
+  ESPERA_KEY: 'medsys.v7.conflitos.espera',
+  _esperaLer(tipo) {
+    try {
+      const o = JSON.parse(localStorage.getItem(cloudRel.ESPERA_KEY) || '{}')[tipo] || {};
+      const lim = Date.now() - 60 * 60e3;
+      return new Map(Object.keys(o).filter(k => o[k] > lim).map(k => [k, o[k]]));
+    } catch (e) { return new Map(); }
+  },
+  _esperaGravar() {
+    try {
+      const lim = Date.now() - 60 * 60e3, obj = m => { const o = {}; (m || new Map()).forEach((v, k) => { if (v > lim) o[k] = v; }); return o; };
+      localStorage.setItem(cloudRel.ESPERA_KEY, JSON.stringify({ t: obj(cloudRel._tentadosUltima), r: obj(cloudRel._recusados) }));
+    } catch (e) {}
+  },
+  /* uma aba só faz a faxina de cada vez */
+  _souLiderFaxina() {
+    try {
+      const k = 'medsys.v7.conflitos.lider', agora = Date.now();
+      if (!cloudRel._abaId) cloudRel._abaId = Math.random().toString(36).slice(2);
+      const l = JSON.parse(localStorage.getItem(k) || 'null');
+      if (l && l.aba !== cloudRel._abaId && agora - l.em < 150000) return false;
+      localStorage.setItem(k, JSON.stringify({ aba: cloudRel._abaId, em: agora }));
+      return true;
+    } catch (e) { return true; }
+  },
+  iniciarFaxinaConflitos() {
+    if (cloudRel._faxina) return;
+    const rodar = () => {
+      try { if (cloudRel.conflitosAguardandoDecisao() > 0 && cloudRel._souLiderFaxina()) cloudRel._agendarResolucao({ lote: 20 }); } catch (e) {}
+    };
+    cloudRel._faxina = setInterval(rodar, 60000);
+    setTimeout(rodar, 15000);
+  },
+  /* de onde vieram: por módulo, por dia e pelos campos que divergem — só
+     contagens e nomes de campo, nada do conteúdo */
+  resumoConflitos() {
+    const pend = cloudRel._conflitosLer().filter(x => x && x.status === 'pending' && !x.resolutionRequested);
+    const porMod = {}, porDia = {}, porCampo = {}, porOperacao = {}, porMotivo = {};
+    let semDiferenca = 0;
+    pend.forEach(x => {
+      const m = x.mod || x.tabela || '?'; porMod[m] = (porMod[m] || 0) + 1;
+      const d = String(x.createdAt || '').slice(0, 10) || '?'; porDia[d] = (porDia[d] || 0) + 1;
+      const op = x.operation || 'upsert'; porOperacao[op] = (porOperacao[op] || 0) + 1;
+      const mo = (x.metadata && x.metadata.motivo) || '?'; porMotivo[mo] = (porMotivo[mo] || 0) + 1;
+      const cs = (x.metadata && x.metadata.changedFields) || [];
+      if (!cs.length) semDiferenca++;
+      cs.forEach(c => { porCampo[c] = (porCampo[c] || 0) + 1; });
+    });
+    const registros = new Set(pend.map(x => x.mod + '|' + x.legacyId)).size;
+    return { total: pend.length, registros, porMod, porDia, porCampo, porOperacao, porMotivo, semDiferenca };
   },
   async abrirConflitosPendentes() {
     /* A última edição vale: o que a regra decide não chega a virar pergunta. */

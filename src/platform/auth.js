@@ -387,7 +387,7 @@ const auth = {
         });
       });
       document.querySelectorAll('.module tbody, .module .dropdown-menu, .module .print-meta, .module .ficha-resumo, .module .banner, .module [id$="-docs-lista"], .module [id$="-adendos-lista"], .module [id$="-lab-extras"]').forEach(el => { el.textContent = ''; });
-      ['meu-dia-lista','pl-fila-lista','orcamento-lista','ag-cal-dia','ag-cal-grid',
+      ['meu-dia-lista','pl-fila-lista','orcamento-lista','ag-cal-dia','ag-cal-grid','ag-tl-body','agv-pop',
         'pre-med-lista','pre-procs-lista','pre-premed-lista','consulta-procs-resumo',
         'fin-anexos-lista','equipe-aux-lista','disp-detalhes-body','ficha-topbar',
         'auditoria-lista','equipe-nuvem-lista','global-search-results',
