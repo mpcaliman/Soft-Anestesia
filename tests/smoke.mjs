@@ -27704,7 +27704,10 @@ await test('Abre pela Área de trabalho (ícones de Ajustes, Paciente conectado 
     const hoje = utils.hojeISO();
     store.setList('pacientes', []); store.setList('agenda', []);
     store.save('pacientes', { nome: 'Conectado Sintetico Teste', celular: '(73) 99999-0000', email: 'conectado@exemplo.test' });
-    const ag = store.save('agenda', { data: hoje, hora: '23:50', paciente: 'Conectado Sintetico Teste', status: 'agendado' });
+    /* amanhã às 10:00: dentro de 48 h e dos próximos 7 dias a qualquer hora do
+       dia em que o teste rodar (hoje às 23:50 falhava quando o CI rodava depois) */
+    const amanha = (() => { const d = new Date(); d.setDate(d.getDate() + 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); })();
+    const ag = store.save('agenda', { data: amanha, hora: '10:00', paciente: 'Conectado Sintetico Teste', status: 'agendado' });
     ui.navegar('conectado'); await new Promise(res => setTimeout(res, 200));
     out.waNoModulo = document.getElementById('module-conectado').contains(document.getElementById('wa-ajustes')) && !!document.getElementById('em-ajustes');
     out.botoes = !!document.querySelector('[data-cx-wa="' + ag._id + '"]') && !!document.querySelector('[data-cx-em="' + ag._id + '"]');
@@ -27792,6 +27795,62 @@ await test('SRPA na ficha não mexe no rascunho de OUTRO paciente do módulo SRP
     }
     return out;
   });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('TCLE na pré e SRPA na ficha funcionam como as outras seções: cabeçalho abre/fecha, botões visíveis, riscos adicionais e SRPA automática', async () => {
+  const page = await novaPagina();
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.evaluate(() => { location.hash = '#pre'; });
+  await page.waitForTimeout(500);
+  const r1 = await page.evaluate(() => ({
+    recolhida: document.getElementById('pre-tcle-card').classList.contains('collapsed'),
+    temCabecalho: !!document.querySelector('#pre-tcle-card .card-header .toggle-icon')
+  }));
+  await page.evaluate(sel => document.querySelector(sel).click(), '#pre-tcle-card .card-header');
+  await page.waitForTimeout(150);
+  await page.evaluate(() => { const f = document.getElementById('form-pre'); f.querySelector('[name="nome"]').value = 'Secao Sintetica Teste'; });
+  await page.evaluate(sel => document.querySelector(sel).click(), '#pre-tcle-abrir');
+  await page.waitForTimeout(300);
+  const r2 = await page.evaluate(() => ({
+    abriu: preTcle.ativo() && document.getElementById('pre-tcle-host').contains(document.getElementById('form-termo')),
+    camposVisiveis: document.querySelector('#form-termo [name="texto"]').offsetParent !== null,
+    riscos: document.getElementById('pre-tcle-riscos').offsetParent !== null
+  }));
+  await page.evaluate(sel => document.querySelector(sel).click(), '#pre-tcle-riscos');
+  await page.waitForTimeout(250);
+  const r3 = await page.evaluate(() => { const ok = document.getElementById('modal-backdrop').classList.contains('show') || !!document.querySelector('.modal-backdrop.show'); try { modal.close(); } catch (e) {} try { preTcle.fechar(); } catch (e) {} return { janelaRiscos: ok }; });
+  /* expandir/recolher tudo inclui a seção */
+  const r3b = await page.evaluate(() => { ui.recolherTodos('pre'); const c = document.getElementById('pre-tcle-card').classList.contains('collapsed'); ui.expandirTodos('pre'); return { segueOTodos: c && !document.getElementById('pre-tcle-card').classList.contains('collapsed') }; });
+  /* ficha */
+  await page.evaluate(() => { store.setList('anestesia', []); store.setList('recuperacao', []); location.hash = '#anestesia'; });
+  await page.waitForTimeout(600);
+  const r4 = await page.evaluate(() => ({
+    srpaRecolhida: document.getElementById('ficha-srpa-card').classList.contains('collapsed'),
+    srpaCabecalho: !!document.querySelector('#ficha-srpa-card .card-header .toggle-icon')
+  }));
+  await page.evaluate(sel => document.querySelector(sel).click(), '#ficha-srpa-card .card-header');
+  await page.waitForTimeout(150);
+  const r5 = await page.evaluate(() => ({
+    doisBotoes: document.getElementById('ficha-srpa-abrir').offsetParent !== null && document.getElementById('ficha-srpa-auto').offsetParent !== null
+  }));
+  await page.evaluate(() => { anestesia.limparSilencioso(); const f = document.getElementById('form-anestesia'); f.querySelector('[name="paciente_nome"]').value = 'Ficha Secao Teste'; f.querySelector('[name="data_anestesia"]').value = utils.hojeISO(); });
+  await page.evaluate(sel => document.querySelector(sel).click(), '#ficha-srpa-auto');
+  await page.waitForTimeout(300);
+  const r6 = await page.evaluate(() => { const ok = !!document.getElementById('srpa-auto-entrada'); try { modal.close(); } catch (e) {} return { janelaAutomatica: ok }; });
+  await page.evaluate(sel => document.querySelector(sel).click(), '#ficha-srpa-abrir');
+  await page.waitForTimeout(400);
+  const r7 = await page.evaluate(() => {
+    const out = { srpaAbriu: fichaSrpa.ativo() && document.getElementById('ficha-srpa-host').contains(document.getElementById('form-recuperacao')),
+      camposSrpa: document.querySelector('#form-recuperacao [name="alta"]').offsetParent !== null,
+      botaoPadrao: document.getElementById('ficha-srpa-padrao').offsetParent !== null };
+    try { fichaSrpa.fechar(); } catch (e) {}
+    store.setList('anestesia', []); store.setList('recuperacao', []);
+    return out;
+  });
+  const r = Object.assign({}, r1, r2, r3, r3b, r4, r5, r6, r7);
   const falhas = Object.keys(r).filter(k => !r[k]);
   assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
   await page.close();
