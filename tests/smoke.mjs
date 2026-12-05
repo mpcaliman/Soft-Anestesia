@@ -27704,7 +27704,10 @@ await test('Abre pela Área de trabalho (ícones de Ajustes, Paciente conectado 
     const hoje = utils.hojeISO();
     store.setList('pacientes', []); store.setList('agenda', []);
     store.save('pacientes', { nome: 'Conectado Sintetico Teste', celular: '(73) 99999-0000', email: 'conectado@exemplo.test' });
-    const ag = store.save('agenda', { data: hoje, hora: '23:50', paciente: 'Conectado Sintetico Teste', status: 'agendado' });
+    /* amanhã às 10:00: dentro de 48 h e dos próximos 7 dias a qualquer hora do
+       dia em que o teste rodar (hoje às 23:50 falhava quando o CI rodava depois) */
+    const amanha = (() => { const d = new Date(); d.setDate(d.getDate() + 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); })();
+    const ag = store.save('agenda', { data: amanha, hora: '10:00', paciente: 'Conectado Sintetico Teste', status: 'agendado' });
     ui.navegar('conectado'); await new Promise(res => setTimeout(res, 200));
     out.waNoModulo = document.getElementById('module-conectado').contains(document.getElementById('wa-ajustes')) && !!document.getElementById('em-ajustes');
     out.botoes = !!document.querySelector('[data-cx-wa="' + ag._id + '"]') && !!document.querySelector('[data-cx-em="' + ag._id + '"]');
