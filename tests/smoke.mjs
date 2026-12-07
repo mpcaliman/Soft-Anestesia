@@ -16,6 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { readAppSource } from './helpers/read-app-source.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -6074,9 +6075,9 @@ await test('Pré-lançamento: só entra na fila do médico depois de enviado, e 
   await page.close();
 });
 
-/* 91) Entrar sempre começa no Dashboard — e quem não tem acesso a ele cai no
-   primeiro módulo permitido, nunca numa tela em branco. */
-await test('Ao entrar, o app abre no Dashboard (ou no primeiro módulo permitido)', async () => {
+/* 91) Entrar sempre começa na Área de trabalho (04/12) — sem ela, no
+   Dashboard; sem ele, no primeiro módulo permitido, nunca numa tela em branco. */
+await test('Ao entrar, o app abre na Área de trabalho (ou no Dashboard, ou no primeiro módulo permitido)', async () => {
   const page = await novaPagina();
   const r = await page.evaluate(async () => {
     const out = {};
@@ -6085,15 +6086,23 @@ await test('Ao entrar, o app abre no Dashboard (ou no primeiro módulo permitido
     __smokeBindOrg('org-1', 'u');
     auth.usuarioAtual = () => ({ id: 'u', uid: 'u', organization_id: 'org-1', nome: 'Teste', perfil: 'admin' });
 
-    /* estava noutro módulo antes de entrar: vai para o Dashboard mesmo assim */
+    /* estava noutro módulo antes de entrar: vai para a Área de trabalho mesmo assim */
     location.hash = '#anestesia';
     await new Promise(r => setTimeout(r, 60));
     auth.podeAcessar = () => true;
     auth._desbloquear();
     await new Promise(r => setTimeout(r, 120));
-    out.vaiParaDashboard = location.hash === '#dashboard';
+    out.vaiParaAreaDeTrabalho = location.hash === '#trabalho';
 
-    /* secretária sem Dashboard: cai no primeiro módulo que ela pode abrir */
+    /* sem a Área de trabalho, mas com Dashboard: Dashboard */
+    location.hash = '#anestesia';
+    await new Promise(r => setTimeout(r, 60));
+    auth.podeAcessar = (m) => m !== 'trabalho';
+    auth._desbloquear();
+    await new Promise(r => setTimeout(r, 120));
+    out.semAreaVaiAoDashboard = location.hash === '#dashboard';
+
+    /* secretária sem nenhum dos dois: cai no primeiro módulo que ela pode abrir */
     location.hash = '#anestesia';
     await new Promise(r => setTimeout(r, 60));
     auth.podeAcessar = (m) => m === 'pacientes' || m === 'agenda';
@@ -6101,18 +6110,17 @@ await test('Ao entrar, o app abre no Dashboard (ou no primeiro módulo permitido
     await new Promise(r => setTimeout(r, 120));
     out.caiNoPermitido = location.hash === '#pacientes';
 
-    /* já estando no Dashboard, entrar não quebra nada */
+    /* já estando na Área de trabalho, entrar não quebra nada */
     auth.podeAcessar = () => true;
-    location.hash = '#dashboard';
+    location.hash = '#trabalho';
     await new Promise(r => setTimeout(r, 60));
     auth._desbloquear();
     await new Promise(r => setTimeout(r, 120));
-    out.mantemDashboard = location.hash === '#dashboard';
+    out.mantemArea = location.hash === '#trabalho' && state.currentModule === 'trabalho';
     return out;
   });
-  assert(r.vaiParaDashboard, 'entrar deveria abrir o Dashboard, mesmo vindo de outro módulo');
-  assert(r.caiNoPermitido, 'quem não tem Dashboard deveria cair no primeiro módulo permitido');
-  assert(r.mantemDashboard, 'já estando no Dashboard, entrar deveria mantê-lo');
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
   await page.close();
 });
 
@@ -27146,7 +27154,7 @@ await test('Pacote 03/12b: uso dos botões (só o nome da ação) e WhatsApp —
   const r = await page.evaluate(async () => {
     const out = {};
     window.confirm = () => true;
-    const salva = { rpc: programador._rpc, req: programador._req, fetch: window.fetch, gt: cloud._garantirToken, sess: cloud.session, cfgc: cloud.config, amb: ambiente.id, disp: cloudRel.disponivel };
+    const salva = { nrpc: nuvemReq.rpc, nreq: nuvemReq.req, rpc: programador._rpc, req: programador._req, fetch: window.fetch, gt: cloud._garantirToken, sess: cloud.session, cfgc: cloud.config, amb: ambiente.id, disp: cloudRel.disponivel };
     try {
       /* ---- uso dos botões ---- */
       usoBotoes._reset();
@@ -27158,7 +27166,7 @@ await test('Pacote 03/12b: uso dos botões (só o nome da ação) e WhatsApp —
       out.semTexto = !/Maria/.test(localStorage.getItem('medsys.v7.uso_botoes') || '');
       let enviado = null;
       ambiente.id = () => '10000000-0000-4000-8000-000000000001'; cloudRel.disponivel = () => true;
-      programador._rpc = async (nome, body) => { if (nome === 'app_registrar_uso_botoes') { enviado = body; return 1; } throw new Error('Could not find the function'); };
+      nuvemReq.rpc = programador._rpc = async (nome, body) => { if (nome === 'app_registrar_uso_botoes') { enviado = body; return 1; } throw new Error('Could not find the function'); };
       await usoBotoes.enviar();
       out.sobe = !!enviado && enviado.p_itens.length === 1 && enviado.p_itens[0].acao === 'financeiro.editar' && enviado.p_itens[0].vezes === 2 && Object.keys(usoBotoes._pendente()).length === 0;
       ui.navegar('programador'); await new Promise(res => setTimeout(res, 300));
@@ -27183,8 +27191,8 @@ await test('Pacote 03/12b: uso dos botões (só o nome da ação) e WhatsApp —
       out.selo = /📲 enviada/.test(document.getElementById('agenda-tbody').textContent) && !!document.querySelector('[data-wa-enviar="' + ag._id + '"]');
       /* resposta do paciente volta para a Agenda */
       let aplicada = null;
-      programador._req = async (path) => /whatsapp_mensagens/.test(path) ? [{ id: 'm1', agenda_ref: ag._id, resposta: 'confirmar', estado: 'respondida', respondida_em: new Date().toISOString() }] : [];
-      programador._rpc = async (nome, body) => { if (nome === 'app_whatsapp_resposta_aplicada') aplicada = body.p_id; return true; };
+      nuvemReq.req = programador._req = async (path) => /whatsapp_mensagens/.test(path) ? [{ id: 'm1', agenda_ref: ag._id, resposta: 'confirmar', estado: 'respondida', respondida_em: new Date().toISOString() }] : [];
+      nuvemReq.rpc = programador._rpc = async (nome, body) => { if (nome === 'app_whatsapp_resposta_aplicada') aplicada = body.p_id; return true; };
       const n = await whatsappConf.verificarRespostas();
       const ag2 = store.getById('agenda', ag._id);
       out.resposta = n === 1 && ag2.status === 'confirmado' && aplicada === 'm1' && /respondeu "confirmar"/.test(ag2.observacoes);
@@ -27200,7 +27208,7 @@ await test('Pacote 03/12b: uso dos botões (só o nome da ação) e WhatsApp —
       whatsappConf.salvarCfg({ ativo: false, horasAntes: 24 });
       out.ajustes = !!document.getElementById('wa-ajustes') && !!clinicaSync.CHAVES['medsys.v7.whatsapp_cfg'];
     } finally {
-      programador._rpc = salva.rpc; programador._req = salva.req; window.fetch = salva.fetch; cloud._garantirToken = salva.gt; cloud.session = salva.sess;
+      programador._rpc = salva.rpc; programador._req = salva.req; nuvemReq.rpc = salva.nrpc; nuvemReq.req = salva.nreq; window.fetch = salva.fetch; cloud._garantirToken = salva.gt; cloud.session = salva.sess;
       cloud.config = salva.cfgc; ambiente.id = salva.amb; cloudRel.disponivel = salva.disp;
       store.setList('agenda', []); store.setList('pacientes', []); usoBotoes._reset();
     }
@@ -27514,6 +27522,16 @@ await test('Impressão no app do iPhone: imprime na própria página, PDF/Compar
     window.dispatchEvent(new Event('afterprint'));
     window.open = wo; printPreview.modoApp = mo; window.print = wp;
     out.limpou = !document.body.classList.contains('printing-preview');
+    /* celular no navegador (sem ser app): também na própria página, no mesmo toque */
+    let chamouNoToque = false; abriu = false;
+    window.open = () => { abriu = true; return null; };
+    const ec = printPreview.emCelular; printPreview.emCelular = () => true;
+    window.print = () => { chamouNoToque = document.body.classList.contains('printing-preview'); window.dispatchEvent(new Event('beforeprint')); };
+    printPreview.imprimir();
+    out.celularNoToque = chamouNoToque && !abriu;
+    window.dispatchEvent(new Event('afterprint'));
+    window.open = wo; printPreview.emCelular = ec; window.print = wp;
+    out.celularLimpou = !document.body.classList.contains('printing-preview');
     try { printPreview.fechar(); } catch (e) {}
     return out;
   });
@@ -27521,6 +27539,30 @@ await test('Impressão no app do iPhone: imprime na própria página, PDF/Compar
   assert(/Voltar ao Soft/.test(fonte) && !/SisAnestesia/.test(fonte), 'barra de voltar renomeada');
   const falhas = Object.keys(r).filter(k => !r[k]);
   assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Conflitos: rascunho em edição gera UM conflito por ficha, atualizado com a última edição', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    await __smokePrepareQueue('org-um', 'u-um');
+    cloudRel._limparConflitosMemoria && cloudRel._limparConflitosMemoria();
+    const antes = cloudRel._conflitosLer().length;
+    const nuvem = { id: 'live_anestesia', dados: { obs: 'versão da nuvem' }, _draftVersion: 5 };
+    const a = cloudRel.registrarConflito('anestesia', { id: 'live_anestesia', dados: { obs: 'correção 1' }, _draftVersion: 4 }, nuvem,
+      { tabela: 'drafts', legacyId: 'live_anestesia', operation: 'draft_upsert' });
+    const b = cloudRel.registrarConflito('anestesia', { id: 'live_anestesia', dados: { obs: 'correção 12' }, _draftVersion: 4 }, nuvem,
+      { tabela: 'drafts', legacyId: 'live_anestesia', operation: 'draft_upsert' });
+    const c = cloudRel.registrarConflito('anestesia', { id: 'live_anestesia', dados: { obs: 'correção 123' }, _draftVersion: 4 }, nuvem,
+      { tabela: 'drafts', legacyId: 'live_anestesia', operation: 'draft_upsert' });
+    const outra = cloudRel.registrarConflito('pre', { id: 'live_pre', dados: { obs: 'x' } }, { id: 'live_pre', dados: { obs: 'y' } },
+      { tabela: 'drafts', legacyId: 'live_pre', operation: 'draft_upsert' });
+    const lst = cloudRel._conflitosLer();
+    return { novos: lst.length - antes, mesmo: !!a && a === b && b === c && a.clientId === c.clientId,
+      ultima: c && c.proposed && c.proposed.dados && c.proposed.dados.obs, outraSeparada: !!outra && outra.clientId !== a.clientId };
+  });
+  assert(r.novos === 2, JSON.stringify(r));
+  assert(r.mesmo && r.ultima === 'correção 123' && r.outraSeparada, JSON.stringify(r));
   await page.close();
 });
 
@@ -27738,6 +27780,93 @@ await test('Abre pela Área de trabalho (ícones de Ajustes, Paciente conectado 
   await page.close();
 });
 
+await test('Portal na equipe: pedido vira Agenda + cadastro + alerta; lista de espera e avisos fixos na Área de trabalho; bolas na Agenda; emitentes da NF; bloqueio vira hash', async () => {
+  const page = await novaPagina();
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const r = await page.evaluate(async () => {
+    const out = {};
+    window.confirm = () => true;
+    store.setList('pacientes', []); store.setList('agenda', []); store.setList('financeiro', []);
+    const amanha = (() => { const d = new Date(); d.setDate(d.getDate() + 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); })();
+    const ini = amanha + 'T10:00:00-03:00', fim = amanha + 'T10:30:00-03:00';
+    /* 1) pedido do portal → Agenda + cadastro novo a conferir + alerta */
+    const ped = { id: 'ped-1', protocolo: 'ABC123', tipo: 'pre', inicio: ini, fim, local: 'Consultório', status: 'aguardando', alteracoes: [], anexos: [],
+      paciente: { nome: 'Portal Sintetico Teste', cpf: '52998224725', nascimento: '1980-05-01', celular: '73999990000', pagamento: 'particular' } };
+    const ag = portalPaciente.aplicarPedido(ped);
+    const cad = (store.list('pacientes') || []).find(p => p.nome === 'Portal Sintetico Teste');
+    out.agenda = !!ag && ag._id === 'portal_ped-1' && ag.hora === '10:00' && ag._portalAlerta === 'novo' && ag.status === 'agendado';
+    out.cadastroNovo = !!cad && cad._conferir && cad._origemPortal && ag._patientRef === cad._id;
+    out.alerta = portalPaciente.alertas().some(a => a.tipo === 'novo' && a.nome === 'Portal Sintetico Teste');
+    /* remarcou pelo portal: alerta e contagem */
+    const ag2 = portalPaciente.aplicarPedido(Object.assign({}, ped, { inicio: amanha + 'T10:30:00-03:00', fim: amanha + 'T11:00:00-03:00', alteracoes: [{ acao: 'remarcou' }] }));
+    out.remarcou = ag2._portalAlerta === 'remarcou' && ag2._remarcacoes === 1;
+    /* 2) editar na Agenda mantém a origem do portal e conta remarcação */
+    agenda.editar(ag2._id); await new Promise(res => setTimeout(res, 100));
+    const fAg = document.getElementById(agenda.formId);
+    fAg.querySelector('[name="hora"]').value = '11:00';
+    agenda.salvar();
+    const ag3 = store.getById('agenda', ag2._id);
+    out.editarMantemPortal = !!(ag3 && ag3._portal && ag3._portal.protocolo === 'ABC123') && ag3._remarcacoes === 2;
+    out.bolaLaranja = /ag-marca remarca/.test(agendaView.marcas(ag3));
+    /* faltas: vermelha com 1, roxa com 2 */
+    store.save('agenda', { data: '2026-01-10', hora: '09:00', paciente: 'Falta Sintetica Teste', status: 'faltou' });
+    const fx = store.save('agenda', { data: amanha, hora: '15:00', paciente: 'Falta Sintetica Teste', status: 'agendado' });
+    agendaView._histCache = null;
+    out.bolaVermelha = /ag-marca falta1/.test(agendaView.marcas(fx)) && !/falta2/.test(agendaView.marcas(fx));
+    store.save('agenda', { data: '2026-02-10', hora: '09:00', paciente: 'Falta Sintetica Teste', status: 'faltou' });
+    agendaView._histCache = null;
+    out.bolaRoxa = /ag-marca falta2/.test(agendaView.marcas(fx));
+    out.semBolaQuemNaoFalta = agendaView.marcas({ paciente: 'Ninguem Sintetico', status: 'agendado' }) === '';
+    out.statusFaltou = !!document.querySelector('#' + agenda.formId + ' [name="status"] option[value="faltou"]') && !!document.querySelector('#ag-f-status option[value="faltou"]');
+    /* 3) lista de espera lida da nuvem */
+    const reqOrig = nuvemReq.req;
+    nuvemReq.req = async (path) => /status=eq\.espera/.test(path) ? [
+      { id: 'e1', protocolo: 'ESP001', tipo: 'pre', created_at: new Date().toISOString(), paciente: { nome: 'Espera Sintetica Normal', celular: '73911112222', pagamento: 'particular' } },
+      { id: 'e2', protocolo: 'ESP002', tipo: 'pre', created_at: new Date().toISOString(), paciente: { nome: 'Espera Sintetica Urgente', celular: '73933334444', pagamento: 'plano', plano: 'Plano X', cirurgia_proxima_semana: true } }] : [];
+    await portalPaciente.carregarEspera();
+    nuvemReq.req = reqOrig;
+    const le = portalPaciente.listaEspera();
+    out.esperaUrgentePrimeiro = le.length === 2 && le[0].nome === 'Espera Sintetica Urgente';
+    out.esperaHtml = /cirurgia na próxima semana/.test(portalPaciente.htmlEspera());
+    out.esperaAlerta = portalPaciente.alertas().some(a => a.tipo === 'espera' && a.nome === 'Espera Sintetica Urgente');
+    /* 4) avisos fixos na Área de trabalho */
+    ui.navegar('trabalho'); await new Promise(res => setTimeout(res, 200));
+    const fx0 = document.getElementById('at-fixos');
+    out.fixos = !!fx0 && !!fx0.querySelector('[data-at-fixo="conferir"]') && !!fx0.querySelector('[data-at-fixo="espera"]') &&
+      /Espera Sintetica Urgente/.test(fx0.textContent) && /Novo agendamento pelo paciente|Paciente remarcou/.test(fx0.textContent);
+    out.fixoConferirConta = /a conferir\s*1/.test(fx0.querySelector('[data-at-fixo="conferir"]').textContent.replace(/\s+/g, ' '));
+    /* 5) emitentes e texto da NF */
+    contabil.gravarCfg({ emitentes: [
+      { id: 'em1', tipo: 'PJ', nome: 'Clinica Sintetica Ltda', fantasia: 'Clinica Sintetica', documento: '00.000.000/0001-00', padrao: true, ativo: true },
+      { id: 'em2', tipo: 'PF', nome: 'Doutor Sintetico', documento: '000.000.000-00', anestesista: 'Dr Anest Sintetico', crm: '1234', ativo: true }],
+      descricao: 'Anestesia em {paciente} ({cpf_paciente}) dia {data} por {anestesista} CRM {crm}' });
+    const hoje = utils.hojeISO();
+    const f1 = store.save('financeiro', { paciente: 'Portal Sintetico Teste', data_proc: hoje, valor_previsto: 500, valor_recebido: 500, data_recebimento: hoje, status: 'recebido', anestesista: 'Dr Anest Sintetico' });
+    const f2 = store.save('financeiro', { paciente: 'Outro Sintetico', data_proc: hoje, valor_previsto: 200, valor_recebido: 200, data_recebimento: hoje, status: 'recebido' });
+    out.sugereLigado = (contabil.emitenteSugerido(f1) || {}).id === 'em2' && (contabil.emitenteSugerido(f2) || {}).id === 'em1';
+    const n1 = contabil.registrarNota(f1._id, { numero: '9001', data: hoje });
+    contabil.registrarNota(f2._id, { numero: '9002', data: hoje });
+    out.descricao = n1 && n1.nfse.emitente.id === 'em2' && /Portal Sintetico Teste \(529\.?982\.?247-?25|Portal Sintetico Teste \(52998224725/.test(n1.nfse.descricao) && /CRM 1234/.test(n1.nfse.descricao);
+    const t = contabil.totais(hoje.slice(0, 7));
+    out.porEmitente = t.porEmitente['Doutor Sintetico'] && t.porEmitente['Doutor Sintetico'].notas === 1 && t.porEmitente['Clinica Sintetica'] && t.porEmitente['Clinica Sintetica'].valor === 200;
+    const csv = contabil.csv(hoje.slice(0, 7));
+    out.csv = /Emitente;CNPJ\/CPF emitente;Descrição NF/.test(csv) && /Clinica Sintetica;00\.000\.000\/0001-00/.test(csv);
+    out.cfgSincroniza = !!clinicaSync.CHAVES['medsys.v7.contabil_cfg'] && !!clinicaSync.CHAVES['medsys.v7.msg_prontas'];
+    /* 6) mensagens prontas */
+    out.msgPronta = msgProntas.preencher('Olá {nome}, dia {data} às {hora} em {local}', { paciente: 'Portal Sintetico Teste', data: '2026-12-10', hora: '10:00:00', local: 'Sala 2' }) === 'Olá Portal, dia 10/12/2026 às 10:00 em Sala 2';
+    /* 7) bloqueio de agendamento vira hash (CPF e nome + nascimento), nunca dado aberto */
+    store.save('pacientes', { nome: 'Bloqueado Sintetico', cpf: '111.444.777-35', nascimento: '1970-01-01', bloqueios: { agenda: { ativo: true, motivo: 'teste', em: new Date().toISOString() } } });
+    const hs = await portalPaciente.hashesRestritos();
+    out.hashes = hs.length === 2 && hs.every(h => /^[0-9a-f]{64}$/.test(h));
+    store.setList('financeiro', []); store.setList('agenda', []); store.setList('pacientes', []);
+    try { contabil.gravarCfg({}); } catch (e) {}
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
 await test('SRPA na ficha não mexe no rascunho de OUTRO paciente do módulo SRPA; barra enxuta sem laço de atualização', async () => {
   const page = await novaPagina();
   await page.setViewportSize({ width: 1400, height: 900 });
@@ -27854,6 +27983,161 @@ await test('TCLE na pré e SRPA na ficha funcionam como as outras seções: cabe
   const falhas = Object.keys(r).filter(k => !r[k]);
   assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
   await page.close();
+});
+
+await test('Portal do paciente (portal.html): agenda só nos horários livres, exige os obrigatórios e a LGPD, entra com CPF + nascimento, lê o termo e assina com desenho + selfie', async () => {
+  const { createPortalHandler } = await import(new URL('../supabase/functions/portal/handler.mjs', import.meta.url).href);
+  const ORG = '10000000-0000-4000-8000-000000000001', PROJ = 'abcdefghijklmnopqrst';
+  const amanha = new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10);
+  const dow = new Date(amanha + 'T12:00:00Z').getUTCDay();
+  const cfg = { organization_id: ORG, ativo: true, nome_exibicao: 'Clínica Sintética', confirmacao: 'aprovacao', antecedencia_h: 1, janela_dias: 5, prazo_alteracao_h: 1,
+    tipos: [{ k: 'pre', rot: 'Consulta pré-anestésica', duracao: 30 }, { k: 'consulta', rot: 'Consulta', duracao: 30 }], regras: [{ dias: [dow], inicio: '10:00', fim: '11:00', local: 'Consultório' }], bloqueios: [], lgpd_texto: 'Aviso LGPD sintético',
+    restritos: [createHash('sha256').update(ORG + ':' + '11144477735').digest('hex')] };
+  const t = { pedidos: [], docs: [], sessoes: [], tent: [], arquivos: new Map() };
+  let seq = 0;
+  const db = {
+    ehMembro: async (u, org) => u === 'u-1' && org === ORG, config: async (org) => (org === ORG ? cfg : null),
+    ocupados: async () => t.pedidos.filter(p => ['aguardando', 'confirmado'].includes(p.status)).map(p => ({ id: p.id, inicio: p.inicio, fim: p.fim })),
+    falhas: async (org, k, desde, todas) => t.tent.filter(x => x.k === k && (todas || x.falhou)).length,
+    registrarTentativa: async (org, k, falhou) => { t.tent.push({ k, falhou }); },
+    inserirPedido: async (l) => { const id = 'p' + (++seq); t.pedidos.push({ id, created_at: new Date().toISOString(), anexos: [], alteracoes: [], ...l }); return { id }; },
+    pedido: async (id) => t.pedidos.find(p => p.id === id) || null, pedidoPorProtocolo: async (o, pr) => t.pedidos.find(p => p.protocolo === pr) || null,
+    atualizarPedido: async (id, patch) => { Object.assign(t.pedidos.find(p => p.id === id), patch); },
+    pedidosDaPessoa: async (o, h, n) => t.pedidos.filter(p => p.cpf_hash === h && p.nascimento === n),
+    criarSessao: async (r) => { t.sessoes.push(r); }, sessao: async (h) => t.sessoes.find(s => s.token_hash === h) || null,
+    documentosDaPessoa: async (o, h, n) => t.docs.filter(d => d.cpf_hash === h && d.nascimento === n), documento: async (id) => t.docs.find(d => d.id === id) || null,
+    inserirDocumento: async (r) => { t.docs.push({ ...r }); }, atualizarDocumento: async (id, patch) => { Object.assign(t.docs.find(d => d.id === id), patch); },
+    cancelarDocumentosRef: async () => {},
+  };
+  const storage = { put: async (p, b) => { t.arquivos.set(p, Buffer.from(b)); }, get: async (p) => t.arquivos.get(p) || null };
+  const pdf = { assinar: async (orig, info) => Buffer.concat([Buffer.from(orig), Buffer.from('\n%ASSINADO ' + info.codigo)]) };
+  const h = createPortalHandler({ env: () => '', getUser: async j => (j === 'jwt-ok' ? { id: 'u-1' } : null), db, storage, pdf });
+  /* um PDF válido de uma página, para o leitor do termo */
+  const pdfMin = (() => {
+    const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+      null, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+    const fluxo = 'BT /F1 14 Tf 20 100 Td (Termo sintetico) Tj ET';
+    objs[3] = '<< /Length ' + fluxo.length + ' >>\nstream\n' + fluxo + '\nendstream';
+    let out = '%PDF-1.4\n'; const offs = [];
+    objs.forEach((o, i) => { offs.push(out.length); out += (i + 1) + ' 0 obj\n' + o + '\nendobj\n'; });
+    const xref = out.length;
+    out += 'xref\n0 ' + (objs.length + 1) + '\n0000000000 65535 f \n' + offs.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('');
+    out += 'trailer\n<< /Size ' + (objs.length + 1) + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF';
+    return Buffer.from(out, 'latin1');
+  })();
+  const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+  const server = createServer(async (req, res) => {
+    const p = req.url.split('?')[0];
+    try { const data = await readFile(resolve(APP_ROOT, '.' + p)); res.writeHead(200, { 'Content-Type': TIPOS[p.slice(p.lastIndexOf('.'))] || 'application/octet-stream' }); res.end(data); }
+    catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const ctx = await browser.newContext({ viewport: { width: 420, height: 860 } });
+  try {
+    const page = await ctx.newPage();
+    const erros = []; page.on('pageerror', e => erros.push(e.message));
+    page.on('dialog', d => d.accept());
+    await page.route('**://' + PROJ + '.supabase.co/functions/v1/portal**', async route => {
+      const rq = route.request();
+      if (rq.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'content-type', 'Access-Control-Allow-Methods': 'POST' } });
+      const r = await h(new Request(rq.url(), { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '1.2.3.4' }, body: rq.postData() || '{}' }));
+      return route.fulfill({ status: r.status, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }, body: await r.text() });
+    });
+    await page.goto('http://127.0.0.1:' + server.address().port + '/portal.html#o=' + ORG + '&p=' + PROJ);
+    await page.waitForSelector('text=Agendar consulta');
+    const out = {};
+    out.nomeClinica = (await page.textContent('#pt-clinica')) === 'Clínica Sintética';
+    await page.click('text=Agendar consulta');
+    /* o paciente escolhe: pré-anestésico (vai operar) ou consulta */
+    await page.waitForSelector('text=O que você precisa?');
+    out.escolheTipo = !!(await page.$('text=Pré-anestésico — vou fazer uma cirurgia')) && !!(await page.$('button.pt-btn:text-is("💬 Consulta")'));
+    /* CPF bloqueado pela clínica: recado, nenhum horário */
+    await page.click('text=Pré-anestésico — vou fazer uma cirurgia');
+    let idf = await page.$$('.pt-campo input');
+    await idf[0].fill('11144477735'); await idf[1].fill('1970-01-01');
+    await page.click('button.pt-btn:has-text("Continuar")');
+    await page.waitForSelector('text=Fale com a secretaria');
+    out.bloqueadoSemHorario = /secretaria/.test(await page.textContent('#pt-app')) && !(await page.$('.pt-hora'));
+    await page.click('text=Voltar');
+    await page.click('text=Agendar consulta');
+    await page.click('text=Pré-anestésico — vou fazer uma cirurgia');
+    idf = await page.$$('.pt-campo input');
+    await idf[0].fill('52998224725'); await idf[1].fill('1980-05-01');
+    await page.click('button.pt-btn:has-text("Continuar")');
+    await page.waitForSelector('.pt-hora');
+    out.temListaDeEspera = !!(await page.$('text=Entrar na lista de espera'));
+    out.soLivres = (await page.$$eval('.pt-hora', b => b.map(x => x.textContent))).join(',') === '10:00,10:30';
+    await page.click('.pt-hora >> nth=1');
+    await page.click('text=Continuar');
+    const campos = await page.$$('.pt-campo input');
+    out.cpfJaPreenchido = (await campos[1].inputValue()).replace(/\D/g, '') === '52998224725';
+    await campos[0].fill('Paciente Sintetico Portal');
+    await campos[3].fill('73999990000');
+    await page.selectOption('.pt-campo select', 'particular');
+    const btn = page.locator('button.pt-btn', { hasText: 'Agendar' });
+    out.travadoSemLgpd = await btn.isDisabled();
+    await page.check('text=Li e concordo com o envio');
+    out.liberaComTudo = !(await btn.isDisabled());
+    await btn.click();
+    await page.waitForSelector('text=Agendamento recebido');
+    out.gravou = t.pedidos.length === 1 && t.pedidos[0].paciente.nome === 'Paciente Sintetico Portal' && t.pedidos[0].status === 'aguardando';
+    /* a equipe envia o TCLE (rota da equipe, com login) */
+    const env = await (await h(new Request('https://x/functions/v1/portal?op=staff_documento', { method: 'POST', headers: { Authorization: 'Bearer jwt-ok' },
+      body: JSON.stringify({ org: ORG, tipo: 'tcle', titulo: 'Termo de consentimento', nome: 'Paciente', cpf: '52998224725', nascimento: '1980-05-01', pdf: pdfMin.toString('base64') }) }))).json();
+    out.enviou = !!env.id;
+    await page.click('text=Voltar ao início');
+    await page.click('text=Assinar termo de consentimento');
+    const ids = await page.$$('.pt-campo input');
+    await ids[0].fill('52998224725'); await ids[1].fill('1980-05-01');
+    await page.click('button.pt-btn:has-text("Entrar")');
+    await page.waitForSelector('text=Meus agendamentos');
+    const areaTxt = await page.textContent('#pt-app');
+    out.areaSoPrimeiroNome = /Olá, Paciente!/.test(areaTxt) && !/52998224725|99999/.test(areaTxt);
+    out.veAgendamento = /10:30/.test(areaTxt);
+    await page.click('text=Ler e assinar');
+    await page.waitForSelector('.pt-pdf canvas');
+    await page.$eval('.pt-pdf', e => { e.scrollTop = e.scrollHeight; e.dispatchEvent(new Event('scroll')); });
+    await page.waitForFunction(() => !document.querySelector('.pt-check input').disabled);
+    await page.check('.pt-check input');
+    await page.click('text=Assinar aqui');
+    const q = await page.$('.pt-quadro'); const bb = await q.boundingBox();
+    await page.mouse.move(bb.x + 20, bb.y + 40); await page.mouse.down();
+    for (let i = 0; i < 20; i++) await page.mouse.move(bb.x + 20 + i * 10, bb.y + 40 + (i % 2) * 30);
+    await page.mouse.up();
+    await page.fill('.pt-campo input[autocomplete="name"]', 'Paciente Sintetico Portal');
+    const selfiePng = await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 40; c.height = 40; const x = c.getContext('2d'); x.fillStyle = '#c96'; x.fillRect(0, 0, 40, 40); return c.toDataURL('image/png').split(',')[1]; });
+    await page.setInputFiles('input[type=file][capture]', { name: 'selfie.png', mimeType: 'image/png', buffer: Buffer.from(selfiePng, 'base64') });
+    await page.waitForSelector('img.pt-selfie:not(.pt-oculto)');
+    await page.click('button.pt-btn:has-text("Assinar")');
+    await page.waitForSelector('text=Termo assinado');
+    const d0 = t.docs[0];
+    out.assinou = d0.status === 'assinado' && d0.evidencias.pdf_hash_visto === d0.pdf_hash && t.arquivos.has(d0.evidencias.selfie_path);
+    out.temCopia = !!(await page.$('text=Baixar minha cópia'));
+    /* lista de espera: mesmos dados obrigatórios + "cirurgia na próxima semana" */
+    await page.goto('http://127.0.0.1:' + server.address().port + '/portal.html?v=2#o=' + ORG + '&p=' + PROJ);
+    await page.click('text=Agendar consulta');
+    await page.click('text=Pré-anestésico — vou fazer uma cirurgia');
+    idf = await page.$$('.pt-campo input');
+    await idf[0].fill('39053344705'); await idf[1].fill('1985-03-03');
+    await page.click('button.pt-btn:has-text("Continuar")');
+    await page.click('text=Entrar na lista de espera');
+    await page.waitForSelector('text=Minha cirurgia está prevista para a próxima semana');
+    const ce = await page.$$('.pt-campo input');
+    await ce[0].fill('Outra Paciente Sintetica'); await ce[3].fill('73988887777');
+    await page.selectOption('.pt-campo select', 'particular');
+    await page.check('text=Minha cirurgia está prevista para a próxima semana');
+    const be = page.locator('button.pt-btn', { hasText: 'Entrar na lista de espera' });
+    out.esperaTravadaSemLgpd = await be.isDisabled();
+    await page.check('text=Li e concordo com o envio');
+    await be.click();
+    await page.waitForSelector('text=Você está na lista de espera');
+    const pe = t.pedidos.find(p => p.status === 'espera');
+    out.esperaGravou = !!pe && pe.inicio === null && pe.paciente.cirurgia_proxima_semana === true;
+    out.semErros = erros.length === 0;
+    const falhas = Object.keys(out).filter(k => !out[k]);
+    assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(out) + ' ' + erros.join(' | '));
+  } finally { await ctx.close(); server.close(); }
 });
 
 await browser.close();

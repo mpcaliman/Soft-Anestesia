@@ -1,0 +1,76 @@
+# Portal do paciente — passo a passo
+
+O portal é uma página simples (`portal.html`) que o paciente abre pelo link geral da clínica, sem login e sem baixar nada. Por ela o paciente:
+
+- agenda nos horários que você liberou;
+- entra na lista de espera quando não há vaga;
+- remarca ou desmarca a consulta;
+- assina o termo de consentimento (TCLE) e baixa documentos.
+
+Para remarcar, desmarcar ou ver os documentos, entra com o **CPF e a data de nascimento**.
+
+## 1. Aplicar a migração 0039 (uma vez)
+
+1. Abra o Supabase, vá em **SQL Editor** e clique em **New query**.
+2. Cole todo o conteúdo de `database/migrations/0039_portal_do_paciente.sql`.
+3. Clique em **Run**.
+
+A migração cria:
+
+- as tabelas `portal_config`, `portal_pedidos` (agendamentos e lista de espera), `portal_documentos`, `portal_sessoes` e `portal_tentativas`;
+- as funções `app_portal_salvar_config`, `app_portal_restritos`, `app_portal_pedido_decidir` e `app_portal_documento_processado`;
+- o bucket privado `portal-paciente`.
+
+Ela não altera nenhuma tabela, dado ou permissão que já existe.
+
+## 2. Publicar a função `portal` (uma vez, e a cada atualização dela)
+
+No terminal, na pasta do projeto:
+
+```
+supabase functions deploy portal --no-verify-jwt
+```
+
+O `--no-verify-jwt` é necessário porque o paciente não tem login. Mesmo assim, as rotas da equipe conferem o login dentro da função.
+
+## 3. Horários (Agenda)
+
+Abra **Agenda** e clique em **🗓️ Agendamento online**. Ali você define:
+
+- os tipos oferecidos: o paciente escolhe entre **Pré-anestésico (vou fazer uma cirurgia)** e **Consulta**;
+- os dias da semana, as faixas de horário, a duração e o local;
+- os bloqueios por data, a antecedência mínima, a janela de dias e o prazo para alterar;
+- se a confirmação é automática ou exige aprovação da equipe;
+- o texto da LGPD.
+
+Por fim, ligue o agendamento online.
+
+## 4. Quem pode mudar os horários (Ajustes)
+
+Vá em **Ajustes**, depois **Equipe da nuvem**, e use o quadro **Agendamento online**. O gestor marca quem mais da clínica pode mudar os dias e horários. O gestor sempre pode.
+
+## 5. Enviar o link
+
+Em **Paciente conectado**, no cartão **🔗 Portal do paciente**, você tem:
+
+- **Copiar link**;
+- **Enviar link pelo WhatsApp**;
+- o **QR code**.
+
+O mesmo QR sai no fim da avaliação pré-anestésica impressa.
+
+## Como fica no dia a dia
+
+- **Avisos fixos na Área de trabalho:**
+  - novo agendamento, remarcação, desmarcação e termo assinado;
+  - paciente novo pelo link a conferir;
+  - lista de espera, com destaque para quem tem cirurgia na próxima semana;
+  - pendências de convênio.
+- **Na Agenda:** o pedido aparece como "agendado pelo paciente" e o horário some para os próximos.
+- **Bolas na frente do nome do paciente na Agenda:**
+  - 🟠 remarca com frequência (2 ou mais remarcações);
+  - 🔴 faltou 1 vez;
+  - 🟣 faltou 2 ou mais vezes.
+  - Para registrar a falta, use o status **Faltou** no compromisso.
+- **Bloqueio:** o paciente com agendamento bloqueado (Meu paciente → 🔒) não vê horário nenhum no portal. Ele recebe só o recado para falar com a secretaria. O bloqueio sobe para a nuvem apenas como código (hash) do CPF, ou do nome com a data de nascimento, nunca o dado aberto.
+- **Cadastro:** o paciente é ligado ao cadastro pelo CPF, ou pelo nome com a data de nascimento. Se não existir, nasce um cadastro marcado "🆕 Novo pelo link — conferir" em Pacientes.

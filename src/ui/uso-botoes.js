@@ -51,7 +51,7 @@ window.usoBotoes = (() => {
     try { if (!org || !(typeof cloudRel !== 'undefined' && cloudRel.disponivel())) return 0; } catch (e) { return 0; }
     enviando = true;
     try {
-      await programador._rpc('app_registrar_uso_botoes', { p_org: org, p_itens: itens });
+      await nuvemReq.rpc('app_registrar_uso_botoes', { p_org: org, p_itens: itens });
       itens.forEach(it => { const k = it.dia + '|' + it.acao; pendente[k] -= it.vezes; if (pendente[k] <= 0) delete pendente[k]; });
       return itens.length;
     } catch (e) {

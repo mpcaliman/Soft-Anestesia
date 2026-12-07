@@ -17,6 +17,7 @@ const auth = {
     { key: 'dashboard',   label: 'Dashboard' },
     { key: 'pacientes',   label: 'Pacientes' },
     { key: 'agenda',      label: 'Agenda' },
+    { key: 'conectado',   label: 'Paciente conectado' },
     { key: 'consulta',    label: 'Consulta / Dor' },
     { key: 'pre',         label: 'Pré-anestésica' },
     { key: 'termo',       label: 'Termo (TCLE)' },
@@ -26,6 +27,7 @@ const auth = {
     { key: 'anestesia',   label: 'Ficha de anestesia' },
     { key: 'recuperacao', label: 'Recuperação pós' },
     { key: 'financeiro',  label: 'Financeiro' },
+    { key: 'contabil',    label: 'Contábil' },
     { key: 'orcamento',   label: 'Orçamentos' },
     { key: 'doses',       label: 'Doses & Infusões' },
     { key: 'ajustes',     label: 'Ajustes' }
@@ -36,17 +38,17 @@ const auth = {
   PERFIS: {
     admin: {
       label: 'Administrador',
-      modulos: ['dashboard','pacientes','agenda','consulta','pre','termo','prescricao','documentos','risco','anestesia','recuperacao','financeiro','orcamento','doses','ajustes'],
+      modulos: ['dashboard','pacientes','agenda','conectado','consulta','pre','termo','prescricao','documentos','risco','anestesia','recuperacao','financeiro','contabil','orcamento','doses','ajustes'],
       soImpressao: []
     },
     medico: {
       label: 'Médico',
-      modulos: ['dashboard','pacientes','agenda','consulta','pre','termo','prescricao','documentos','risco','anestesia','recuperacao','financeiro','orcamento','doses'],
+      modulos: ['dashboard','pacientes','agenda','conectado','consulta','pre','termo','prescricao','documentos','risco','anestesia','recuperacao','financeiro','contabil','orcamento','doses'],
       soImpressao: []
     },
     secretaria: {
       label: 'Secretária / Auxiliar',
-      modulos: ['dashboard','pacientes','agenda','pre','termo','prescricao','documentos','financeiro','orcamento'],
+      modulos: ['dashboard','pacientes','agenda','conectado','pre','termo','prescricao','documentos','financeiro','contabil','orcamento'],
       soImpressao: ['prescricao'],
       /* Na pré, edita só comorbidades, medicações em uso e exames (regiões
          marcadas com data-sec-edit). O restante fica travado (só leitura). */
@@ -67,23 +69,23 @@ const auth = {
      UI (o que cada um vê/edita/imprime) ao papel definido no servidor. */
   ROLE_PERMS: {
     gestor: { perfil: 'admin',
-      modulos: ['dashboard','pacientes','agenda','consulta','pre','termo','prescricao','documentos','risco','anestesia','recuperacao','financeiro','orcamento','doses','ajustes'],
+      modulos: ['dashboard','pacientes','agenda','conectado','consulta','pre','termo','prescricao','documentos','risco','anestesia','recuperacao','financeiro','contabil','orcamento','doses','ajustes'],
       soImpressao: [] },
     anestesiologista: { perfil: 'medico',
-      modulos: ['dashboard','pacientes','agenda','consulta','pre','termo','prescricao','documentos','risco','anestesia','recuperacao','financeiro','orcamento','doses'],
+      modulos: ['dashboard','pacientes','agenda','conectado','consulta','pre','termo','prescricao','documentos','risco','anestesia','recuperacao','financeiro','contabil','orcamento','doses'],
       soImpressao: [] },
     cirurgiao: { perfil: 'medico',
       modulos: ['dashboard','pacientes','agenda','consulta','pre','termo','documentos','risco'],
       soImpressao: ['consulta','pre','risco','documentos'] },
     auxiliar: { perfil: 'secretaria',
-      modulos: ['dashboard','pacientes','agenda','pre','termo','prescricao','documentos','financeiro','orcamento'],
+      modulos: ['dashboard','pacientes','agenda','conectado','pre','termo','prescricao','documentos','financeiro','contabil','orcamento'],
       soImpressao: ['prescricao'],
       edicaoParcial: { pre: '[data-sec-edit]' } },
     financeiro: { perfil: 'secretaria',
-      modulos: ['dashboard','pacientes','agenda','financeiro','orcamento'],
+      modulos: ['dashboard','pacientes','agenda','financeiro','contabil','orcamento'],
       soImpressao: ['pacientes','agenda'] },
     empresa: { perfil: 'secretaria',
-      modulos: ['dashboard','financeiro','orcamento'],
+      modulos: ['dashboard','financeiro','contabil','orcamento'],
       soImpressao: ['financeiro','orcamento'] }
   },
   _permsDoPapel(role) {
@@ -295,9 +297,16 @@ const auth = {
     if (modKey === 'meupaciente') return auth.podeAcessar('pacientes');
     /* "Área de trabalho" abre os documentos clínicos: vale para quem tem ao
        menos um deles (cada módulo continua conferindo a própria permissão) */
-    /* Paciente conectado: quem cuida da agenda; Contábil: quem vê o financeiro */
-    if (modKey === 'conectado') return auth.podeAcessar('agenda');
-    if (modKey === 'contabil') return auth.podeAcessar('financeiro');
+    /* Paciente conectado e Contábil têm acesso PRÓPRIO (grade de Ajustes).
+       Lista de acesso gravada antes deles existirem (sem a marca '_v2') herda
+       o acesso de antes — Agenda e Financeiro — para ninguém perder o que já
+       usava; depois que o gestor salva a grade, vale o que ele marcou. */
+    if (modKey === 'conectado' || modKey === 'contabil') {
+      const u0 = auth.usuarioAtual();
+      if (u0 && Array.isArray(u0.modulos) && u0.modulos.length && u0.modulos.indexOf('_v2') < 0 && u0.modulos.indexOf(modKey) < 0) {
+        return auth.podeAcessar(modKey === 'conectado' ? 'agenda' : 'financeiro');
+      }
+    }
     if (modKey === 'trabalho') return ['pre', 'consulta', 'anestesia', 'recuperacao'].some(m => auth.podeAcessar(m));
     /* aba do PROGRAMADOR: só a conta do programador (nem outros admins) */
     if (modKey === 'programador') {
@@ -480,12 +489,13 @@ const auth = {
        de tempos em tempos, sem pedir login de novo. */
     auth._agendarRevalidacao();
     setTimeout(() => { try { auth.revalidarAcesso({ silencioso: true }); } catch (e) {} }, 4000);
-    /* Entrar sempre começa no Dashboard — é o painel do dia, e é onde estão a
-       fila de conferência e as pendências. Cair no último módulo aberto fazia
-       cada pessoa começar num lugar diferente, às vezes numa ficha alheia.
-       Quem não tem acesso ao Dashboard vai para o primeiro módulo permitido. */
-    const destino = auth.podeAcessar('dashboard')
-      ? 'dashboard'
+    /* Entrar sempre começa no MESMO lugar — a Área de trabalho (pedido dele,
+       04/12), onde estão o Novo, as abas abertas e o que está pendente hoje.
+       Cair no último módulo aberto fazia cada pessoa começar num lugar
+       diferente, às vezes numa ficha alheia. Sem acesso à Área de trabalho,
+       o Dashboard; sem ele, o primeiro módulo permitido. */
+    const destino = auth.podeAcessar('trabalho') ? 'trabalho'
+      : auth.podeAcessar('dashboard') ? 'dashboard'
       : ((auth.MODULOS.find(m => auth.podeAcessar(m.key)) || {}).key || '');
     if (destino) {
       if ((location.hash || '').replace('#', '') === destino) {

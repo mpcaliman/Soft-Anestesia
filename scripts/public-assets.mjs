@@ -4,6 +4,9 @@ import { compiledAssetPaths } from './strict-csp.mjs';
 export const publicAssets = Object.freeze([
   'index.html',
   'print-shell.html',
+  'portal.html',
+  'src/portal/portal.js',
+  'src/portal/portal.css',
   ...compiledAssetPaths,
   'medicamentos-base.js',
   'sw.js',
@@ -56,6 +59,7 @@ export const publicAssets = Object.freeze([
   'src/ui/ficha-srpa.js',
   'src/ui/area-trabalho.js',
   'src/ui/conectado-contabil.js',
+  'src/integrations/portal-paciente.js',
   'src/ui/uso-botoes.js',
   'src/integrations/whatsapp.js',
   'src/ui/global-command-search.js'

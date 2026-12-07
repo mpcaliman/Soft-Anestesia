@@ -1663,6 +1663,7 @@ table.data .empty-row td {
 .status-pill.confirmado { background: var(--accent-soft); color: var(--accent); }
 .status-pill.realizado  { background: #e8e8e8; color: var(--text-soft); }
 .status-pill.cancelado  { background: var(--danger-soft); color: var(--danger); }
+.status-pill.faltou     { background: #ececf1; color: #4b5563; }
 
 /* =============================================================================
    7. GRÁFICO DE VITAIS + ASSINATURA
@@ -4724,6 +4725,14 @@ body[data-mod="anestesia"] .dose-quickbar { display: flex; }
 #ajustes-salvar-btn.ajs-ok { box-shadow: 0 0 0 4px rgba(46,125,82,.45); }
 /* ÁREA DE TRABALHO */
 .at-tit { font-size: .92rem; margin: 14px 0 8px; }
+/* 📌 avisos fixos da Área de trabalho: sempre no topo, sem sumir */
+.at-fixos { position: sticky; top: 0; z-index: 5; background: var(--bg, #fff); padding: 8px 0 4px; margin: 6px 0 4px; border-bottom: 1px solid var(--border); }
+.at-fixos-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.at-fixo-chip { display: inline-flex; align-items: center; gap: 8px; border: 1.5px solid var(--border); background: var(--card, #fff); color: inherit;
+  border-radius: 999px; padding: 6px 6px 6px 12px; font-size: .82rem; cursor: pointer; }
+.at-fixo-chip b { min-width: 24px; text-align: center; border-radius: 999px; padding: 2px 8px; background: #9aa5b1; color: #fff; font-size: .78rem; }
+.at-fixos-espera { margin-top: 6px; }
+.at-fixos-espera .at-tit { margin-top: 6px; }
 .at-novos { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
 .at-novo { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 14px 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); cursor: pointer; font: inherit; font-size: .86rem; font-weight: 600; color: var(--text); }
 .at-novo:hover { border-color: var(--primary); background: var(--primary-soft); }
@@ -4736,6 +4745,8 @@ body[data-mod="anestesia"] .dose-quickbar { display: flex; }
 .at-vazio { font-size: .82rem; color: var(--text-mute); margin: 0 0 8px; }
 .at-lista { list-style: none; margin: 0 0 12px; padding: 0; font-size: .84rem; }
 .at-lista li { padding: 4px 0; border-bottom: 1px solid var(--border); }
+.pp-badge { margin-left: auto; background: var(--danger, #c62828); color: #fff; border-radius: 999px; font-size: .68rem; font-weight: 700; padding: 1px 7px; }
+.pp-badge[hidden] { display: none; }
 .at-link { border: 0; background: none; padding: 0; font: inherit; color: var(--primary); cursor: pointer; text-align: left; }
 @media (max-width: 860px) { #at-pagina.mp-pagina { grid-template-columns: 1fr; } }
 .modal-arrastavel .modal-header { cursor: move; touch-action: none; user-select: none; }
@@ -4748,6 +4759,11 @@ body[data-mod="anestesia"] .dose-quickbar { display: flex; }
 .agv-ponto { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: middle; background: var(--primary); }
 .agv-ponto.st-agendado { background: var(--warning); } .agv-ponto.st-confirmado { background: var(--accent); }
 .agv-ponto.st-realizado { background: var(--text-mute); } .agv-ponto.st-cancelado { background: var(--danger); }
+.agv-ponto.st-faltou { background: #6b7280; }
+/* bolas de histórico na frente do nome: laranja remarca muito, vermelha
+   faltou uma vez, roxa faltou duas ou mais */
+.ag-marca { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: middle; flex: 0 0 auto; }
+.ag-marca.remarca { background: #f08c00; } .ag-marca.falta1 { background: #d62828; } .ag-marca.falta2 { background: #7b2cbf; }
 .agv-nome { cursor: pointer; font-weight: 700; } .agv-nome:hover { text-decoration: underline; }
 .agv-item { font-size: .76rem; padding: 3px 4px; border-radius: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; }
 .agv-item:hover { background: var(--primary-soft); }
@@ -5032,7 +5048,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     <a class="nav-item" data-module="pacientes"  href="#pacientes"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4 21c0-4 3.5-6 8-6s8 2 8 6"></path></svg></span><span class="nav-label">Pacientes</span></a>
     <a class="nav-item nav-sub" data-module="meupaciente" href="#meupaciente"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"></circle><path d="M2.5 20c0-3.6 2.9-5.5 6.5-5.5s6.5 1.9 6.5 5.5"></path><path d="M16 4.5h5M16 8.5h5M18 12.5h3"></path></svg></span><span class="nav-label">Meu paciente</span></a>
     <a class="nav-item" data-module="agenda"     href="#agenda"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="3"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="16" y1="2" x2="16" y2="6"></line></svg></span><span class="nav-label">Agenda</span></a>
-    <a class="nav-item nav-sub" data-module="conectado" href="#conectado"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg></span><span class="nav-label">Paciente conectado</span></a>
+    <a class="nav-item" data-module="conectado" href="#conectado"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg></span><span class="nav-label">Paciente conectado</span></a>
     <a class="nav-item" data-module="consulta"   href="#consulta"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3v6a5 5 0 0 0 10 0V3"></path><path d="M10 14v2a5 5 0 0 0 10 0v-1"></path><circle cx="20" cy="12" r="2"></circle></svg></span><span class="nav-label">Consulta / Dor</span></a>
     <a class="nav-item" data-module="pre"        href="#pre"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="3"></rect><line x1="9" y1="8" x2="15" y2="8"></line><line x1="9" y1="12" x2="15" y2="12"></line><line x1="9" y1="16" x2="13" y2="16"></line></svg></span><span class="nav-label">Pré-anestésica</span></a>
     <a class="nav-item nav-sub" data-module="termo"      href="#termo"><span class="nav-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"></path><path d="M9 13l2 2 4-4"></path></svg></span><span class="nav-label">Termo (TCLE)</span></a>
@@ -5077,7 +5093,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-04b</b><br>
+    v7.1 · build <b id="build-tag">2026-12-07a</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -5789,6 +5805,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
       <p id="pre-tcle-estado" style="font-size:.82rem;color:var(--text-soft);margin:0 0 8px">Não incluído — a pré sai sozinha.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button type="button" class="btn btn-sm btn-primary" id="pre-tcle-abrir" onclick="preTcle.abrir()">📝 Incluir o TCLE neste atendimento</button>
+        <button type="button" class="btn btn-sm" id="pre-tcle-portal" style="display:none" onclick="portalPaciente.enviarTermoParaAssinatura()" title="Envia o PDF final do termo para o paciente ler e assinar no portal (CPF + data de nascimento)">📲 Enviar para o paciente assinar no portal</button>
         <button type="button" class="btn btn-sm" id="pre-tcle-riscos" style="display:none" onclick="riscosTermo.abrir()" title="Escolher os riscos adicionais redigidos, com sugestão a partir desta pré-anestésica">⚠️ Riscos adicionais</button>
       </div>
       <div id="pre-tcle-host" style="display:none;margin-top:10px"></div>
@@ -8172,6 +8189,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     <div class="action-divider"></div>
     <button class="btn" onclick="printPreview.abrir()"><span class="icon">🖨️</span> Visualizar / Imprimir</button>
     <button class="btn" onclick="printPreview.preTermoDaTela()" title="Imprime a avaliação pré-anestésica e o termo num arquivo único"><span class="icon">📑</span> Pré + Termo juntos</button>
+    <button class="btn" onclick="portalPaciente.enviarTermoParaAssinatura()" title="Envia o PDF final deste termo para o paciente ler e assinar no portal (CPF + data de nascimento)"><span class="icon">📲</span> Enviar para assinatura no portal</button>
     <button class="btn" onclick="termo.exportar()"><span class="icon">⬇️</span> Exportar</button>
     <button class="btn btn-ghost" onclick="actions.importarJSONPara('termo')"><span class="icon">⬆️</span> Importar</button>
     <div class="action-divider"></div>
@@ -9768,9 +9786,11 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
      MÓDULO 7 — AGENDA
 =========================================================================== -->
 <div class="module" id="module-agenda" data-module="agenda">
+  <div id="portal-alertas-agenda" class="container"></div>
   <div class="action-bar">
     <button class="btn btn-sm" id="btn-expandir-agenda" onclick="ui.alternarTodos('agenda')" title="Expandir ou recolher todos os campos">⊕ Expandir tudo</button>
     <button class="btn btn-primary" onclick="agenda.editar(null)"><span class="icon">+</span> Novo compromisso</button>
+    <button class="btn" onclick="portalPaciente.editarHorarios()" title="Dias, horários e regras que o paciente vê no portal para agendar sozinho"><span class="icon">🗓️</span> Agendamento online</button>
     <button class="btn" onclick="printPreview.abrir()"><span class="icon">🖨️</span> Visualizar / Imprimir</button>
     <button class="btn" onclick="agenda.exportar()"><span class="icon">⬇️</span> Exportar JSON</button>
     <button class="btn" onclick="agenda.exportarICS()"><span class="icon">📅</span> Exportar p/ Google Agenda (.ics)</button>
@@ -9835,7 +9855,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
               <select name="modalidade"><option value="">—</option><option value="pre">Pré-anestésica</option><option value="consulta_geral">Consulta geral</option><option value="consulta_dor">Consulta de dor</option></select>
             </div>
             <div class="field col-3"><label>Status</label>
-              <select name="status"><option value="agendado">Agendado</option><option value="confirmado">Confirmado</option><option value="realizado">Realizado</option><option value="cancelado">Cancelado</option></select>
+              <select name="status"><option value="agendado">Agendado</option><option value="confirmado">Confirmado</option><option value="realizado">Realizado</option><option value="faltou">Faltou</option><option value="cancelado">Cancelado</option></select>
             </div>
             <div class="field col-6 required"><label>Paciente <span class="req">*</span></label><input type="text" name="paciente" data-required></div>
             <div class="field col-6"><label>Procedimento / motivo <small style="color:var(--text-mute);font-weight:400">(CBHPM — opcional)</small></label><input type="text" name="procedimento" class="cbhpm-autocomplete"></div>
@@ -9901,7 +9921,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
       <div class="field" style="grid-column:auto"><label>Status</label>
         <select id="ag-f-status" onchange="agenda.render()">
           <option value="">Todos</option><option value="agendado">Agendado</option><option value="confirmado">Confirmado</option>
-          <option value="realizado">Realizado</option><option value="cancelado">Cancelado</option>
+          <option value="realizado">Realizado</option><option value="faltou">Faltou</option><option value="cancelado">Cancelado</option>
         </select>
       </div>
       <div class="field" style="grid-column:auto"><label>Paciente / cirurgião</label>
@@ -10117,6 +10137,13 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
       <div class="field" style="grid-column:auto"><label>Plano</label>
         <select id="pac-f-plano" onchange="pacientes.render()">
           <option value="">Todos os planos</option>
+        </select>
+      </div>
+      <div class="field" style="grid-column:auto"><label>Origem</label>
+        <select id="pac-f-origem" onchange="pacientes.render()">
+          <option value="">Todos</option>
+          <option value="portal">📲 Vindos pelo link (portal)</option>
+          <option value="conferir">🆕 A conferir</option>
         </select>
       </div>
       <div class="field" style="grid-column:auto"><label>Ordenar por</label>
@@ -10532,6 +10559,10 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
         <div class="card-actions"><span class="toggle-icon">▾</span></div>
       </div>
       <div class="card-body">
+        <div id="portal-editores-box" style="margin:0 0 14px;padding:11px 12px;background:var(--surface-alt);border-radius:8px">
+          <label style="font-size:.8rem;font-weight:600;display:block;margin-bottom:4px">🗓️ Agendamento online (portal do paciente) — quem edita os horários</label>
+          <div id="portal-editores"></div>
+        </div>
         <p style="font-size:.8rem;color:var(--text-soft);margin:0 0 12px">
           Aqui o <strong>gestor</strong> gerencia quem acessa os dados da clínica na nuvem: define o <strong>papel</strong> de cada pessoa (que determina o que ela vê/edita), ativa/desativa e adiciona novos membros. A pessoa precisa ter criado a conta na nuvem primeiro.
         </p>
@@ -10798,6 +10829,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </label>
     <span id="ppt-filename" style="font-size:.72rem;color:#cbd5e0;background:rgba(255,255,255,.08);padding:4px 10px;border-radius:4px;white-space:nowrap"></span>
     <button class="btn btn-success" onclick="printPreview.imprimir()" title="Abre a janela de impressão do aparelho — escolha a impressora (AirPrint) para papel ou 'Salvar em PDF'"><span class="icon">🖨️</span> Imprimir / PDF</button>
+    <button class="btn" id="ppt-portal-btn" onclick="portalPaciente.enviarDaPrevia()" title="TCLE: envia para o paciente assinar no portal. Outros documentos: ficam disponíveis para o paciente baixar no portal (ele entra com CPF + data de nascimento)"><span class="icon">📲</span> Portal do paciente</button>
     <button class="btn" id="ppt-share-btn" onclick="printPreview.compartilharPDF()" title="Gera o PDF aqui mesmo e abre o Compartilhar do aparelho (AirDrop, WhatsApp, Arquivos, Imprimir) — o caminho que funciona no app do iPhone"><span class="icon">📄</span> PDF / Compartilhar</button>
     <button class="btn" onclick="spdata.abrir()" title="Levar este documento ao SP Data do hospital: a evolução em texto para colar e o PDF para a área de anexos"><span class="icon">🏥</span> SP Data</button>
     <button class="btn" id="ppt-cloud-btn" onclick="printPreview.salvarPDFnaNuvem()" title="Gera o PDF e envia para o backup na nuvem (Supabase/Drive)"><span class="icon">☁️</span> Salvar PDF na nuvem</button>
@@ -15445,7 +15477,10 @@ const conexao = {
       window.addEventListener('offline', conexao.pintar);
       /* a fila esvazia sem disparar evento nenhum; o relógio é o que faz a
          tarja sumir no instante certo em vez de ficar mentindo na tela */
-      setInterval(conexao.pintar, 5000);
+      /* com a aba escondida ninguém vê a tarja: o relógio não trabalha à toa
+         (cada volta relê a fila inteira); ao voltar, pinta na hora */
+      setInterval(() => { if (!document.hidden) conexao.pintar(); }, 5000);
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) conexao.pintar(); });
     } catch (e) {}
   }
 };
@@ -17544,9 +17579,9 @@ const ui = {
         try { edicaoViva.ligar(); if (edicaoViva.MODS.indexOf(modName) >= 0) edicaoViva.restaurar(modName); } catch (e) {}
         if (modName === 'dashboard') { try { ambiente.faixaLegado(); } catch (e) {} dashboard.atualizar(); try { meuDia.render(); } catch (e) {} try { pendencias.renderDashboard(); } catch (e) {} try { pendProntuario.renderDashboard(); } catch (e) {} try { preLanc.ajustarDashboard(); } catch (e) {} try { preLanc.renderFila(); } catch (e) {} try { preLanc.sincronizarFila({ silent: true }); } catch (e) {} }
         else if (modName === 'financeiro') { financeiro._contexto = null; financeiro._limite = 400; financeiro.render(); }   /* entrar na aba = lista inteira */
-        else if (modName === 'agenda') { agenda.render(); if (!agenda._puxouNestaSessao) { setTimeout(() => { try { agenda.sincronizarNuvem({ silent: true }); } catch (e) {} }, 400); } }
+        else if (modName === 'agenda') { try { portalPaciente.pintarAlertas(); portalPaciente.sincronizar({ silencioso: true }); } catch (e) {} agenda.render(); if (!agenda._puxouNestaSessao) { setTimeout(() => { try { agenda.sincronizarNuvem({ silent: true }); } catch (e) {} }, 400); } }
         else if (modName === 'pacientes') { pacientes.render(); if (!pacientes._puxouNestaSessao) { setTimeout(() => { try { pacientes.sincronizarNuvem({ silent: true }); } catch (e) {} }, 400); } }
-        else if (modName === 'ajustes') { ajustes.render(); setTimeout(() => { try { cloud._atualizarUI(); termoPadrao.uiCarregarNoEditor(); textosPadrao.renderAjustes(); pdfBackup.carregarUI(); ajustesUsuarios.render(); try { equipeNuvem.render(); } catch (e) {} try { auditoria.render(''); } catch (e) {} try { armazenamento.render(); } catch (e) {} logoUsuario.renderAjustes(); try { clinicaIdentidade.renderAjustes(); } catch (e) {} try { ambiente.aplicarPermissoesAjustes(); } catch (e) {} try { nuvemEstado.render(); } catch (e) {} try { duplicados.resumoNoCard(); } catch (e) {} const rb = document.getElementById('backup-completo-resumo'); if (rb) rb.textContent = `Você tem ${backupCompleto.resumo()} documento(s) registrado(s) no total.`; ui.recolherTodos('ajustes'); } catch (e) {} }, 80); }
+        else if (modName === 'ajustes') { ajustes.render(); setTimeout(() => { try { cloud._atualizarUI(); termoPadrao.uiCarregarNoEditor(); textosPadrao.renderAjustes(); pdfBackup.carregarUI(); ajustesUsuarios.render(); try { equipeNuvem.render(); } catch (e) {} try { portalPaciente.renderAjustes(); } catch (e) {} try { auditoria.render(''); } catch (e) {} try { armazenamento.render(); } catch (e) {} logoUsuario.renderAjustes(); try { clinicaIdentidade.renderAjustes(); } catch (e) {} try { ambiente.aplicarPermissoesAjustes(); } catch (e) {} try { nuvemEstado.render(); } catch (e) {} try { duplicados.resumoNoCard(); } catch (e) {} const rb = document.getElementById('backup-completo-resumo'); if (rb) rb.textContent = `Você tem ${backupCompleto.resumo()} documento(s) registrado(s) no total.`; ui.recolherTodos('ajustes'); } catch (e) {} }, 80); }
         else if (modName === 'pre') { try { preLanc.renderBotao('pre'); } catch (e) {} try { pre.labs.ligar(); pre.labs.marcar(); } catch (e) {} try { pre._calcIMC(); } catch (e) {} try { comorbidades.renderRapidas(); alergias.renderRapidas(); comorbidades.syncRapidas(); } catch (e) {} try { pre.viaAerea.render(); } catch (e) {} try { pre.meds.ligar(); } catch (e) {} }
         else if (modName === 'anestesia') { try { preLanc.renderBotao('anestesia'); } catch (e) {} anestesia.graficoUI._contexto = 'anestesia'; anestesia.vitais.atualizarGrafico(); try { anestesia.meds.renderPresetsCustom(); } catch (e) {} try { anestesia.checagem.rodar(); } catch (e) {} try { anestesia.equip.render(); } catch (e) {} try { anestesia.vitais.aplicarMonitores(); } catch (e) {} try { anestesia.calc.resumoTopo(); } catch (e) {} try { adendos.renderInline('anestesia'); } catch (e) {} try { anestesia.nav._wire(); anestesia.nav.render(); } catch (e) {} try { anestesia.vitais.autoAvanco.wire(); } catch (e) {} }
         else if (modName === 'recuperacao') { anestesia.graficoUI._contexto = 'recuperacao'; setTimeout(() => { try { recuperacao.grafico.atualizar(); } catch (e) {} try { recuperacao.resumoTopo(); } catch (e) {} try { anestesia.vitais.autoAvanco.wire(); } catch (e) {} }, 60); }
@@ -22229,7 +22264,7 @@ const ajustesUsuarios = {
       const papelNuvem = u.nuvem && u.role
         ? '<span class="ui-badge" style="background:#eef2f7;color:#22384f" title="Papel definido na nuvem — vale em qualquer aparelho">☁️ ' + utils.escapeHTML((auth._rotuloPapel && auth._rotuloPapel(u.role)) || u.role) + '</span>'
         : '';
-      const nMods = u.perfil === 'admin' ? auth.MODULOS.length : (u.modulos ? u.modulos.length : 0);
+      const nMods = u.perfil === 'admin' ? auth.MODULOS.length : (u.modulos ? u.modulos.filter(k => k !== '_v2').length : 0);
       const nSo = u.perfil === 'admin' ? 0 : ((u.soImpressao || []).length);
       const soTxt = nSo ? ` · ${nSo} só impressão` : '';
       /* Nuvem x local: o espelho da conta da nuvem tem u.nuvem === true.
@@ -22314,6 +22349,9 @@ const ajustesUsuarios = {
     const sels = Array.from(document.querySelectorAll('#modal-body select[name="perm-mod"]'));
     const modulos = sels.filter(s => s.value !== 'nenhum').map(s => s.dataset.mod);
     const soImpressao = sels.filter(s => s.value === 'print').map(s => s.dataset.mod);
+    /* marca de que a grade já conhece Paciente conectado e Contábil (ver
+       auth.podeAcessar): desmarcar um deles passa a valer de verdade */
+    modulos.push('_v2');
     return { modulos, soImpressao };
   },
 
@@ -22517,6 +22555,9 @@ const clinicaSync = {
     /* WhatsApp: ligado/desligado e quantas horas antes — vale para a clínica */
     'medsys.v7.whatsapp_cfg': 'whatsapp_cfg',
     'medsys.v7.email_cfg': 'email_cfg',
+    'medsys.v7.portal_vistos': 'portal_vistos',
+    'medsys.v7.msg_prontas': 'msg_prontas',
+    'medsys.v7.contabil_cfg': 'contabil_cfg',
     /* O IDENTIFICADOR DO GOOGLE É DA CLÍNICA, NÃO DO APARELHO.
        Ele morava só no localStorage, e por isso se perdia: a cada aparelho
        novo, e de novo no mesmo aparelho sempre que a gaveta local era limpa
@@ -27195,7 +27236,7 @@ const equipeNuvem = {
   },
   _resumoAcesso(m) {
     const p = equipeNuvem._permsDe(m);
-    const n = p.modulos.length;
+    const n = p.modulos.filter(k => k !== '_v2').length;
     const base = n + (n === 1 ? ' módulo' : ' módulos');
     return p.propria
       ? '<span title="Acesso ajustado à mão pelo gestor">✏️ acesso personalizado · ' + base + '</span>'
@@ -56361,6 +56402,16 @@ const agenda = {
       }
     } catch (e) {}
     if (data.tipo !== 'Consulta') data.modalidade = '';
+    /* O formulário não carrega as marcas internas (portal, vínculo, contagem
+       de remarcações): sem isto, editar um horário vindo do portal apagava a
+       origem. E mudar dia ou hora de um compromisso conta uma remarcação —
+       é dela que sai a bola laranja na frente do nome. */
+    const prevAg = data._id ? store.getById('agenda', data._id) : null;
+    if (prevAg) {
+      Object.keys(prevAg).forEach(k => { if (k.charAt(0) === '_' && data[k] === undefined) data[k] = prevAg[k]; });
+      if ((prevAg.data && prevAg.data !== data.data) || (prevAg.hora && prevAg.hora !== data.hora))
+        data._remarcacoes = Number(prevAg._remarcacoes || 0) + 1;
+    }
     const saved = store.save('agenda', data);
     store.notificarNuvem(saved, 'Compromisso');
     agenda.cancelar();
@@ -57038,6 +57089,7 @@ const agenda = {
 <script src="src/ui/ficha-srpa.js"></script>
 <script src="src/ui/area-trabalho.js"></script>
 <script src="src/ui/conectado-contabil.js"></script>
+<script src="src/integrations/portal-paciente.js"></script>
 <script src="src/ui/uso-botoes.js"></script>
 <script src="src/integrations/whatsapp.js"></script>
 <script src="src/ui/global-command-search.js"></script>

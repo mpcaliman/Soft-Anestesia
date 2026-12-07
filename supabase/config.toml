@@ -432,3 +432,10 @@ verify_jwt = false
 # sessão e a clínica dentro dela; a porta também exige JWT.
 [functions.email]
 verify_jwt = true
+
+# Portal do paciente: página pública sem login. A função só mostra horários
+# livres e só grava pedidos; CPF + nascimento (com bloqueio por tentativas)
+# abrem o que é da própria pessoa; as rotas da equipe conferem login e clínica
+# dentro da função.
+[functions.portal]
+verify_jwt = false

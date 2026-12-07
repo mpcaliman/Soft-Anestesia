@@ -1571,6 +1571,28 @@ const cloudRel = {
         if (!existente.synced) cloudRel._enviarConflito(existente);
         return existente;
       }
+      /* RASCUNHO DA TELA: UM CONFLITO POR FICHA. O texto em edição muda a
+         cada pausa na digitação; com a impressão digital pelo conteúdo, cada
+         pausa virava um conflito novo ("uma infinidade" ao corrigir uma ficha
+         finalizada). Enquanto o conflito daquela tela está aberto, ele só
+         passa a mostrar a última edição — vale a última edição. A evidência já
+         enviada ao servidor continua lá, intacta. */
+      /* exceção: digitação DEPOIS de resolver um conflito é um conflito novo —
+         o antigo está sendo encerrado e levaria o texto junto */
+      if (tabela === 'drafts' && opts.motivo !== 'digitacao_posterior_ao_conflito') {
+        const aberto = cloudRel._conflitosLer().find(x => x.status === 'pending' && !x.resolutionRequested &&
+          x.mod === mod && x.tabela === 'drafts' && x.legacyId === String(legacy) && x.operation === operation);
+        if (aberto) {
+          aberto.proposed = cloudRel._clone(local); aberto.canonical = cloudRel._clone(nuvem);
+          aberto.baseVersion = baseVersion || aberto.baseVersion; aberto.serverVersion = serverVersion || aberto.serverVersion;
+          aberto.fingerprint = fingerprint;
+          aberto.metadata = Object.assign({}, aberto.metadata || {}, { changedFields: cloudRel._camposDivergentes(local, nuvem),
+            atualizadoEm: new Date().toISOString(), atualizacoes: Number((aberto.metadata || {}).atualizacoes || 0) + 1 });
+          cloudRel._conflitoSalvar(aberto);
+          if (!aberto.synced) cloudRel._enviarConflito(aberto);
+          return aberto;
+        }
+      }
       const changedFields = cloudRel._camposDivergentes(local, nuvem);
       const entry = {
         clientId: utils.uid(), ownerId,

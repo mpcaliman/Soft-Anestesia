@@ -1,0 +1,526 @@
+// ============================================================================
+// Soft Anestesia — Edge Function do PORTAL DO PACIENTE
+// ----------------------------------------------------------------------------
+// A página pública (portal.html, link geral da clínica, sem login) fala SÓ
+// com esta função. Regras:
+//   * O paciente vê apenas os horários LIVRES — nada de nomes, nada de
+//     horário ocupado, nada de outro paciente.
+//   * Para remarcar, desmarcar e ver/assinar documentos ele informa CPF +
+//     data de nascimento; o CPF é guardado como hash (sha256 com a clínica).
+//     Cinco erros seguidos bloqueiam por 30 minutos (por CPF e por rede).
+//   * Do documento ele vê só o PDF final que a clínica enviou. Assinatura no
+//     Soft = assinatura desenhada + selfie + hash do PDF visto; o PDF assinado
+//     ganha uma página com a assinatura desenhada, o hash e a menção à selfie
+//     (a foto fica guardada, não vai no PDF). Ou gov.br: ele envia o PDF que
+//     assinou no assinador do governo.
+//   * Ninguém grava direto no banco: tudo passa por aqui (service role).
+// Rotas (POST, corpo JSON, ?op=):
+//   públicas: config, horarios, agendar, anexo, entrar, meus, remarcar,
+//             desmarcar, documento, assinar, govbr
+//   da equipe (login): staff_documento, staff_arquivo
+// Sem dependências: o comportamento é testável em Node.
+// ============================================================================
+
+const HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-client-info',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Cache-Control': 'no-store',
+  'Content-Type': 'application/json; charset=utf-8',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+};
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: HEADERS });
+const texto = (v, max) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+const digitos = (v) => String(v == null ? '' : v).replace(/\D+/g, '');
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TZ = '-03:00';                       /* Brasília, sem horário de verão */
+const MIN = 60e3, HORA = 3600e3, DIA = 864e5;
+const ATIVOS = ['aguardando', 'confirmado'];
+const MAX_TENTATIVAS = 5, BLOQUEIO_MIN = 30;
+
+const hex = (buf) => Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+export async function sha256(data) {
+  const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
+  return hex(await crypto.subtle.digest('SHA-256', bytes));
+}
+function aleatorio(n) {
+  const b = new Uint8Array(n); crypto.getRandomValues(b);
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function protocolo() {
+  const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', b = new Uint8Array(8); crypto.getRandomValues(b);
+  return Array.from(b, x => A[x % A.length]).join('');
+}
+const b64 = (bytes) => { let s = ''; const u = new Uint8Array(bytes); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
+function deB64(s) {
+  const limpo = String(s || '').replace(/^data:[^,]*,/, '');
+  if (!/^[A-Za-z0-9+/=\s]*$/.test(limpo)) return null;
+  try { const bin = atob(limpo.replace(/\s+/g, '')); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; } catch (_) { return null; }
+}
+const comeca = (u, ...sig) => sig.every((v, i) => u[i] === v);
+export function tipoDoArquivo(u) {
+  if (!u || u.length < 12) return '';
+  if (comeca(u, 0x25, 0x50, 0x44, 0x46)) return 'application/pdf';
+  if (comeca(u, 0xff, 0xd8, 0xff)) return 'image/jpeg';
+  if (comeca(u, 0x89, 0x50, 0x4e, 0x47)) return 'image/png';
+  if (comeca(u, 0x52, 0x49, 0x46, 0x46) && u[8] === 0x57 && u[9] === 0x45) return 'image/webp';
+  if (u[4] === 0x66 && u[5] === 0x74 && u[6] === 0x79 && u[7] === 0x70) return 'image/heic';
+  return '';
+}
+
+export function cpfValido(v) {
+  const d = digitos(v);
+  if (d.length !== 11 || /^(\d)\1{10}$/.test(d)) return false;
+  const dv = (n) => { let s = 0; for (let i = 0; i < n; i++) s += +d[i] * (n + 1 - i); const r = (s * 10) % 11; return r === 10 ? 0 : r; };
+  return dv(9) === +d[9] && dv(10) === +d[10];
+}
+export function idadeEm(nascISO, agoraMs) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(nascISO || ''));
+  if (!m) return null;
+  const hoje = new Date(agoraMs - 3 * HORA);
+  let idade = hoje.getUTCFullYear() - +m[1];
+  if (hoje.getUTCMonth() + 1 < +m[2] || (hoje.getUTCMonth() + 1 === +m[2] && hoje.getUTCDate() < +m[3])) idade--;
+  return idade;
+}
+const dataValida = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + 'T12:00:00Z')) && new Date(s + 'T12:00:00Z').toISOString().slice(0, 10) === s;
+const instante = (data, hora) => Date.parse(data + 'T' + hora + ':00' + TZ);
+const doDia = (ms) => new Date(ms - 3 * HORA).toISOString().slice(0, 10);
+const daHora = (ms) => new Date(ms - 3 * HORA).toISOString().slice(11, 16);
+const minutos = (h) => { const m = /^(\d{2}):(\d{2})$/.exec(String(h || '')); return m ? (+m[1]) * 60 + (+m[2]) : null; };
+const hhmm = (min) => String(Math.floor(min / 60)).padStart(2, '0') + ':' + String(min % 60).padStart(2, '0');
+
+/* HORÁRIOS LIVRES: das regras da clínica, menos bloqueios, menos ocupados,
+   respeitando a antecedência mínima e a janela de dias. */
+export function gerarHorarios(cfg, ocupados, agoraMs, tipoK) {
+  const tipos = Array.isArray(cfg && cfg.tipos) ? cfg.tipos : [];
+  const tipo = tipos.find(t => t && t.k === tipoK);
+  if (!tipo) return [];
+  const dur = Math.max(10, Math.min(240, Number(tipo.duracao) || 30));
+  const ini = agoraMs + (Number(cfg.antecedencia_h) || 0) * HORA;
+  const fimJanela = agoraMs + (Number(cfg.janela_dias) || 60) * DIA;
+  const bloqueios = new Set((cfg.bloqueios || []).map(String));
+  const regras = (cfg.regras || []).filter(r => r && Array.isArray(r.dias) && (!Array.isArray(r.tipos) || !r.tipos.length || r.tipos.includes(tipoK)));
+  const occ = (ocupados || []).map(o => [Date.parse(o.inicio), Date.parse(o.fim)]).filter(x => x[0] < x[1]);
+  const dias = [];
+  for (let d = doDia(agoraMs), n = 0; n <= 366; n++) {
+    const base = Date.parse(d + 'T12:00:00Z');
+    if (base - 12 * HORA > fimJanela) break;
+    if (!bloqueios.has(d)) {
+      const dow = new Date(base).getUTCDay();
+      const lista = [];
+      for (const r of regras) {
+        if (!r.dias.includes(dow)) continue;
+        const a = minutos(r.inicio), b = minutos(r.fim);
+        if (a == null || b == null) continue;
+        for (let m = a; m + dur <= b; m += dur) {
+          const t = instante(d, hhmm(m));
+          if (t < ini || t > fimJanela) continue;
+          const tf = t + dur * MIN;
+          if (occ.some(([o1, o2]) => t < o2 && tf > o1)) continue;
+          if (!lista.some(x => x.hora === hhmm(m))) lista.push({ hora: hhmm(m), local: texto(r.local, 120) });
+        }
+      }
+      lista.sort((x, y) => x.hora.localeCompare(y.hora));
+      if (lista.length) dias.push({ data: d, horarios: lista });
+    }
+    d = new Date(base + DIA).toISOString().slice(0, 10);
+  }
+  return dias;
+}
+
+/* os dados que o paciente informa ao agendar — todos obrigatórios */
+export function validarPaciente(c, agoraMs) {
+  c = c || {};
+  const faltam = [];
+  const nome = texto(c.nome, 120);
+  const cpf = digitos(c.cpf);
+  const nascimento = texto(c.nascimento, 10);
+  const celular = digitos(c.celular);
+  const pagamento = c.pagamento === 'plano' ? 'plano' : c.pagamento === 'particular' ? 'particular' : '';
+  const plano = texto(c.plano, 80), carteirinha = texto(c.carteirinha, 40);
+  const especial = c.especial === true;
+  const respNome = texto(c.responsavel_nome, 120), respCpf = digitos(c.responsavel_cpf);
+  if (nome.split(' ').filter(Boolean).length < 2) faltam.push('nome completo');
+  if (!cpfValido(cpf)) faltam.push('CPF válido');
+  const idade = dataValida(nascimento) ? idadeEm(nascimento, agoraMs) : null;
+  if (idade == null || idade < 0 || idade > 130) faltam.push('data de nascimento');
+  if (!(celular.length === 10 || celular.length === 11)) faltam.push('celular com DDD');
+  if (!pagamento) faltam.push('plano de saúde ou particular');
+  if (pagamento === 'plano' && !plano) faltam.push('nome do plano');
+  if (pagamento === 'plano' && !carteirinha) faltam.push('número da carteirinha');
+  const precisaResp = especial || (idade != null && idade < 18);
+  if (precisaResp && respNome.split(' ').filter(Boolean).length < 2) faltam.push('nome completo do responsável');
+  if (precisaResp && !cpfValido(respCpf)) faltam.push('CPF válido do responsável');
+  if (c.lgpd !== true) faltam.push('aceite da LGPD');
+  if (faltam.length) return { erro: 'Faltam: ' + faltam.join(', ') + '.' };
+  return { nome, cpf, nascimento, celular, pagamento, plano: pagamento === 'plano' ? plano : '', carteirinha: pagamento === 'plano' ? carteirinha : '',
+    especial, responsavel: precisaResp ? { nome: respNome, cpf: respCpf } : null, idade };
+}
+const primeiroNome = (n) => texto(String(n || '').split(' ')[0], 40);
+const cpfMascarado = (d) => (d = digitos(d)).length === 11 ? '***.' + d.slice(3, 6) + '.' + d.slice(6, 9) + '-**' : '';
+
+/* db: ver index.ts; storage: put(path, bytes, tipo), get(path) → bytes;
+   pdf: assinar(pdfBytes, info) → bytes */
+export function createPortalHandler({ env, getUser, db, storage, pdf, agora = () => Date.now() }) {
+  const ipDe = (req) => texto(String(req.headers.get('x-forwarded-for') || req.headers.get('cf-connecting-ip') || '').split(',')[0], 64);
+  const cpfHash = (org, cpf) => sha256(String(org).toLowerCase() + ':' + digitos(cpf));
+  const chave = async (pref, org, valor) => pref + ':' + await sha256(String(org).toLowerCase() + '|' + pref + '|' + valor);
+
+  async function bloqueado(org, chaves) {
+    const desde = new Date(agora() - BLOQUEIO_MIN * MIN).toISOString();
+    for (const k of chaves) if ((await db.falhas(org, k, desde)) >= MAX_TENTATIVAS) return true;
+    return false;
+  }
+  async function sessaoValida(org, token) {
+    if (!/^[A-Za-z0-9_-]{20,64}$/.test(String(token || ''))) return null;
+    const s = await db.sessao(await sha256(String(token)));
+    if (!s || String(s.organization_id).toLowerCase() !== org || Date.parse(s.expira_em) < agora()) return null;
+    return s;
+  }
+  /* BLOQUEIO DA CLÍNICA: o cadastro com "agendamento bloqueado" vira hash
+     (CPF, ou nome + nascimento) em portal_config.restritos. O paciente assim
+     não vê horário nenhum — só o recado para falar com a secretaria. */
+  const MSG_RESTRITO = 'Para agendar, entre em contato com a secretaria da clínica.';
+  const nomeNorm = n => String(n || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  async function restrito(org, cfg, cpf, nome, nasc) {
+    const lst = Array.isArray(cfg && cfg.restritos) ? cfg.restritos : [];
+    if (!lst.length) return false;
+    if (cpfValido(digitos(cpf)) && lst.includes(await cpfHash(org, cpf))) return true;
+    if (nome && dataValida(nasc) && lst.includes(await sha256(String(org).toLowerCase() + ':n:' + nomeNorm(nome) + '|' + nasc))) return true;
+    return false;
+  }
+  const recusaRestrito = () => json({ erro: MSG_RESTRITO, restrito: true }, 403);
+  async function configAtiva(org) {
+    const c = await db.config(org);
+    return c && c.ativo ? c : null;
+  }
+  async function livres(org, cfg, tipoK, ignorarId) {
+    const de = new Date(agora()).toISOString(), ate = new Date(agora() + ((Number(cfg.janela_dias) || 60) + 1) * DIA).toISOString();
+    const occ = (await db.ocupados(org, de, ate)).filter(o => !ignorarId || o.id !== ignorarId);
+    return gerarHorarios(cfg, occ, agora(), tipoK);
+  }
+  const dentro = (dias, data, hora) => dias.some(d => d.data === data && d.horarios.some(h => h.hora === hora));
+  const tipoDe = (cfg, k) => (cfg.tipos || []).find(t => t && t.k === k);
+  const resumoPedido = (p, cfg) => {
+    if (p.status === 'espera') {
+      const t0 = tipoDe(cfg || {}, p.tipo);
+      return { id: p.id, protocolo: p.protocolo, tipo: (t0 && t0.rot) || p.tipo, data: '', hora: '', local: '', status: 'espera', espera: true,
+        cirurgiaProximaSemana: !!(p.paciente && p.paciente.cirurgia_proxima_semana), podeAlterar: false, podeSair: true };
+    }
+    const ini = Date.parse(p.inicio);
+    const prazo = (Number(cfg && cfg.prazo_alteracao_h) || 0) * HORA;
+    const t = tipoDe(cfg || {}, p.tipo);
+    return { id: p.id, protocolo: p.protocolo, tipo: (t && t.rot) || p.tipo, data: doDia(ini), hora: daHora(ini), local: p.local || '',
+      status: p.status, podeAlterar: ATIVOS.includes(p.status) && ini - agora() >= prazo };
+  };
+  const resumoDoc = (d) => ({ id: d.id, tipo: d.tipo, titulo: d.titulo, status: d.status, assinado: d.status === 'assinado' || d.status === 'assinado_govbr' });
+
+  async function meus(org, s) {
+    const cfg = await db.config(org) || {};
+    const peds = (await db.pedidosDaPessoa(org, s.cpf_hash, s.nascimento))
+      .filter(p => p.status === 'espera' || (ATIVOS.includes(p.status) && Date.parse(p.fim) > agora() - DIA));
+    const docs = (await db.documentosDaPessoa(org, s.cpf_hash, s.nascimento)).filter(d => d.status !== 'cancelado');
+    const nome = (peds[0] && primeiroNome(peds[0].paciente && peds[0].paciente.nome)) || (docs[0] && docs[0].primeiro_nome) || '';
+    return { primeiroNome: nome, agendamentos: peds.map(p => resumoPedido(p, cfg)), documentos: docs.map(resumoDoc), prazoAlteracaoH: Number(cfg.prazo_alteracao_h) || 0 };
+  }
+
+  const PUBLICAS = {
+    async config(c) {
+      const cfg = await configAtiva(c.org);
+      if (!cfg) return json({ ativo: false });
+      return json({ ativo: true, clinica: texto(cfg.nome_exibicao, 120) || 'Agendamento', tipos: (cfg.tipos || []).map(t => ({ k: t.k, rot: texto(t.rot, 60), duracao: Number(t.duracao) || 30 })),
+        lgpd: texto(cfg.lgpd_texto, 6000), prazoAlteracaoH: Number(cfg.prazo_alteracao_h) || 0 });
+    },
+    /* primeiro passo do agendamento: CPF + nascimento antes de qualquer horário */
+    async liberar(c, req) {
+      const cfg = await configAtiva(c.org);
+      if (!cfg) return json({ erro: 'O agendamento online desta clínica não está ativo.' }, 404);
+      const kIp = await chave('li', c.org, ipDe(req));
+      if (await bloqueado(c.org, [kIp])) return json({ erro: 'Muitas tentativas. Aguarde 30 minutos e tente de novo.' }, 429);
+      if (!cpfValido(digitos(c.cpf)) || !dataValida(texto(c.nascimento, 10))) {
+        await db.registrarTentativa(c.org, kIp, true);
+        return json({ erro: 'Confira o CPF e a data de nascimento.' }, 400);
+      }
+      if (await restrito(c.org, cfg, c.cpf)) { await db.registrarTentativa(c.org, kIp, false); return recusaRestrito(); }
+      return json({ ok: true });
+    },
+    async horarios(c) {
+      const cfg = await configAtiva(c.org);
+      if (!cfg) return json({ erro: 'O agendamento online desta clínica não está ativo.' }, 404);
+      if (!tipoDe(cfg, c.tipo)) return json({ erro: 'Tipo de consulta inválido.' }, 400);
+      if (c.sessao) {          /* remarcar: quem já entrou com CPF + nascimento */
+        const s = await sessaoValida(c.org, c.sessao);
+        if (!s) return json({ erro: 'Sessão encerrada. Entre de novo com CPF e data de nascimento.' }, 401);
+        if ((cfg.restritos || []).includes(s.cpf_hash)) return recusaRestrito();
+      } else {
+        if (!cpfValido(digitos(c.cpf)) || !dataValida(texto(c.nascimento, 10))) return json({ erro: 'Informe CPF e data de nascimento para ver os horários.' }, 400);
+        if (await restrito(c.org, cfg, c.cpf)) return recusaRestrito();
+      }
+      return json({ dias: await livres(c.org, cfg, c.tipo) });
+    },
+    async agendar(c, req) {
+      if (texto(c.site, 10)) return json({ ok: true, protocolo: 'OK' });       /* armadilha para robôs */
+      const cfg = await configAtiva(c.org);
+      if (!cfg) return json({ erro: 'O agendamento online desta clínica não está ativo.' }, 404);
+      const t = tipoDe(cfg, c.tipo);
+      if (!t) return json({ erro: 'Tipo de consulta inválido.' }, 400);
+      const v = validarPaciente(c, agora());
+      if (v.erro) return json({ erro: v.erro }, 400);
+      if (await restrito(c.org, cfg, v.cpf, v.nome, v.nascimento)) return recusaRestrito();
+      const data = texto(c.data, 10), hora = texto(c.hora, 5);
+      const kIp = await chave('ag', c.org, ipDe(req)), kCpf = await chave('ac', c.org, v.cpf);
+      const hora1 = new Date(agora() - HORA).toISOString(), dia1 = new Date(agora() - DIA).toISOString();
+      if ((await db.falhas(c.org, kIp, hora1, true)) >= 10 || (await db.falhas(c.org, kCpf, dia1, true)) >= 3)
+        return json({ erro: 'Muitos agendamentos seguidos. Tente mais tarde ou fale com a clínica.' }, 429);
+      const dias = await livres(c.org, cfg, c.tipo);
+      if (!dentro(dias, data, hora)) return json({ erro: 'Este horário não está mais disponível. Escolha outro.' }, 409);
+      const ini = instante(data, hora), dur = Math.max(10, Number(t.duracao) || 30);
+      const slot = dias.find(d => d.data === data).horarios.find(h => h.hora === hora);
+      const anexoToken = aleatorio(24);
+      const linha = {
+        organization_id: c.org, protocolo: protocolo(), tipo: t.k, inicio: new Date(ini).toISOString(), fim: new Date(ini + dur * MIN).toISOString(),
+        local: slot.local || null, status: cfg.confirmacao === 'auto' ? 'confirmado' : 'aguardando',
+        cpf_hash: await cpfHash(c.org, v.cpf), nascimento: v.nascimento,
+        paciente: { nome: v.nome, cpf: v.cpf, nascimento: v.nascimento, celular: v.celular, pagamento: v.pagamento, plano: v.plano, carteirinha: v.carteirinha,
+          especial: v.especial, responsavel: v.responsavel },
+        lgpd_aceite_em: new Date(agora()).toISOString(), lgpd_texto_hash: cfg.lgpd_texto ? await sha256(String(cfg.lgpd_texto)) : null,
+        anexo_token_hash: await sha256(anexoToken),
+      };
+      await db.registrarTentativa(c.org, kIp, false); await db.registrarTentativa(c.org, kCpf, false);
+      let r;
+      try { r = await db.inserirPedido(linha); }
+      catch (e) { if (e && e.code === '23505') return json({ erro: 'Este horário acabou de ser ocupado. Escolha outro.' }, 409); throw e; }
+      return json({ ok: true, id: r.id, protocolo: linha.protocolo, status: linha.status, anexoToken, data, hora, local: linha.local || '' });
+    },
+    /* LISTA DE ESPERA: sem horário livre, o paciente deixa os mesmos dados
+       obrigatórios e diz se a cirurgia está prevista para a próxima semana */
+    async espera(c, req) {
+      if (texto(c.site, 10)) return json({ ok: true, protocolo: 'OK' });
+      const cfg = await configAtiva(c.org);
+      if (!cfg) return json({ erro: 'O agendamento online desta clínica não está ativo.' }, 404);
+      const t = tipoDe(cfg, c.tipo);
+      if (!t) return json({ erro: 'Tipo de consulta inválido.' }, 400);
+      const v = validarPaciente(c, agora());
+      if (v.erro) return json({ erro: v.erro }, 400);
+      if (await restrito(c.org, cfg, v.cpf, v.nome, v.nascimento)) return recusaRestrito();
+      const kIp = await chave('ag', c.org, ipDe(req)), kCpf = await chave('ac', c.org, v.cpf);
+      const hora1 = new Date(agora() - HORA).toISOString(), dia1 = new Date(agora() - DIA).toISOString();
+      if ((await db.falhas(c.org, kIp, hora1, true)) >= 10 || (await db.falhas(c.org, kCpf, dia1, true)) >= 3)
+        return json({ erro: 'Muitos pedidos seguidos. Tente mais tarde ou fale com a clínica.' }, 429);
+      const ch = await cpfHash(c.org, v.cpf);
+      const ja = (await db.pedidosDaPessoa(c.org, ch, v.nascimento)).find(p => p.status === 'espera' && p.tipo === t.k);
+      if (ja) return json({ erro: 'Você já está na lista de espera (protocolo ' + ja.protocolo + '). A clínica vai chamar assim que abrir uma vaga.' }, 409);
+      const anexoToken = aleatorio(24);
+      const linha = {
+        organization_id: c.org, protocolo: protocolo(), tipo: t.k, inicio: null, fim: null, local: null, status: 'espera',
+        cpf_hash: ch, nascimento: v.nascimento,
+        paciente: { nome: v.nome, cpf: v.cpf, nascimento: v.nascimento, celular: v.celular, pagamento: v.pagamento, plano: v.plano, carteirinha: v.carteirinha,
+          especial: v.especial, responsavel: v.responsavel, cirurgia_proxima_semana: c.cirurgia_proxima_semana === true },
+        lgpd_aceite_em: new Date(agora()).toISOString(), lgpd_texto_hash: cfg.lgpd_texto ? await sha256(String(cfg.lgpd_texto)) : null,
+        anexo_token_hash: await sha256(anexoToken),
+      };
+      await db.registrarTentativa(c.org, kIp, false); await db.registrarTentativa(c.org, kCpf, false);
+      const r = await db.inserirPedido(linha);
+      return json({ ok: true, id: r.id, protocolo: linha.protocolo, status: 'espera', anexoToken });
+    },
+    async anexo(c) {
+      const p = await db.pedidoPorProtocolo(c.org, texto(c.protocolo, 12));
+      if (!p || !p.anexo_token_hash || p.anexo_token_hash !== await sha256(String(c.token || ''))) return json({ erro: 'Envio não autorizado.' }, 403);
+      if (agora() - Date.parse(p.created_at) > HORA) return json({ erro: 'O prazo para anexar terminou. Leve os documentos no dia.' }, 403);
+      const lista = Array.isArray(p.anexos) ? p.anexos : [];
+      if (lista.length >= 5) return json({ erro: 'Máximo de 5 arquivos.' }, 400);
+      const bytes = deB64(c.arquivo);
+      if (!bytes || !bytes.length) return json({ erro: 'Arquivo inválido.' }, 400);
+      if (bytes.length > 5 * 1024 * 1024) return json({ erro: 'Arquivo maior que 5 MB.' }, 413);
+      const tipo = tipoDoArquivo(bytes);
+      if (!tipo) return json({ erro: 'Envie foto (JPG, PNG, HEIC) ou PDF.' }, 400);
+      const ext = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic' }[tipo];
+      const path = c.org + '/pedidos/' + p.id + '/' + (lista.length + 1) + '.' + ext;
+      await storage.put(path, bytes, tipo);
+      lista.push({ path, nome: texto(c.nome, 80) || ('documento ' + (lista.length + 1)), tipo, tamanho: bytes.length, em: new Date(agora()).toISOString() });
+      await db.atualizarPedido(p.id, { anexos: lista, processado_em: null, updated_at: new Date(agora()).toISOString() });
+      return json({ ok: true, total: lista.length });
+    },
+    async entrar(c, req) {
+      const cpf = digitos(c.cpf), nasc = texto(c.nascimento, 10);
+      const kIp = await chave('en', c.org, ipDe(req));
+      const ch = cpfValido(cpf) ? await cpfHash(c.org, cpf) : null;
+      const kCpf = ch ? 'ec:' + ch : null;
+      if (await bloqueado(c.org, [kIp].concat(kCpf ? [kCpf] : []))) return json({ erro: 'Muitas tentativas. Aguarde 30 minutos e tente de novo.' }, 429);
+      if (!ch || !dataValida(nasc)) { await db.registrarTentativa(c.org, kIp, true); return json({ erro: 'CPF ou data de nascimento inválidos.' }, 400); }
+      const peds = await db.pedidosDaPessoa(c.org, ch, nasc), docs = await db.documentosDaPessoa(c.org, ch, nasc);
+      if (!peds.length && !docs.length) {
+        await db.registrarTentativa(c.org, kIp, true); await db.registrarTentativa(c.org, kCpf, true);
+        return json({ erro: 'Não encontramos agendamento ou documento com esses dados.' }, 404);
+      }
+      const token = aleatorio(32);
+      await db.criarSessao({ token_hash: await sha256(token), organization_id: c.org, cpf_hash: ch, nascimento: nasc, expira_em: new Date(agora() + 30 * MIN).toISOString() });
+      return json(Object.assign({ ok: true, sessao: token }, await meus(c.org, { cpf_hash: ch, nascimento: nasc })));
+    },
+    async meus(c) {
+      const s = await sessaoValida(c.org, c.sessao);
+      if (!s) return json({ erro: 'Sessão encerrada. Entre de novo com CPF e data de nascimento.' }, 401);
+      return json(await meus(c.org, s));
+    },
+    async remarcar(c) { return alterar(c, 'remarcar'); },
+    async desmarcar(c) { return alterar(c, 'desmarcar'); },
+    async documento(c) {
+      const s = await sessaoValida(c.org, c.sessao);
+      if (!s) return json({ erro: 'Sessão encerrada. Entre de novo com CPF e data de nascimento.' }, 401);
+      const d = await db.documento(texto(c.id, 36));
+      if (!doPaciente(d, c.org, s) || d.status === 'cancelado') return json({ erro: 'Documento não encontrado.' }, 404);
+      const assinado = (d.status === 'assinado' || d.status === 'assinado_govbr') && d.assinado_path;
+      const bytes = await storage.get(assinado ? d.assinado_path : d.pdf_path);
+      return json({ id: d.id, titulo: d.titulo, tipo: d.tipo, status: d.status, assinado: !!assinado, hash: d.pdf_hash, pdf: b64(bytes) });
+    },
+    async assinar(c, req) {
+      const s = await sessaoValida(c.org, c.sessao);
+      if (!s) return json({ erro: 'Sessão encerrada. Entre de novo com CPF e data de nascimento.' }, 401);
+      const d = await db.documento(texto(c.id, 36));
+      if (!doPaciente(d, c.org, s) || d.tipo !== 'tcle') return json({ erro: 'Documento não encontrado.' }, 404);
+      if (d.status !== 'pendente') return json({ erro: 'Este termo já foi assinado.' }, 409);
+      if (c.concordo !== true) return json({ erro: 'Marque "Li, compreendi e concordo".' }, 400);
+      if (c.hash_visto !== d.pdf_hash) return json({ erro: 'O termo mudou. Abra de novo antes de assinar.' }, 409);
+      const nome = texto(c.nome, 120);
+      if (nome.split(' ').filter(Boolean).length < 2) return json({ erro: 'Digite o nome completo de quem assina.' }, 400);
+      const resp = c.responsavel === true;
+      const respCpf = digitos(c.responsavel_cpf);
+      if (resp && !cpfValido(respCpf)) return json({ erro: 'CPF do responsável inválido.' }, 400);
+      const assin = deB64(c.assinatura), selfie = deB64(c.selfie);
+      if (!assin || tipoDoArquivo(assin) !== 'image/png' || assin.length > 400 * 1024) return json({ erro: 'Assinatura inválida. Assine de novo no quadro.' }, 400);
+      if (!selfie || !/^image\/(jpeg|png)$/.test(tipoDoArquivo(selfie)) || selfie.length > 3 * 1024 * 1024) return json({ erro: 'Selfie inválida. Tire a foto de novo.' }, 400);
+      const quando = new Date(agora()).toISOString();
+      const hAssin = await sha256(assin), hSelfie = await sha256(selfie);
+      const hashAssinatura = await sha256([d.pdf_hash, hAssin, hSelfie, nome, quando].join('|'));
+      const codigo = hashAssinatura.slice(0, 10).toUpperCase();
+      const base = c.org + '/docs/' + d.id;
+      await storage.put(base + '-assinatura.png', assin, 'image/png');
+      await storage.put(base + '-selfie.' + (tipoDoArquivo(selfie) === 'image/png' ? 'png' : 'jpg'), selfie, tipoDoArquivo(selfie));
+      const original = await storage.get(d.pdf_path);
+      const assinado = await pdf.assinar(original, { assinaturaPng: assin, nome, papel: resp ? 'Responsável legal' : 'Paciente',
+        cpf: cpfMascarado(resp ? respCpf : ''), quando, pdfHash: d.pdf_hash, hashAssinatura, codigo, selfieRegistro: codigo });
+      await storage.put(base + '-assinado.pdf', assinado, 'application/pdf');
+      await db.atualizarDocumento(d.id, { status: 'assinado', metodo: 'soft', assinado_path: base + '-assinado.pdf', assinado_em: quando, processado_em: null,
+        evidencias: { em: quando, nome, papel: resp ? 'responsavel' : 'paciente', responsavel_cpf_hash: resp ? await sha256(respCpf) : null,
+          pdf_hash_visto: c.hash_visto, hash_assinatura: hashAssinatura, codigo, assinatura_sha256: hAssin, selfie_sha256: hSelfie,
+          assinatura_path: base + '-assinatura.png', selfie_path: base + '-selfie.' + (tipoDoArquivo(selfie) === 'image/png' ? 'png' : 'jpg'),
+          rede_hash: await sha256(c.org + '|' + ipDe(req)), navegador: texto(req.headers.get('user-agent'), 200) } });
+      return json({ ok: true, codigo, pdf: b64(assinado) });
+    },
+    async govbr(c, req) {
+      const s = await sessaoValida(c.org, c.sessao);
+      if (!s) return json({ erro: 'Sessão encerrada. Entre de novo com CPF e data de nascimento.' }, 401);
+      const d = await db.documento(texto(c.id, 36));
+      if (!doPaciente(d, c.org, s) || d.tipo !== 'tcle') return json({ erro: 'Documento não encontrado.' }, 404);
+      if (d.status !== 'pendente') return json({ erro: 'Este termo já foi assinado.' }, 409);
+      const bytes = deB64(c.pdf);
+      if (!bytes || tipoDoArquivo(bytes) !== 'application/pdf' || bytes.length > 8 * 1024 * 1024) return json({ erro: 'Envie o PDF assinado (até 8 MB).' }, 400);
+      const conteudo = new TextDecoder('latin1').decode(bytes);
+      if (!/\/ByteRange/.test(conteudo) || !/\/Sig\b|\/Type\s*\/Sig/.test(conteudo)) return json({ erro: 'Este PDF não tem assinatura digital. Assine no gov.br e envie o arquivo que ele gerar.' }, 400);
+      const quando = new Date(agora()).toISOString();
+      const path = c.org + '/docs/' + d.id + '-govbr.pdf';
+      await storage.put(path, bytes, 'application/pdf');
+      await db.atualizarDocumento(d.id, { status: 'assinado_govbr', metodo: 'govbr', assinado_path: path, assinado_em: quando, processado_em: null,
+        evidencias: { em: quando, arquivo_sha256: await sha256(bytes), conferir: 'validar.iti.gov.br', rede_hash: await sha256(c.org + '|' + ipDe(req)) } });
+      return json({ ok: true });
+    },
+  };
+  function doPaciente(d, org, s) {
+    return !!d && String(d.organization_id).toLowerCase() === org && d.cpf_hash === s.cpf_hash && String(d.nascimento).slice(0, 10) === String(s.nascimento).slice(0, 10);
+  }
+  async function alterar(c, acao) {
+    const s = await sessaoValida(c.org, c.sessao);
+    if (!s) return json({ erro: 'Sessão encerrada. Entre de novo com CPF e data de nascimento.' }, 401);
+    const cfg = await db.config(c.org) || {};
+    const p = await db.pedido(texto(c.id, 36));
+    if (!p || String(p.organization_id).toLowerCase() !== c.org || p.cpf_hash !== s.cpf_hash || String(p.nascimento).slice(0, 10) !== String(s.nascimento).slice(0, 10))
+      return json({ erro: 'Agendamento não encontrado.' }, 404);
+    const r = resumoPedido(p, cfg);
+    if (p.status === 'espera' && acao === 'desmarcar') {
+      const h0 = Array.isArray(p.alteracoes) ? p.alteracoes.slice(-20) : [];
+      h0.push({ acao: 'saiu_da_espera', motivo: texto(c.motivo, 200), em: new Date(agora()).toISOString() });
+      await db.atualizarPedido(p.id, { status: 'cancelado_paciente', alteracoes: h0, processado_em: null, updated_at: new Date(agora()).toISOString() });
+      return json({ ok: true });
+    }
+    if (!r.podeAlterar) return json({ erro: 'Este agendamento não pode mais ser alterado pelo site (prazo de ' + (Number(cfg.prazo_alteracao_h) || 0) + ' h). Fale com a clínica.' }, 409);
+    const hist = Array.isArray(p.alteracoes) ? p.alteracoes.slice(-20) : [];
+    const em = new Date(agora()).toISOString();
+    if (acao === 'desmarcar') {
+      hist.push({ acao: 'desmarcou', de: p.inicio, motivo: texto(c.motivo, 200), em });
+      await db.atualizarPedido(p.id, { status: 'cancelado_paciente', alteracoes: hist, processado_em: null, updated_at: em });
+      return json({ ok: true });
+    }
+    if (!cfg.ativo) return json({ erro: 'O agendamento online está pausado. Fale com a clínica.' }, 409);
+    if (await restrito(c.org, cfg, (p.paciente || {}).cpf, (p.paciente || {}).nome, (p.paciente || {}).nascimento)) return recusaRestrito();
+    const data = texto(c.data, 10), hora = texto(c.hora, 5);
+    const dias = await livres(c.org, cfg, p.tipo, p.id);
+    if (!dentro(dias, data, hora)) return json({ erro: 'Este horário não está mais disponível. Escolha outro.' }, 409);
+    const t = tipoDe(cfg, p.tipo) || { duracao: 30 };
+    const ini = instante(data, hora), dur = Math.max(10, Number(t.duracao) || 30);
+    const slot = dias.find(d => d.data === data).horarios.find(h => h.hora === hora);
+    hist.push({ acao: 'remarcou', de: p.inicio, para: new Date(ini).toISOString(), em });
+    try {
+      await db.atualizarPedido(p.id, { inicio: new Date(ini).toISOString(), fim: new Date(ini + dur * MIN).toISOString(), local: slot.local || p.local,
+        status: cfg.confirmacao === 'auto' ? 'confirmado' : 'aguardando', alteracoes: hist, processado_em: null, updated_at: em });
+    } catch (e) { if (e && e.code === '23505') return json({ erro: 'Este horário acabou de ser ocupado. Escolha outro.' }, 409); throw e; }
+    return json({ ok: true, data, hora });
+  }
+
+  const usuarioDe = async (req) => {
+    const jwt = String(req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '').trim();
+    if (!jwt) return null;
+    try { return await getUser(jwt); } catch (_) { return null; }
+  };
+  const DA_EQUIPE = {
+    async staff_documento(c, u) {
+      const v = { cpf: digitos(c.cpf), nascimento: texto(c.nascimento, 10) };
+      if (!cpfValido(v.cpf)) return json({ erro: 'CPF do paciente inválido — confira o cadastro.' }, 400);
+      if (!dataValida(v.nascimento)) return json({ erro: 'Data de nascimento do paciente inválida — confira o cadastro.' }, 400);
+      const tipo = c.tipo === 'tcle' ? 'tcle' : 'documento';
+      const bytes = deB64(c.pdf);
+      if (!bytes || tipoDoArquivo(bytes) !== 'application/pdf' || bytes.length > 8 * 1024 * 1024) return json({ erro: 'PDF inválido.' }, 400);
+      const ref = texto(c.ref, 120) || null;
+      if (ref && tipo === 'tcle') await db.cancelarDocumentosRef(c.org, ref);
+      const id = crypto.randomUUID();
+      const path = c.org + '/docs/' + id + '.pdf';
+      await storage.put(path, bytes, 'application/pdf');
+      await db.inserirDocumento({ id, organization_id: c.org, tipo, titulo: texto(c.titulo, 120) || (tipo === 'tcle' ? 'Termo de consentimento' : 'Documento'),
+        ref, cpf_hash: await cpfHash(c.org, v.cpf), nascimento: v.nascimento, primeiro_nome: primeiroNome(c.nome),
+        pdf_path: path, pdf_hash: await sha256(bytes), status: tipo === 'tcle' ? 'pendente' : 'disponivel', criado_por: u.id });
+      return json({ ok: true, id });
+    },
+    async staff_arquivo(c) {
+      const path = String(c.path || '');
+      if (!path.startsWith(c.org + '/') || path.includes('..') || path.length > 300) return json({ erro: 'Arquivo não autorizado.' }, 403);
+      const bytes = await storage.get(path);
+      if (!bytes) return json({ erro: 'Arquivo não encontrado.' }, 404);
+      return json({ tipo: tipoDoArquivo(bytes) || 'application/octet-stream', base64: b64(bytes) });
+    },
+  };
+
+  return async function handler(req) {
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: HEADERS });
+    if (req.method !== 'POST') return json({ erro: 'Use POST.' }, 405);
+    const op = new URL(req.url).searchParams.get('op') || '';
+    const corpo = await req.text();
+    if (corpo.length > 12 * 1024 * 1024) return json({ erro: 'Pedido grande demais.' }, 413);
+    let c;
+    try { c = JSON.parse(corpo || '{}'); } catch (_) { return json({ erro: 'Pedido inválido.' }, 400); }
+    if (!c || typeof c !== 'object') return json({ erro: 'Pedido inválido.' }, 400);
+    c.org = String(c.org || '').toLowerCase();
+    if (!UUID.test(c.org)) return json({ erro: 'Link inválido.' }, 400);
+    try {
+      if (PUBLICAS[op]) return await PUBLICAS[op](c, req);
+      if (DA_EQUIPE[op]) {
+        const u = await usuarioDe(req);
+        if (!u || !u.id) return json({ erro: 'Entre na nuvem.' }, 401);
+        if (!(await db.ehMembro(u.id, c.org))) return json({ erro: 'Você não pertence a esta clínica.' }, 403);
+        return await DA_EQUIPE[op](c, u);
+      }
+      return json({ erro: 'Operação desconhecida.' }, 404);
+    } catch (_) {
+      return json({ erro: 'Não foi possível concluir agora. Tente de novo em instantes.' }, 500);
+    }
+  };
+}

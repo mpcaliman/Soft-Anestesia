@@ -971,6 +971,8 @@ const meuPaciente = {
     if (faltaMotivo) { toast('Escreva o motivo para "' + faltaMotivo + '"', 'warn'); return; }
     const salvo = store.save('pacientes', Object.assign({}, p, { bloqueios: atual }));
     try { store.notificarNuvem(salvo, 'Paciente', { silencioso: true }); } catch (e) {}
+    /* o portal do paciente passa a recusar quem teve o agendamento bloqueado */
+    try { if (window.portalPaciente) portalPaciente.enviarRestritos(); } catch (e) {}
     meuPaciente._pac = salvo;
     meuPaciente._alertados.clear();
     try { modal.close(); } catch (e) {}

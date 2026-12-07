@@ -14,6 +14,44 @@ const agendaView = {
     const cor = w.pediuRemarcar ? '#a35b00' : w.resposta === 'cancelar' ? '#b42318' : w.resposta ? '#1e7a3c' : 'var(--text-mute)';
     return '<br><small data-wa-selo style="color:' + cor + ';font-weight:600">' + utils.escapeHTML(txt) + '</small>';
   },
+  /* BOLAS NA FRENTE DO NOME — histórico do paciente na agenda:
+     🟠 remarca com frequência (2 ou mais remarcações), 🔴 faltou uma vez,
+     🟣 faltou duas ou mais. Conta pelo vínculo do cadastro ou, sem ele,
+     pelo nome. Índice refeito no máximo a cada 2 s (só leitura). */
+  _histCache: null,
+  _histIdx() {
+    const agora = Date.now();
+    if (agendaView._histCache && agora - agendaView._histCache.t < 2000) return agendaView._histCache.m;
+    const m = new Map();
+    const chave = x => (x && x._patientRef) ? 'r:' + x._patientRef : 'n:' + utils.semAcento(String((x && x.paciente) || '')).toLowerCase().replace(/\s+/g, ' ').trim();
+    (store.list('agenda') || []).forEach(x => {
+      if (!x || !x.paciente) return;
+      const ks = [chave(x)];
+      if (x._patientRef) ks.push('n:' + utils.semAcento(String(x.paciente)).toLowerCase().replace(/\s+/g, ' ').trim());
+      ks.forEach(k => {
+        const h = m.get(k) || { faltas: 0, remarcacoes: 0 };
+        if (String(x.status || '').toLowerCase() === 'faltou') h.faltas++;
+        h.remarcacoes += Number(x._remarcacoes || 0);
+        m.set(k, h);
+      });
+    });
+    agendaView._histCache = { t: agora, m };
+    return m;
+  },
+  historico(x) {
+    const m = agendaView._histIdx();
+    const nome = 'n:' + utils.semAcento(String((x && x.paciente) || '')).toLowerCase().replace(/\s+/g, ' ').trim();
+    return (x && x._patientRef && m.get('r:' + x._patientRef)) || m.get(nome) || { faltas: 0, remarcacoes: 0 };
+  },
+  marcas(x) {
+    if (!x || !x.paciente) return '';
+    const h = agendaView.historico(x);
+    let out = '';
+    if (h.remarcacoes >= 2) out += '<span class="ag-marca remarca" title="Remarcou ' + h.remarcacoes + ' vezes" aria-label="Remarca com frequência"></span>';
+    if (h.faltas >= 2) out += '<span class="ag-marca falta2" title="Faltou ' + h.faltas + ' vezes" aria-label="Faltou duas ou mais vezes"></span>';
+    else if (h.faltas === 1) out += '<span class="ag-marca falta1" title="Faltou 1 vez" aria-label="Faltou uma vez"></span>';
+    return out;
+  },
   tipoTexto(x) {
     const t = (x && x.tipo) || '';
     const m = x && agendaView.MODALIDADES[x.modalidade];
@@ -81,7 +119,7 @@ const agendaView = {
         /* pontinhos por status */
         let dots = '';
         if (items.length) {
-          const cores = { agendado: '#f0a500', confirmado: '#1c64a9', realizado: '#28a745', cancelado: '#c92a52' };
+          const cores = { agendado: '#f0a500', confirmado: '#1c64a9', realizado: '#28a745', cancelado: '#c92a52', faltou: '#6b7280' };
           const uniq = [...new Set(items.map(i => i.status || 'agendado'))].slice(0, 4);
           dots = '<div class="ag-cal-dots">' + uniq.map(s => `<span style="background:${cores[s] || '#888'}"></span>`).join('') + '</div>';
         }
@@ -115,11 +153,11 @@ const agendaView = {
         lista = '<div class="ag-dia-vazio">Nenhum compromisso neste dia.</div>';
       } else {
         lista = items.map(x => {
-          const cores = { agendado: '#f0a500', confirmado: '#1c64a9', realizado: '#28a745', cancelado: '#c92a52' };
+          const cores = { agendado: '#f0a500', confirmado: '#1c64a9', realizado: '#28a745', cancelado: '#c92a52', faltou: '#6b7280' };
           return `<div class="ag-dia-item" style="border-left:3px solid ${cores[x.status] || '#888'}">
             <div class="ag-dia-item-top">
               <span class="ag-dia-hora">${utils.escapeHTML(x.hora || '--:--')}</span>
-              <span class="ag-dia-pac">${utils.escapeHTML(x.paciente || '(sem nome)')}</span>
+              <span class="ag-dia-pac">${agendaView.marcas(x)}${utils.escapeHTML(x.paciente || '(sem nome)')}</span>
               <span class="status-pill ${x.status || ''}">${utils.escapeHTML(x.status || '—')}</span>
             </div>
             <div class="ag-dia-item-sub">${utils.escapeHTML([agendaView.tipoTexto(x), x.procedimento, x.cirurgiao, x.local].filter(Boolean).join(' · '))}</div>
@@ -237,7 +275,7 @@ const agendaView = {
         <td data-label="Data">${utils.formatarData(x.data)}</td>
         <td data-label="Hora">${utils.escapeHTML(x.hora || '')}</td>
         <td data-label="Tipo">${utils.escapeHTML(agendaView.tipoTexto(x))}</td>
-        <td data-label="Paciente">${utils.escapeHTML(x.paciente || '')}</td>
+        <td data-label="Paciente">${agendaView.marcas(x)}${utils.escapeHTML(x.paciente || '')}</td>
         <td data-label="Procedimento">${utils.escapeHTML(x.procedimento || '')}</td>
         <td data-label="Profissional">${utils.escapeHTML(x.cirurgiao || '')}</td>
         <td data-label="Local">${utils.escapeHTML(x.local || '')}</td>
