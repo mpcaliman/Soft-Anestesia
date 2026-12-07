@@ -1,0 +1,559 @@
+'use strict';
+/* ============================================================================
+   PORTAL DO PACIENTE — lado da clínica (pedido dele, 07/12)
+   ----------------------------------------------------------------------------
+   nuvemReq — leitura/RPC do banco para QUALQUER membro da clínica (a do
+     Programador exige a conta do programador; o WhatsApp e a contagem de
+     botões usavam ela por engano e só funcionavam para ele).
+   portalPaciente —
+     • horários e regras do agendamento online (gestor, ou quem ele autorizou
+       em Ajustes);
+     • o link geral da clínica (portal.html), com QR e envio pelo WhatsApp;
+     • traz os pedidos do portal para a Agenda ("agendado pelo paciente"),
+       liga ou cria o cadastro do paciente (novo fica "a conferir") e acende o
+       alerta para a secretária; remarcações e desmarcações também;
+     • envia o TCLE (o PDF final) para assinatura no portal, e documentos para
+       o paciente baixar; quando o termo volta assinado, o TCLE é finalizado e
+       o PDF assinado fica a um clique.
+   Exceção às Regras de Ouro autorizada pelo dono: o PDF do TCLE (e os
+   documentos que a equipe escolher disponibilizar) vai ao celular do paciente.
+============================================================================ */
+window.nuvemReq = (() => {
+  async function req(path, opts) {
+    opts = opts || {};
+    if (!(typeof cloud !== 'undefined' && (await cloud._garantirToken()))) throw new Error('Entre na nuvem primeiro.');
+    const ctx = (() => { try { return contextoAba.capturar(); } catch (e) { return null; } })();
+    const mesma = () => { try { return !ctx || contextoAba.mesmaGeracao(ctx); } catch (e) { return true; } };
+    const c = cloud.config();
+    const headers = Object.assign({}, cloud._headers(true));
+    if (opts.body) { headers['Content-Type'] = 'application/json'; headers['Prefer'] = opts.prefer || 'return=minimal'; }
+    const r = await fetch(c.url + '/rest/v1/' + path, { method: opts.method || 'GET', headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
+    const texto = await r.text();
+    if (!mesma()) { const e = new Error('A conta ativa mudou durante a operação.'); e.code = 'contexto_trocado'; throw e; }
+    let dados = null;
+    if (texto) { try { dados = JSON.parse(texto); } catch (e) {} }
+    if (!r.ok) throw new Error((dados && (dados.message || dados.hint)) || ('HTTP ' + r.status));
+    return dados;
+  }
+  return { req, rpc: (nome, body) => req('rpc/' + nome, { method: 'POST', body, prefer: 'return=representation' }) };
+})();
+
+window.portalPaciente = (() => {
+  const TIPOS = [
+    { k: 'pre', rot: 'Consulta pré-anestésica', modalidade: 'pre' },
+    { k: 'consulta', rot: 'Consulta', modalidade: 'consulta_geral' },
+    { k: 'dor', rot: 'Consulta de dor', modalidade: 'consulta_dor' }
+  ];
+  const DIAS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+  const LGPD_PADRAO = 'Ao agendar, você informa nome, CPF, data de nascimento, celular, plano de saúde e, se enviar, fotos ou PDF de documentos. ' +
+    'Esses dados são usados exclusivamente pela clínica para agendar e realizar o seu atendimento, faturar com o seu plano quando for o caso e cumprir obrigações legais. ' +
+    'Ficam guardados com segurança, acessíveis só à equipe da clínica, e não são compartilhados com terceiros, exceto quando exigido por lei ou pelo seu plano de saúde. ' +
+    'Você pode pedir acesso, correção ou exclusão dos seus dados à clínica a qualquer momento (Lei 13.709/2018 — LGPD).';
+  let cfg = null, timer = null, sincronizando = null;
+  const esc = s => utils.escapeHTML(String(s == null ? '' : s));
+  const org = () => { try { return (typeof ambiente !== 'undefined' && ambiente.id()) || ''; } catch (e) { return ''; } };
+  const meuUid = () => { try { const s = cloud.session(); return (s && s.user && s.user.id) || ''; } catch (e) { return ''; } };
+  const ehGestor = () => { try { return (auth.usuarioAtual() || {}).role === 'gestor'; } catch (e) { return false; } };
+  const projeto = () => { try { const m = /^https:\/\/([a-z0-9]{20})\.supabase\.co/i.exec(String((cloud.config() || {}).url || '')); return m ? m[1].toLowerCase() : ''; } catch (e) { return ''; } };
+  function link() {
+    const o = org(), p = projeto();
+    if (!o || !p) return '';
+    try { return new URL('portal.html', location.href.split('#')[0]).href + '#o=' + o + '&p=' + p; } catch (e) { return ''; }
+  }
+  const disponivel = () => { try { return !!(typeof cloudRel !== 'undefined' && cloudRel.disponivel() && org()); } catch (e) { return false; } };
+  const podeEditar = () => ehGestor() || (!!cfg && Array.isArray(cfg.editores) && cfg.editores.indexOf(meuUid()) >= 0);
+  const dataLocal = (iso) => { const d = new Date(Date.parse(iso) - 3 * 3600e3); return d.toISOString().slice(0, 10); };
+  const horaLocal = (iso) => new Date(Date.parse(iso) - 3 * 3600e3).toISOString().slice(11, 16);
+  const digitos = v => String(v || '').replace(/\D+/g, '');
+
+  async function carregarConfig() {
+    if (!disponivel()) return null;
+    try {
+      const rows = await nuvemReq.req('portal_config?select=*&organization_id=eq.' + encodeURIComponent(org()));
+      cfg = (Array.isArray(rows) && rows[0]) || { organization_id: org(), ativo: false, confirmacao: 'aprovacao', antecedencia_h: 24, janela_dias: 60,
+        prazo_alteracao_h: 24, tipos: [{ k: 'pre', rot: TIPOS[0].rot, duracao: 30 }, { k: 'consulta', rot: TIPOS[1].rot, duracao: 30 }], regras: [], bloqueios: [], lgpd_texto: '', editores: [] };
+    } catch (e) { cfg = null; }
+    return cfg;
+  }
+  async function salvarConfig(novo) {
+    await nuvemReq.rpc('app_portal_salvar_config', { p_org: org(), p_cfg: novo });
+    cfg = Object.assign({}, cfg || {}, novo);
+    return true;
+  }
+
+  /* ---------------- horários e regras (Agenda) ---------------- */
+  async function editarHorarios() {
+    if (!disponivel()) { toast('Entre na nuvem da clínica para configurar o agendamento online.', 'warn'); return; }
+    await carregarConfig();
+    if (!cfg) { toast('Não consegui ler a configuração do portal. A migração 0039 já foi aplicada no Supabase?', 'error'); return; }
+    if (!podeEditar()) { toast('Só o gestor, ou quem ele autorizou em Ajustes, muda os horários.', 'warn'); return; }
+    const c = cfg;
+    const tiposAtivos = TIPOS.map(t => { const x = (c.tipos || []).find(y => y.k === t.k); return { k: t.k, rot: t.rot, ativo: !!x, duracao: (x && x.duracao) || 30 }; });
+    const linhaRegra = (r, i) => '<tr data-regra="' + i + '"><td>' + DIAS.map((d, n) => '<label class="check" style="display:inline-flex;margin-right:4px;font-size:.78rem"><input type="checkbox" data-dia="' + n + '"' +
+        ((r.dias || []).indexOf(n) >= 0 ? ' checked' : '') + '><span>' + d + '</span></label>').join('') + '</td>' +
+      '<td><input type="time" data-ini value="' + esc(r.inicio || '08:00') + '"></td><td><input type="time" data-fim value="' + esc(r.fim || '12:00') + '"></td>' +
+      '<td><input type="text" data-local value="' + esc(r.local || '') + '" placeholder="Consultório…"></td>' +
+      '<td>' + TIPOS.map(t => '<label class="check" style="display:inline-flex;margin-right:4px;font-size:.74rem"><input type="checkbox" data-tipo="' + t.k + '"' +
+        ((r.tipos || []).indexOf(t.k) >= 0 ? ' checked' : '') + '><span>' + esc(t.rot.replace('Consulta ', '')) + '</span></label>').join('') + '<br><small style="color:var(--text-mute)">nenhum = todos</small></td>' +
+      '<td><button type="button" class="btn btn-xs btn-danger" data-tirar>✕</button></td></tr>';
+    const corpo =
+      '<div class="grid">' +
+      '<div class="field col-12"><label class="check" style="display:inline-flex"><input type="checkbox" id="pp-ativo"' + (c.ativo ? ' checked' : '') + '> <span><b>Agendamento online ligado</b> (o link do portal mostra os horários abaixo)</span></label></div>' +
+      '<div class="field col-6"><label>Nome que o paciente vê</label><input type="text" id="pp-nome" value="' + esc(c.nome_exibicao || '') + '" placeholder="Ex.: Clínica de Anestesiologia"></div>' +
+      '<div class="field col-6"><label>Confirmação</label><select id="pp-conf"><option value="aprovacao"' + (c.confirmacao !== 'auto' ? ' selected' : '') + '>A equipe aprova cada pedido</option><option value="auto"' + (c.confirmacao === 'auto' ? ' selected' : '') + '>Confirma automaticamente</option></select></div>' +
+      '<div class="field col-4"><label>Antecedência mínima (h)</label><input type="number" min="0" id="pp-antec" value="' + (Number(c.antecedencia_h) || 0) + '"></div>' +
+      '<div class="field col-4"><label>Agenda aberta por (dias)</label><input type="number" min="1" id="pp-janela" value="' + (Number(c.janela_dias) || 60) + '"></div>' +
+      '<div class="field col-4"><label>Remarcar/desmarcar até (h antes)</label><input type="number" min="0" id="pp-prazo" value="' + (Number(c.prazo_alteracao_h) || 0) + '"></div>' +
+      '<div class="field col-12"><label>Tipos de consulta oferecidos</label>' + tiposAtivos.map(t => '<div style="display:flex;gap:10px;align-items:center;margin:3px 0"><label class="check" style="display:inline-flex;min-width:210px"><input type="checkbox" data-tipo-ativo="' + t.k + '"' + (t.ativo ? ' checked' : '') + '> <span>' + esc(t.rot) + '</span></label>' +
+        '<span style="font-size:.82rem">duração <input type="number" min="10" max="240" step="5" data-tipo-dur="' + t.k + '" value="' + t.duracao + '" style="width:70px"> min</span></div>').join('') + '</div>' +
+      '<div class="field col-12"><label>Dias e horários de atendimento</label><div class="dyn-table-wrap"><table class="dash-detail-table" id="pp-regras"><thead><tr><th>Dias</th><th>Das</th><th>Até</th><th>Local</th><th>Tipos</th><th></th></tr></thead><tbody>' +
+        (c.regras || []).map(linhaRegra).join('') + '</tbody></table></div><button type="button" class="btn btn-sm" id="pp-mais">+ Faixa de horário</button></div>' +
+      '<div class="field col-12"><label>Datas bloqueadas (férias, feriados) — uma por linha, dd/mm/aaaa</label><textarea id="pp-bloq" rows="3">' + esc((c.bloqueios || []).map(d => d.split('-').reverse().join('/')).join('\n')) + '</textarea></div>' +
+      '<div class="field col-12"><label>Aviso de LGPD que o paciente aceita</label><textarea id="pp-lgpd" rows="5">' + esc(c.lgpd_texto || LGPD_PADRAO) + '</textarea></div>' +
+      '</div>';
+    modal.open('🗓️ Agendamento online — horários e regras', corpo,
+      '<button type="button" class="btn" data-pp-x>Cancelar</button><button type="button" class="btn btn-primary" data-pp-ok>Salvar</button>');
+    try { modal.arrastavel(); } catch (e) {}
+    const raiz = document.getElementById('modal') || document;
+    const tbody = raiz.querySelector('#pp-regras tbody');
+    raiz.querySelector('#pp-mais').addEventListener('click', () => { tbody.insertAdjacentHTML('beforeend', linhaRegra({ dias: [1, 2, 3, 4, 5], inicio: '08:00', fim: '12:00' }, tbody.children.length)); });
+    tbody.addEventListener('click', ev => { const b = ev.target.closest('[data-tirar]'); if (b) b.closest('tr').remove(); });
+    raiz.querySelector('[data-pp-x]').addEventListener('click', () => modal.close());
+    raiz.querySelector('[data-pp-ok]').addEventListener('click', async () => {
+      const v = id => (raiz.querySelector('#' + id) || {}).value || '';
+      const tipos = TIPOS.filter(t => (raiz.querySelector('[data-tipo-ativo="' + t.k + '"]') || {}).checked)
+        .map(t => ({ k: t.k, rot: t.rot, duracao: Math.max(10, Number((raiz.querySelector('[data-tipo-dur="' + t.k + '"]') || {}).value) || 30) }));
+      const regras = Array.from(tbody.querySelectorAll('tr')).map(tr => ({
+        dias: Array.from(tr.querySelectorAll('[data-dia]')).filter(x => x.checked).map(x => Number(x.dataset.dia)),
+        inicio: (tr.querySelector('[data-ini]') || {}).value || '', fim: (tr.querySelector('[data-fim]') || {}).value || '',
+        local: ((tr.querySelector('[data-local]') || {}).value || '').trim(),
+        tipos: Array.from(tr.querySelectorAll('[data-tipo]')).filter(x => x.checked).map(x => x.dataset.tipo)
+      })).filter(r => r.dias.length && /^\d{2}:\d{2}$/.test(r.inicio) && /^\d{2}:\d{2}$/.test(r.fim) && r.inicio < r.fim);
+      const bloqueios = v('pp-bloq').split(/\s*[\n,;]\s*/).map(s => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s.trim()); return m ? m[3] + '-' + m[2] + '-' + m[1] : ''; }).filter(Boolean);
+      const novo = { ativo: !!(raiz.querySelector('#pp-ativo') || {}).checked, nome_exibicao: v('pp-nome').trim(), confirmacao: v('pp-conf') === 'auto' ? 'auto' : 'aprovacao',
+        antecedencia_h: Math.max(0, Number(v('pp-antec')) || 0), janela_dias: Math.max(1, Number(v('pp-janela')) || 60), prazo_alteracao_h: Math.max(0, Number(v('pp-prazo')) || 0),
+        tipos, regras, bloqueios, lgpd_texto: v('pp-lgpd').trim() };
+      if (novo.ativo && (!tipos.length || !regras.length)) { toast('Para ligar, escolha ao menos um tipo de consulta e uma faixa de horário.', 'warn'); return; }
+      try { await salvarConfig(novo); modal.close(); toast('🗓️ Agendamento online salvo' + (novo.ativo ? ' e ligado' : ' (desligado)'), 'success'); }
+      catch (e) { toast('Não consegui salvar: ' + e.message, 'error'); }
+    });
+  }
+
+  /* ---------------- quem pode editar (Ajustes, só o gestor) ---------------- */
+  async function renderAjustes() {
+    const host = document.getElementById('portal-editores'); if (!host) return;
+    if (!disponivel()) { host.innerHTML = '<p style="font-size:.82rem;color:var(--text-mute)">Entre na nuvem da clínica para escolher.</p>'; return; }
+    if (!ehGestor()) { host.innerHTML = '<p style="font-size:.82rem;color:var(--text-mute)">Só o gestor escolhe quem edita os horários do agendamento online.</p>'; return; }
+    host.innerHTML = '<p style="font-size:.82rem;color:var(--text-mute)">⏳ Carregando a equipe…</p>';
+    await carregarConfig();
+    let lista = [];
+    try { lista = (await equipeNuvem.listar()) || []; } catch (e) {}
+    const ed = new Set((cfg && cfg.editores) || []);
+    host.innerHTML = '<p style="font-size:.8rem;color:var(--text-soft);margin:0 0 6px">O gestor sempre pode. Marque quem mais da clínica pode mudar dias e horários de consulta do agendamento online:</p>' +
+      (lista.filter(m => m.ativo && m.role !== 'gestor').map(m => '<label class="check" style="display:flex;margin:3px 0"><input type="checkbox" data-pp-ed="' + esc(m.uid) + '"' + (ed.has(m.uid) ? ' checked' : '') + '> <span>' +
+        esc(m.nome || m.email || m.uid) + ' <small style="color:var(--text-mute)">' + esc(m.email || '') + '</small></span></label>').join('') || '<p style="font-size:.8rem;color:var(--text-mute)">Nenhum outro membro ativo na equipe.</p>') +
+      '<button type="button" class="btn btn-sm btn-primary" data-pp-salvar-ed style="margin-top:6px">Salvar quem edita</button>';
+    const b = host.querySelector('[data-pp-salvar-ed]');
+    if (b) b.addEventListener('click', async () => {
+      const editores = Array.from(host.querySelectorAll('[data-pp-ed]')).filter(x => x.checked).map(x => x.dataset.ppEd);
+      try { await salvarConfig(Object.assign({}, cfg || {}, { editores })); toast('✅ Quem edita os horários foi salvo', 'success'); }
+      catch (e) { toast('Não consegui salvar: ' + e.message, 'error'); }
+    });
+  }
+
+  /* ---------------- pedidos do portal → Agenda + cadastro ---------------- */
+  function acharPaciente(p) {
+    const lst = store.list('pacientes') || [];
+    const cpf = digitos(p.cpf);
+    let x = cpf ? lst.find(c => c && digitos(c.cpf) === cpf) : null;
+    if (!x) {
+      const n = utils.semAcento(String(p.nome || '')).toLowerCase().replace(/\s+/g, ' ').trim();
+      x = lst.find(c => c && c.nascimento === p.nascimento && utils.semAcento(String(c.nome || '')).toLowerCase().replace(/\s+/g, ' ').trim() === n) || null;
+    }
+    return x;
+  }
+  function ligarCadastro(ped) {
+    const p = ped.paciente || {};
+    const anexos = (ped.anexos || []).map(a => ({ path: a.path, nome: a.nome, tipo: a.tipo, em: a.em, pedido: ped.protocolo }));
+    const convenio = p.pagamento === 'plano' ? (p.plano || 'Plano') : 'Particular';
+    let cad = acharPaciente(p);
+    if (cad) {
+      const sug = {};
+      if (digitos(p.celular) && digitos(p.celular) !== digitos(cad.telefone)) sug.telefone = p.celular;
+      if (p.pagamento === 'plano' && p.plano && p.plano !== cad.plano) sug.plano = p.plano;
+      if (p.carteirinha && p.carteirinha !== cad.carteirinha) sug.carteirinha = p.carteirinha;
+      if (!cad.cpf && p.cpf) sug.cpf = p.cpf;
+      const novo = Object.assign({}, cad);
+      if (Object.keys(sug).length) novo._atualizacaoSugerida = Object.assign({}, cad._atualizacaoSugerida || {}, sug, { em: new Date().toISOString(), origem: 'portal' });
+      const ja = new Set((cad._anexosPortal || []).map(a => a.path));
+      novo._anexosPortal = (cad._anexosPortal || []).concat(anexos.filter(a => !ja.has(a.path)));
+      if (p.responsavel) novo.responsavel = p.responsavel;
+      cad = store.save('pacientes', novo);
+    } else {
+      cad = store.save('pacientes', { nome: p.nome, cpf: p.cpf, nascimento: p.nascimento, telefone: p.celular, plano: p.pagamento === 'plano' ? p.plano : 'Particular',
+        carteirinha: p.carteirinha || '', responsavel: p.responsavel || null, _origemPortal: true, _conferir: true, _anexosPortal: anexos });
+    }
+    return { cad, convenio };
+  }
+  const STATUS_AGENDA = { aguardando: 'agendado', confirmado: 'confirmado', recusado: 'cancelado', cancelado_paciente: 'cancelado', cancelado_clinica: 'cancelado' };
+  function aplicarPedido(ped) {
+    const id = 'portal_' + ped.id;
+    const atual = store.getById('agenda', id);
+    const tipo = TIPOS.find(t => t.k === ped.tipo) || TIPOS[0];
+    const { cad, convenio } = ligarCadastro(ped);
+    const data = dataLocal(ped.inicio), hora = horaLocal(ped.inicio);
+    const ultima = (ped.alteracoes || []).slice(-1)[0];
+    let alerta = 'novo';
+    if (atual) alerta = ped.status === 'cancelado_paciente' ? 'desmarcou' : (atual.data !== data || atual.hora !== hora) ? 'remarcou' : (atual._portalAlerta || '');
+    const item = Object.assign({}, atual || {}, {
+      _id: id, data, hora, tipo: 'Consulta', modalidade: tipo.modalidade, procedimento: tipo.rot, paciente: (ped.paciente || {}).nome || '',
+      local: ped.local || (atual && atual.local) || '', convenio, status: STATUS_AGENDA[ped.status] || 'agendado',
+      duracao: Math.round((Date.parse(ped.fim) - Date.parse(ped.inicio)) / 60e3) || 30,
+      _patientRef: cad && cad._id, _origemPortal: true,
+      _portal: { id: ped.id, protocolo: ped.protocolo, status: ped.status, celular: (ped.paciente || {}).celular || '', anexos: (ped.anexos || []).length },
+      _portalAlerta: alerta || undefined,
+      _remarcacoes: Number((atual && atual._remarcacoes) || 0) + (alerta === 'remarcou' ? 1 : 0),
+      observacoes: (atual && atual.observacoes) || ('📲 Agendado pelo paciente no portal — protocolo ' + ped.protocolo)
+    });
+    if (alerta === 'remarcou' && atual) item.observacoes = [atual.observacoes, '📲 Remarcado pelo paciente de ' + utils.formatarData(atual.data) + ' ' + atual.hora + ' para ' + utils.formatarData(data) + ' ' + hora].filter(Boolean).join('\n');
+    if (alerta === 'desmarcou') item.observacoes = [item.observacoes, '📲 Desmarcado pelo paciente' + (ultima && ultima.motivo ? ': ' + ultima.motivo : '')].filter(Boolean).join('\n');
+    return store.save('agenda', item);
+  }
+  async function sincronizar(opts) {
+    opts = opts || {};
+    if (!disponivel()) return 0;
+    if (sincronizando) return sincronizando;
+    sincronizando = (async () => {
+      let n = 0, novos = 0;
+      try {
+        const peds = await nuvemReq.req('portal_pedidos?select=*&organization_id=eq.' + encodeURIComponent(org()) + '&processado_em=is.null&order=created_at.asc&limit=100');
+        for (const ped of (Array.isArray(peds) ? peds : [])) {
+          try {
+            /* lista de espera: sem horário, não vai para a Agenda — liga o
+               cadastro e aparece no alerta e na lista do Paciente conectado */
+            if (!ped.inicio) {
+              if (ped.status === 'espera') { ligarCadastro(ped); novos++; }
+              await nuvemReq.rpc('app_portal_pedido_decidir', { p_id: ped.id, p_status: null, p_agenda_ref: null });
+              n++; continue;
+            }
+            const salvo = aplicarPedido(ped);
+            await nuvemReq.rpc('app_portal_pedido_decidir', { p_id: ped.id, p_status: null, p_agenda_ref: salvo && salvo._id });
+            n++; if (salvo && salvo._portalAlerta) novos++;
+          } catch (e) {}
+        }
+        const docs = await nuvemReq.req('portal_documentos?select=id,tipo,ref,status,metodo,assinado_path,assinado_em,evidencias,titulo,primeiro_nome&organization_id=eq.' + encodeURIComponent(org()) +
+          '&processado_em=is.null&status=in.(assinado,assinado_govbr)&limit=100');
+        for (const d of (Array.isArray(docs) ? docs : [])) {
+          try { aplicarAssinatura(d); await nuvemReq.rpc('app_portal_documento_processado', { p_id: d.id }); n++; novos++; } catch (e) {}
+        }
+        await carregarEspera();
+        await enviarRestritos();
+      } catch (e) { /* migração 0039 ainda não aplicada: fica quieto */ }
+      if (novos && !opts.silencioso) { try { toast('📲 ' + novos + ' novidade(s) do portal do paciente — veja na Agenda', 'info'); } catch (e) {} }
+      if (n) { pintarAlertas(); try { if (state.currentModule === 'agenda') agenda.render(); } catch (e) {} try { if (state.currentModule === 'trabalho') areaTrabalho.render(); } catch (e) {} }
+      return n;
+    })();
+    try { return await sincronizando; } finally { sincronizando = null; }
+  }
+  /* ---------------- bloqueio de agendamento → portal ----------------
+     Quem tem o agendamento bloqueado no cadastro (Meu paciente → 🔒) não vê
+     horário no portal. Sobe só o hash (CPF, ou nome + nascimento, com a
+     clínica) — nunca o dado aberto. */
+  async function sha256hex(t) {
+    const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t));
+    return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join('');
+  }
+  const nomeNorm = n => utils.semAcento(String(n || '')).toLowerCase().replace(/\s+/g, ' ').trim();
+  async function hashesRestritos() {
+    const o = String(org() || '').toLowerCase();
+    const lst = (store.list('pacientes') || []).filter(p => { try { return p && meuPaciente.bloqueios(p).agenda; } catch (e) { return false; } });
+    const out = new Set();
+    for (const p of lst) {
+      const cpf = digitos(p.cpf);
+      if (cpf.length === 11) out.add(await sha256hex(o + ':' + cpf));
+      const nasc = String(p.nascimento || '').slice(0, 10);
+      if (p.nome && /^\d{4}-\d{2}-\d{2}$/.test(nasc)) out.add(await sha256hex(o + ':n:' + nomeNorm(p.nome) + '|' + nasc));
+    }
+    return Array.from(out).sort();
+  }
+  let restritosEnviados = null;
+  async function enviarRestritos() {
+    try {
+      const hs = await hashesRestritos();
+      const sig = hs.join(',');
+      if (restritosEnviados === null && cfg && Array.isArray(cfg.restritos)) restritosEnviados = cfg.restritos.slice().sort().join(',');
+      if (sig === restritosEnviados) return false;
+      await nuvemReq.rpc('app_portal_restritos', { p_org: org(), p_hashes: hs });
+      restritosEnviados = sig;
+      return true;
+    } catch (e) { return false; }
+  }
+
+  /* ---------------- lista de espera (lida da nuvem; nada fica no aparelho) ---------------- */
+  let espera = [];
+  async function carregarEspera() {
+    try {
+      const l = await nuvemReq.req('portal_pedidos?select=id,protocolo,tipo,paciente,created_at&organization_id=eq.' + encodeURIComponent(org()) + '&status=eq.espera&order=created_at.asc&limit=200');
+      espera = (Array.isArray(l) ? l : []).map(p => ({ id: p.id, protocolo: p.protocolo, tipo: p.tipo, em: p.created_at,
+        nome: (p.paciente || {}).nome || '', celular: (p.paciente || {}).celular || '', convenio: (p.paciente || {}).pagamento === 'plano' ? ((p.paciente || {}).plano || 'Plano') : 'Particular',
+        urgente: !!(p.paciente || {}).cirurgia_proxima_semana }))
+        .sort((a, b) => (b.urgente - a.urgente) || String(a.em).localeCompare(String(b.em)));
+      const sig = espera.map(e => e.id).join(',');
+      if (sig !== carregarEspera._sig) { carregarEspera._sig = sig; try { if (state.currentModule === 'trabalho') areaTrabalho.render(); } catch (e) {} }
+    } catch (e) { /* sem a migração: lista vazia */ }
+    return espera;
+  }
+  const listaEspera = () => espera.slice();
+  function htmlEspera() {
+    if (!espera.length) return '';
+    const tipoRot = k => (TIPOS.find(t => t.k === k) || { rot: k }).rot;
+    return '<h3 class="at-tit">📋 Lista de espera (' + espera.length + ')</h3>' + espera.map(e => '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 0;border-top:1px solid var(--border)">' +
+      '<span style="flex:1;min-width:200px"><b>' + esc(e.nome) + '</b> · ' + esc(tipoRot(e.tipo)) + ' · ' + esc(e.convenio) +
+      (e.urgente ? ' <span style="background:#fff1d6;color:#8a5300;border-radius:6px;padding:1px 6px;font-size:.75rem;font-weight:700">🗓️ cirurgia na próxima semana</span>' : '') +
+      ' <small style="color:var(--text-mute)">desde ' + esc(utils.formatarData(String(e.em || '').slice(0, 10))) + '</small></span>' +
+      (digitos(e.celular) ? '<button type="button" class="btn btn-xs" data-pe-acao="whats" data-pe-id="' + esc(e.id) + '">💬 WhatsApp</button>' : '') +
+      '<button type="button" class="btn btn-xs btn-success" data-pe-acao="atendida" data-pe-id="' + esc(e.id) + '">✔ Já agendei</button>' +
+      '<button type="button" class="btn btn-xs btn-danger" data-pe-acao="remover" data-pe-id="' + esc(e.id) + '">Remover</button></div>').join('');
+  }
+  async function decidirEspera(id, status) {
+    const e = espera.find(x => x.id === id); if (!e) return;
+    if (status === 'cancelado_clinica' && !window.confirm('Remover ' + e.nome + ' da lista de espera?')) return;
+    try {
+      await nuvemReq.rpc('app_portal_pedido_decidir', { p_id: id, p_status: status, p_agenda_ref: null });
+      espera = espera.filter(x => x.id !== id);
+      toast(status === 'espera_atendida' ? '✔ Saiu da lista de espera (agendado)' : 'Removido da lista de espera', 'success');
+      pintarAlertas(); try { if (state.currentModule === 'conectado') pacienteConectado.render(); } catch (err) {}
+    } catch (err) { toast('Não consegui registrar: ' + err.message, 'error'); }
+  }
+  function ligarEspera(host) {
+    if (!host || host._peLigado) return;
+    host._peLigado = true;
+    host.addEventListener('click', ev => {
+      const b = ev.target.closest('[data-pe-acao]'); if (!b) return;
+      const id = b.dataset.peId, a = b.dataset.peAcao, e = espera.find(x => x.id === id);
+      if (a === 'whats' && e) window.open(waLink(e.celular, 'Olá, ' + String(e.nome).split(' ')[0] + '! Aqui é da clínica — abriu uma vaga para o seu atendimento. Podemos agendar?'), '_blank', 'noopener');
+      else if (a === 'atendida') decidirEspera(id, 'espera_atendida');
+      else if (a === 'remover') decidirEspera(id, 'cancelado_clinica');
+    });
+  }
+  function aplicarAssinatura(d) {
+    if (d.tipo !== 'tcle' || !d.ref) return;
+    const t = store.getById('termo', d.ref);
+    if (!t) return;
+    const info = { docId: d.id, status: d.status, metodo: d.metodo, em: d.assinado_em, path: d.assinado_path, codigo: (d.evidencias || {}).codigo || '' };
+    if (t._finalizado) return;   /* finalizado não se reescreve: o PDF assinado fica no portal */
+    const novo = Object.assign({}, t, { _portal: Object.assign({}, t._portal || {}, info), _portalAlerta: 'assinou', _finalizado: true });
+    store.save('termo', novo);
+  }
+
+  /* ---------------- alertas para a secretária ---------------- */
+  const VISTOS_KEY = 'medsys.v7.portal_vistos';
+  const vistos = () => { try { const x = JSON.parse(localStorage.getItem(VISTOS_KEY) || '[]'); return Array.isArray(x) ? x : []; } catch (e) { return []; } };
+  const ROT_ALERTA = { espera: '📋 Entrou na lista de espera', novo: '🆕 Novo agendamento pelo paciente', remarcou: '🔁 Paciente remarcou', desmarcou: '❌ Paciente desmarcou', assinou: '✍️ TCLE assinado pelo paciente' };
+  function alertas() {
+    const ag = (store.list('agenda') || []).filter(a => a && a._portalAlerta);
+    const vs = new Set(vistos());
+    const te = (store.list('termo') || []).filter(t => t && t._portalAlerta && !vs.has(t._id));
+    return ag.map(a => ({ mod: 'agenda', id: a._id, tipo: a._portalAlerta, nome: a.paciente, quando: a.data ? utils.formatarData(a.data) + ' ' + (a.hora || '') : '', aguardando: a._portal && a._portal.status === 'aguardando', celular: a._portal && a._portal.celular }))
+      .concat(te.map(t => ({ mod: 'termo', id: t._id, tipo: t._portalAlerta, nome: t.nome, quando: '' })))
+      .concat(espera.filter(e => !vs.has('espera_' + e.id)).map(e => ({ mod: 'espera', id: 'espera_' + e.id, tipo: 'espera', nome: e.nome,
+        quando: e.urgente ? '🗓️ cirurgia prevista para a próxima semana' : '', celular: e.celular })));
+  }
+  function htmlAlertas() {
+    const lst = alertas();
+    if (!lst.length) return '';
+    return '<div class="card no-collapse" style="border-left:4px solid var(--primary);margin-bottom:12px"><div class="card-body" style="padding:10px 12px">' +
+      '<b>📲 Portal do paciente</b>' + lst.map(a => '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 0;border-top:1px solid var(--border);margin-top:6px">' +
+        '<span style="flex:1;min-width:200px">' + esc(ROT_ALERTA[a.tipo] || a.tipo) + ': <b>' + esc(a.nome || '') + '</b> ' + esc(a.quando) + (a.aguardando ? ' <small style="color:#b26a00">aguardando aprovação</small>' : '') + '</span>' +
+        (a.aguardando ? '<button type="button" class="btn btn-xs btn-success" data-pp-acao="confirmar" data-pp-id="' + esc(a.id) + '">✔ Confirmar</button><button type="button" class="btn btn-xs btn-danger" data-pp-acao="recusar" data-pp-id="' + esc(a.id) + '">Recusar</button>' : '') +
+        (a.celular && a.mod !== 'espera' ? '<button type="button" class="btn btn-xs" data-pp-acao="whats" data-pp-id="' + esc(a.id) + '">💬 WhatsApp</button>' : '') +
+        (a.mod === 'termo' ? '<button type="button" class="btn btn-xs" data-pp-acao="baixar" data-pp-id="' + esc(a.id) + '">⬇️ Termo assinado</button>' : '') +
+        '<button type="button" class="btn btn-xs" data-pp-acao="ok" data-pp-mod="' + a.mod + '" data-pp-id="' + esc(a.id) + '">OK, visto</button></div>').join('') + '</div></div>';
+  }
+  function ligarAlertas(host) {
+    if (!host || host._ppLigado) return;
+    host._ppLigado = true;
+    host.addEventListener('click', ev => {
+      const b = ev.target.closest('[data-pp-acao]'); if (!b) return;
+      const id = b.dataset.ppId, a = b.dataset.ppAcao;
+      if (a === 'confirmar') decidir(id, 'confirmado');
+      else if (a === 'recusar') decidir(id, 'recusado');
+      else if (a === 'whats') whatsapp(id);
+      else if (a === 'baixar') baixarTermoAssinado(id);
+      else if (a === 'ok') visto(b.dataset.ppMod || 'agenda', id);
+    });
+  }
+  function pintarAlertas() {
+    const n = alertas().length;
+    const nav = document.querySelector('.nav-item[data-module="agenda"]');
+    if (nav) {
+      let s = nav.querySelector('.pp-badge');
+      if (!s) { s = document.createElement('span'); s.className = 'pp-badge'; nav.appendChild(s); }
+      s.textContent = n ? String(n) : ''; s.hidden = !n;
+    }
+    const host = document.getElementById('portal-alertas-agenda');
+    if (host) { host.innerHTML = htmlAlertas(); ligarAlertas(host); }
+  }
+  function visto(mod, id) {
+    if (mod === 'espera') {
+      try { localStorage.setItem(VISTOS_KEY, JSON.stringify(vistos().concat([id]).slice(-500))); } catch (e) {}
+      pintarAlertas(); try { if (state.currentModule === 'trabalho') areaTrabalho.render(); } catch (e) {}
+      return;
+    }
+    const r = store.getById(mod, id); if (!r) return;
+    if (mod === 'termo') {
+      /* o termo assinado já está finalizado e não se regrava: o "visto" fica
+         na lista da clínica (sincronizada com os outros aparelhos) */
+      try { localStorage.setItem(VISTOS_KEY, JSON.stringify(vistos().concat([id]).slice(-500))); } catch (e) {}
+      pintarAlertas(); try { if (state.currentModule === 'trabalho') areaTrabalho.render(); } catch (e) {}
+      return;
+    }
+    const novo = Object.assign({}, r); delete novo._portalAlerta;
+    store.save(mod, novo); pintarAlertas();
+    try { if (state.currentModule === 'trabalho') areaTrabalho.render(); } catch (e) {}
+  }
+  async function decidir(agId, status) {
+    const a = store.getById('agenda', agId); if (!a || !a._portal) return;
+    if (status === 'recusado' && !window.confirm('Recusar o pedido de ' + (a.paciente || '') + '? O horário volta a ficar livre no portal.')) return;
+    try {
+      await nuvemReq.rpc('app_portal_pedido_decidir', { p_id: a._portal.id, p_status: status, p_agenda_ref: agId });
+      const novo = Object.assign({}, a, { status: status === 'confirmado' ? 'confirmado' : 'cancelado', _portal: Object.assign({}, a._portal, { status }) });
+      delete novo._portalAlerta;
+      store.save('agenda', novo);
+      toast(status === 'confirmado' ? '✔ Agendamento confirmado' : 'Pedido recusado', 'success');
+      pintarAlertas(); try { if (state.currentModule === 'agenda') agenda.render(); } catch (e) {}
+    } catch (e) { toast('Não consegui registrar: ' + e.message, 'error'); }
+  }
+  function waLink(celular, texto) {
+    let d = digitos(celular); if (d.length === 10 || d.length === 11) d = '55' + d;
+    return 'https://wa.me/' + d + '?text=' + encodeURIComponent(texto || '');
+  }
+  function whatsapp(agId, texto) {
+    const a = store.getById('agenda', agId); if (!a) return;
+    const cel = (a._portal && a._portal.celular) || (((store.list('pacientes') || []).find(p => p && p._id === a._patientRef) || {}).telefone) || '';
+    if (!digitos(cel)) { toast('Sem celular no cadastro.', 'warn'); return; }
+    const nome = String(a.paciente || '').split(' ')[0];
+    const msg = texto || ('Olá, ' + nome + '! Sua consulta está marcada para ' + utils.formatarData(a.data) + ' às ' + a.hora + (a.local ? ', em ' + a.local : '') + '. Qualquer dúvida, estamos à disposição.');
+    window.open(waLink(cel, msg), '_blank', 'noopener');
+  }
+
+  /* ---------------- documentos e TCLE para o portal ---------------- */
+  async function chamarFuncao(op, corpo) {
+    if (!(await cloud._garantirToken())) throw new Error(cloud.motivoSemToken());
+    const s = cloud.session(), c = cloud.config();
+    const r = await fetch(String(c.url || '').replace(/\/$/, '') + '/functions/v1/portal?op=' + op, {
+      method: 'POST', headers: Object.assign({}, cloud._headers(false), { Authorization: 'Bearer ' + s.access_token, 'Content-Type': 'application/json' }),
+      body: JSON.stringify(Object.assign({ org: org() }, corpo))
+    });
+    const d = await r.json().catch(() => ({}));
+    if (r.status === 404 && !(d && d.erro)) throw new Error('A função "portal" ainda não foi publicada no Supabase.');
+    if (!r.ok) throw new Error((d && d.erro) || ('Portal: erro ' + r.status));
+    return d;
+  }
+  function identidade(mod, rec) {
+    const nome = (rec && (rec.nome || (rec.paciente && rec.paciente.nome) || rec.paciente_nome)) || '';
+    const lst = store.list('pacientes') || [];
+    const ref = rec && (rec._patientRef || (rec.paciente && rec.paciente._patientRef));
+    const n = utils.semAcento(String(nome)).toLowerCase().trim();
+    const cad = (ref && lst.find(p => p && (p._id === ref || p._patientRef === ref))) || lst.find(p => p && utils.semAcento(String(p.nome || '')).toLowerCase().trim() === n) || {};
+    let cpf = digitos((rec && rec.cpf) || cad.cpf);
+    let nasc = String((rec && (rec.nascimento || rec.nasc)) || cad.nascimento || '').slice(0, 10);
+    if (cpf.length !== 11) { cpf = digitos(window.prompt('CPF do paciente ' + nome + ' (o portal pede CPF + nascimento para abrir o documento):', '') || ''); }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(nasc)) {
+      const t = window.prompt('Data de nascimento de ' + nome + ' (dd/mm/aaaa):', '') || '';
+      const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(t.trim()); nasc = m ? m[3] + '-' + m[2] + '-' + m[1] : '';
+    }
+    return { nome, cpf, nascimento: nasc };
+  }
+  function pdfDaPrevia() {
+    const J = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
+    const ppp = document.getElementById('ppp');
+    if (!J || !ppp) throw new Error('Abra a pré-visualização do documento primeiro.');
+    const doc = printPreview._gerarDocDeTexto(J, ppp);
+    return String(doc.output('datauristring')).split(',')[1];
+  }
+  /* da pré-visualização: TCLE vai para assinatura; outro documento, para baixar */
+  async function enviarDaPrevia() {
+    const ctx = printPreview._verCtx || {};
+    const mod = ctx.mod, form = ctx.formId && document.getElementById(ctx.formId);
+    const id = form && ((form.querySelector('[name="_id"]') || {}).value || '');
+    if (!mod || !id) { toast('Salve o documento antes de enviar ao paciente.', 'warn'); return null; }
+    const rec = store.getById(mod, id);
+    if (mod === 'termo' && rec && rec._finalizado) { toast('Este termo já está finalizado — não precisa de nova assinatura.', 'info'); return null; }
+    const ide = identidade(mod, rec);
+    if (ide.cpf.length !== 11 || !ide.nascimento) { toast('Sem CPF e data de nascimento o paciente não consegue abrir o documento no portal.', 'warn'); return null; }
+    const tipo = mod === 'termo' ? 'tcle' : 'documento';
+    const titulo = tipo === 'tcle' ? 'Termo de consentimento' : (({ pre: 'Avaliação pré-anestésica', documentos: 'Documento', prescricao: 'Receita', consulta: 'Consulta', anestesia: 'Ficha de anestesia', recuperacao: 'Recuperação pós-anestésica' })[mod] || 'Documento');
+    if (!window.confirm((tipo === 'tcle' ? 'Enviar este TCLE para o paciente assinar no portal?' : 'Disponibilizar este documento para o paciente baixar no portal?') +
+      '\n\nO PDF vai para o celular do paciente, que o abre com CPF + data de nascimento.')) return null;
+    try {
+      const r = await chamarFuncao('staff_documento', { tipo, titulo, ref: id, nome: ide.nome, cpf: ide.cpf, nascimento: ide.nascimento, pdf: pdfDaPrevia() });
+      if (rec && !rec._finalizado) store.save(mod, Object.assign({}, rec, { _portal: { docId: r.id, status: tipo === 'tcle' ? 'pendente' : 'disponivel', enviadoEm: new Date().toISOString() } }));
+      toast(tipo === 'tcle' ? '📲 TCLE enviado para assinatura — mande o link do portal ao paciente' : '📲 Documento disponível no portal', 'success');
+      return r;
+    } catch (e) { toast('Não consegui enviar: ' + e.message, 'error'); return null; }
+  }
+  async function enviarTermoParaAssinatura() {
+    try {
+      const f = document.getElementById('form-termo');
+      let id = f && ((f.querySelector('[name="_id"]') || {}).value || '');
+      if (!id) { termo.salvar({ _dupOk: true }); id = f && ((f.querySelector('[name="_id"]') || {}).value || ''); }
+      if (!id) return null;
+      /* a pré-visualização segue o módulo da tela: o TCLE pode estar dentro da
+         pré, então o módulo é trocado só para montar a folha do termo */
+      const antes = state.currentModule;
+      state.currentModule = 'termo';
+      try { printPreview.abrir(); } finally { state.currentModule = antes; }
+      await new Promise(r => setTimeout(r, 400));
+      const r = await enviarDaPrevia();
+      try { printPreview.fechar(); } catch (e) {}
+      return r;
+    } catch (e) { toast(e.message, 'error'); return null; }
+  }
+  async function baixarArquivo(path, nome) {
+    try {
+      const r = await chamarFuncao('staff_arquivo', { path });
+      const bin = atob(r.base64), u = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      const url = URL.createObjectURL(new Blob([u], { type: r.tipo || 'application/octet-stream' }));
+      const a = document.createElement('a'); a.href = url; a.download = nome || 'arquivo'; document.body.appendChild(a); a.click();
+      setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 2000);
+    } catch (e) { toast('Não consegui baixar: ' + e.message, 'error'); }
+  }
+  function baixarTermoAssinado(termoId) {
+    const t = store.getById('termo', termoId);
+    if (!t || !t._portal || !t._portal.path) { toast('Termo assinado ainda não chegou.', 'warn'); return; }
+    baixarArquivo(t._portal.path, 'TCLE_assinado_' + utils.semAcento(String(t.nome || 'paciente')).replace(/[^\w]+/g, '_') + '.pdf');
+  }
+
+  /* QR do link geral, para o fim da pré impressa */
+  function qrHTML() {
+    const l = link();
+    if (!l || !window.SoftQR) return '';
+    let svg = '';
+    try { svg = window.SoftQR.svg(l, { px: 104, ecl: 'M' }); } catch (e) { return ''; }
+    return '<div class="pp-qr-portal" style="display:flex;gap:12px;align-items:center;margin-top:14px;padding-top:8px;border-top:1px dashed #b5bcc6;page-break-inside:avoid">' + svg +
+      '<div style="font-size:9.5pt;line-height:1.35"><b>Portal do paciente</b><br>Aponte a câmera do celular para o código, entre com o seu <b>CPF</b> e <b>data de nascimento</b> e assine o seu <b>termo de consentimento</b>. ' +
+      'Pelo mesmo link você também remarca ou desmarca a consulta.</div></div>';
+  }
+
+  function cicloSync() {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      try { if (!document.hidden) await sincronizar({ silencioso: false }); } catch (e) {}
+      cicloSync();
+    }, 2 * 60e3);
+  }
+  if (typeof window !== 'undefined') setTimeout(() => { try { pintarAlertas(); sincronizar({ silencioso: true }); } catch (e) {} cicloSync(); }, 15000);
+
+  /* conferência do cadastro vindo do link (tela Pacientes): a gravação fica aqui,
+     a apresentação só pede — undefined remove a marca */
+  function atualizarCadastro(id, mud) {
+    const atual = store.getById('pacientes', id); if (!atual) return false;
+    const novo = Object.assign({}, atual, mud);
+    Object.keys(mud || {}).forEach(k => { if (mud[k] === undefined) delete novo[k]; });
+    store.save('pacientes', novo); return true;
+  }
+  return { hashesRestritos, enviarRestritos, atualizarCadastro, carregarEspera, listaEspera, htmlEspera, ligarEspera, decidirEspera, TIPOS, link, carregarConfig, salvarConfig, editarHorarios, renderAjustes, podeEditar, sincronizar, aplicarPedido, alertas, htmlAlertas, ligarAlertas, pintarAlertas,
+    decidir, visto, whatsapp, waLink, enviarDaPrevia, enviarTermoParaAssinatura, baixarArquivo, baixarTermoAssinado, qrHTML, identidade, cfg: () => cfg, _set: c => { cfg = c; } };
+})();

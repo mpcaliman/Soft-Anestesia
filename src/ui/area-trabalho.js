@@ -436,6 +436,29 @@ window.areaTrabalho = (() => {
     ui.navegar(mod);
     try { window[mod].carregar(rec); } catch (e) {}
   }
+  /* 📌 AVISOS FIXOS: o que pede ação da secretaria fica sempre no topo da
+     Área de trabalho — portal (novo agendamento, remarcou, desmarcou, termo
+     assinado), paciente novo pelo link a conferir, lista de espera e
+     pendências de convênio. Cada linha mostra a contagem, mesmo zerada. */
+  function avisosFixos() {
+    const pp = window.portalPaciente;
+    let conferir = 0, pend = 0, verPend = false;
+    try { conferir = (store.list('pacientes') || []).filter(x => x && (x._conferir || x._atualizacaoSugerida)).length; } catch (e) {}
+    try { verPend = typeof pendencias !== 'undefined' && pendencias.podeVer(); if (verPend) pend = pendencias.listar().length; } catch (e) {}
+    const espera = (pp && pp.listaEspera) ? pp.listaEspera() : [];
+    const urgentes = espera.filter(e => e.urgente).length;
+    const chip = (ico, rot, n, attr, cor) => '<button type="button" class="at-fixo-chip" ' + attr + (n ? ' style="border-color:' + cor + '"' : '') + '>' +
+      '<span>' + ico + ' ' + esc(rot) + '</span><b' + (n ? ' style="background:' + cor + '"' : '') + '>' + n + '</b></button>';
+    return '<section class="at-fixos" id="at-fixos" aria-label="Avisos fixos">' +
+      '<div class="at-fixos-chips">' +
+        chip('🆕', 'Pacientes novos pelo link a conferir', conferir, 'data-at-fixo="conferir"', '#b26a00') +
+        chip('📋', 'Lista de espera' + (urgentes ? ' (' + urgentes + ' com cirurgia na próxima semana)' : ''), espera.length, 'data-at-fixo="espera"', urgentes ? '#c0392b' : '#3b5b7e') +
+        (verPend ? chip('🔔', 'Pendências de convênio', pend, 'data-at-fixo="pendencias"', '#b3261e') : '') +
+      '</div>' +
+      (pp && pp.htmlAlertas ? '<div id="at-portal-alertas">' + pp.htmlAlertas() + '</div>' : '') +
+      (pp && pp.htmlEspera && espera.length ? '<div id="at-espera" class="at-fixos-espera">' + pp.htmlEspera() + '</div>' : '') +
+    '</section>';
+  }
   function render() {
     const host = document.getElementById('at-pagina');
     if (!host) return;
@@ -455,6 +478,7 @@ window.areaTrabalho = (() => {
       '<div class="mp-principal">' +
         '<div class="mp-cabecalho"><div class="mp-cab-nome">🗂️ Área de trabalho <small>— tudo o que está aberto, num lugar só</small></div>' +
         '<div class="mp-cab-dados"><span><small>Abas abertas</small> <b>' + lst.length + '</b></span><span><small>Hoje na agenda</small> <b>' + p.agenda.length + '</b></span></div></div>' +
+        avisosFixos() +
         '<h3 class="at-tit">➕ Novo</h3><div class="at-novos">' + botoesNovo + '</div>' +
         '<h3 class="at-tit">🧭 Atalhos</h3><div class="at-novos">' + ATALHOS.map(a => '<button type="button" class="at-novo" data-at-ir-mod="' + a.mod + '"><span class="at-novo-ico">' + a.ico + '</span><span>' + esc(a.rot) + '</span></button>').join('') + '</div>' +
         '<h3 class="at-tit">📑 Abas abertas</h3><div class="at-abas">' + faixa + '</div>' +
@@ -464,12 +488,26 @@ window.areaTrabalho = (() => {
         '<h3 class="mp-lateral-tit">✍️ TCLE aguardando assinatura</h3>' + (te ? '<ul class="at-lista">' + te + '</ul>' : '<p class="at-vazio">Nenhum.</p>') +
         '<h3 class="mp-lateral-tit">🛏️ SRPA em andamento</h3>' + (sr ? '<ul class="at-lista">' + sr + '</ul>' : '<p class="at-vazio">Nenhuma.</p>') +
       '</aside>';
+    try { const al = host.querySelector('#at-portal-alertas'); if (al) portalPaciente.ligarAlertas(al); } catch (e) {}
+    try { const es = host.querySelector('#at-espera'); if (es) portalPaciente.ligarEspera(es); } catch (e) {}
     if (!host._atLigado) {
       host._atLigado = true;
       host.addEventListener('click', ev => {
         const t = ev.target;
         const fx = t.closest('[data-at-fechar]');
         if (fx) { ev.preventDefault(); ev.stopPropagation(); const [m, i] = fx.dataset.atFechar.split('|'); fecharAba(m, i); return; }
+        const fx2 = t.closest('[data-at-fixo]');
+        if (fx2) {
+          ev.preventDefault();
+          const k = fx2.dataset.atFixo;
+          if (k === 'pendencias') { try { pendencias.abrir(false); } catch (e) {} return; }
+          if (k === 'espera') { location.hash = '#conectado'; return; }
+          if (k === 'conferir') {
+            location.hash = '#pacientes';
+            setTimeout(() => { const s = document.getElementById('pac-f-origem'); if (s) { s.value = 'conferir'; try { pacientes.render(); } catch (e) {} } }, 120);
+            return;
+          }
+        }
         const im = t.closest('[data-at-ir-mod]');
         if (im) { ev.preventDefault(); location.hash = '#' + im.dataset.atIrMod; return; }
         const nv = t.closest('[data-at-novo]');

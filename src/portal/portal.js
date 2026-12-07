@@ -1,0 +1,441 @@
+'use strict';
+/* ============================================================================
+   PORTAL DO PACIENTE (portal.html) — link geral da clínica, sem login.
+   Fala só com a função `portal` do servidor da clínica. Nada do sistema
+   interno é carregado aqui: o paciente vê só os horários livres, os próprios
+   agendamentos e os documentos enviados a ele.
+   Link: portal.html#o=<id da clínica>&p=<projeto Supabase>
+============================================================================ */
+(function () {
+  const app = document.getElementById('pt-app');
+  const params = new URLSearchParams(String(location.hash || '').replace(/^#/, ''));
+  const ORG = String(params.get('o') || '').toLowerCase();
+  const PROJ = String(params.get('p') || '').toLowerCase();
+  const OK_LINK = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(ORG) && /^[a-z0-9]{20}$/.test(PROJ);
+  const URL_FN = 'https://' + PROJ + '.supabase.co/functions/v1/portal?op=';
+  const estado = { cfg: null, sessao: '', area: null };
+
+  /* ---------- utilidades de tela (sempre textContent; nada de HTML do servidor) */
+  function el(tag, props, ...filhos) {
+    const e = document.createElement(tag);
+    Object.entries(props || {}).forEach(([k, v]) => {
+      if (k === 'class') e.className = v;
+      else if (k === 'text') e.textContent = v;
+      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+      else if (v === true) e.setAttribute(k, '');
+      else if (v !== false && v != null) e.setAttribute(k, v);
+    });
+    filhos.flat().forEach(f => { if (f != null) e.appendChild(typeof f === 'string' ? document.createTextNode(f) : f); });
+    return e;
+  }
+  const tela = (...filhos) => { app.textContent = ''; filhos.flat().forEach(f => f && app.appendChild(f)); window.scrollTo(0, 0); };
+  const card = (titulo, ...filhos) => el('section', { class: 'pt-card' }, titulo ? el('h2', { text: titulo }) : null, ...filhos);
+  const botao = (txt, fn, cls) => el('button', { type: 'button', class: 'pt-btn' + (cls ? ' ' + cls : ''), onclick: fn }, txt);
+  const voltar = (fn) => el('button', { type: 'button', class: 'pt-voltar', onclick: fn }, '← Voltar');
+  const msg = (cls, txt) => el('div', { class: cls, text: txt });
+  const digitos = v => String(v || '').replace(/\D+/g, '');
+  const dataBR = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ''); return m ? m[3] + '/' + m[2] + '/' + m[1] : iso; };
+  const SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+  const diaSemana = iso => SEMANA[new Date(iso + 'T12:00:00Z').getUTCDay()];
+  function campo(rotulo, input) { return el('div', { class: 'pt-campo' }, el('label', { text: rotulo }), input); }
+  function cpfValido(v) {
+    const d = digitos(v);
+    if (d.length !== 11 || /^(\d)\1{10}$/.test(d)) return false;
+    const dv = n => { let s = 0; for (let i = 0; i < n; i++) s += +d[i] * (n + 1 - i); const r = (s * 10) % 11; return r === 10 ? 0 : r; };
+    return dv(9) === +d[9] && dv(10) === +d[10];
+  }
+  function idade(nasc) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(nasc || ''); if (!m) return null;
+    const h = new Date(); let i = h.getFullYear() - +m[1];
+    if (h.getMonth() + 1 < +m[2] || (h.getMonth() + 1 === +m[2] && h.getDate() < +m[3])) i--;
+    return i;
+  }
+  function mascaraCpf(input) {
+    input.addEventListener('input', () => {
+      const d = digitos(input.value).slice(0, 11);
+      input.value = d.replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})\.(\d{3})(\d)/, '$1.$2.$3').replace(/(\d{3})-?(\d{1,2})$/, '$1-$2');
+    });
+    return input;
+  }
+  const b64DeArquivo = (arq) => new Promise((ok, falha) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = falha; r.readAsDataURL(arq); });
+  function baixar(base64, nome) {
+    const bin = atob(base64), u = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([u], { type: 'application/pdf' }));
+    const a = el('a', { href: url, download: nome }); document.body.appendChild(a); a.click();
+    setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 2000);
+  }
+
+  async function chamar(op, corpo) {
+    let r, d;
+    try {
+      r = await fetch(URL_FN + op, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ org: ORG }, corpo || {})) });
+      d = await r.json().catch(() => ({}));
+    } catch (e) { throw new Error('Sem conexão com a clínica. Confira a internet e tente de novo.'); }
+    if (!r.ok) throw Object.assign(new Error((d && d.erro) || 'Não foi possível concluir agora.'), { restrito: !!(d && d.restrito) });
+    return d;
+  }
+
+  /* ---------- início */
+  async function iniciar() {
+    if (!OK_LINK) { tela(card('Link inválido', msg('pt-erro', 'Este link está incompleto. Peça à clínica um novo link.'))); return; }
+    try { estado.cfg = await chamar('config'); } catch (e) { tela(card('Portal do paciente', msg('pt-erro', e.message), botao('Tentar de novo', iniciar))); return; }
+    if (estado.cfg.clinica) { document.getElementById('pt-clinica').textContent = estado.cfg.clinica; document.title = estado.cfg.clinica; }
+    inicio();
+  }
+  function inicio() {
+    const ativo = estado.cfg && estado.cfg.ativo;
+    tela(card('Como podemos ajudar?', el('div', { class: 'pt-menu' },
+      ativo ? botao('📅 Agendar consulta', agendarTipo) : msg('pt-aviso', 'O agendamento pelo site está pausado. Para marcar, fale com a clínica.'),
+      botao('🔁 Remarcar', () => entrar('area'), 'pt-sec'),
+      botao('❌ Desmarcar', () => entrar('area'), 'pt-sec'),
+      botao('✍️ Assinar termo de consentimento', () => entrar('area'), 'pt-sec'),
+      botao('📄 Meus documentos', () => entrar('area'), 'pt-sec'))));
+  }
+
+  /* ---------- AGENDAR ---------- */
+  const ag = { tipo: '', dias: [], data: '', hora: '', local: '', espera: false, cpf: '', nasc: '' };
+  /* o paciente diz o motivo: pré-anestésico (vai operar) ou consulta */
+  const ROTULO = { pre: '🩺 Pré-anestésico — vou fazer uma cirurgia', consulta: '💬 Consulta', dor: '💬 Consulta de dor' };
+  const rotuloDe = t => ROTULO[t.k] || t.rot;
+  function agendarTipo() {
+    const tipos = (estado.cfg.tipos || []);
+    ag.espera = false;
+    tela(voltar(inicio), card('O que você precisa?', el('p', { class: 'pt-meta', text: 'Escolha o tipo de atendimento.' }),
+      el('div', { class: 'pt-menu' }, tipos.map(t => botao(rotuloDe(t), () => { ag.tipo = t.k; identificar(); }, 'pt-sec')))));
+  }
+  /* CPF + nascimento ANTES dos horários: quem a clínica bloqueou não vê vaga */
+  function identificar() {
+    const cpf = mascaraCpf(el('input', { type: 'text', inputmode: 'numeric', maxlength: '14' }));
+    const nasc = el('input', { type: 'date' });
+    if (ag.cpf) cpf.value = ag.cpf; if (ag.nasc) nasc.value = ag.nasc;
+    const erro = msg('pt-erro pt-oculto', '');
+    const btn = botao('Continuar', seguir);
+    const pronto = () => { btn.disabled = !(cpfValido(cpf.value) && /^\d{4}-\d{2}-\d{2}$/.test(nasc.value)); };
+    [cpf, nasc].forEach(i => { i.addEventListener('input', pronto); i.addEventListener('change', pronto); });
+    pronto();
+    async function seguir() {
+      btn.disabled = true; erro.classList.add('pt-oculto');
+      try {
+        await chamar('liberar', { cpf: cpf.value, nascimento: nasc.value });
+        ag.cpf = cpf.value; ag.nasc = nasc.value; agendarHorario();
+      } catch (e) {
+        if (e.restrito) { restrito(e.message); return; }
+        erro.textContent = e.message; erro.classList.remove('pt-oculto'); pronto();
+      }
+    }
+    tela(voltar(agendarTipo), card('Para começar', el('p', { class: 'pt-meta', text: 'Informe o CPF e a data de nascimento do paciente.' }),
+      campo('CPF do paciente', cpf), campo('Data de nascimento', nasc), erro), btn);
+  }
+  function restrito(texto) {
+    ag.cpf = ''; ag.nasc = '';
+    tela(voltar(inicio), card('Fale com a secretaria', msg('pt-aviso', texto || 'Para agendar, entre em contato com a secretaria da clínica.')));
+  }
+  function botaoEspera() {
+    return botao('📋 Entrar na lista de espera', () => { ag.espera = true; ag.data = ''; ag.hora = ''; ag.local = ''; agendarDados(); }, 'pt-sec');
+  }
+  async function agendarHorario() {
+    tela(voltar(inicio), card('Escolha o dia e o horário', el('p', { class: 'pt-carregando', text: 'Buscando horários livres…' })));
+    try { ag.dias = (await chamar('horarios', { tipo: ag.tipo, cpf: ag.cpf, nascimento: ag.nasc })).dias || []; }
+    catch (e) { if (e.restrito) { restrito(e.message); return; } tela(voltar(inicio), card('Escolha o dia e o horário', msg('pt-erro', e.message))); return; }
+    if (!ag.dias.length) {
+      tela(voltar(identificar), card('Sem vaga no momento', msg('pt-aviso', 'Não há horários livres agora. Entre na lista de espera: a clínica chama você assim que abrir uma vaga.'), botaoEspera()));
+      return;
+    }
+    ag.data = ag.data && ag.dias.some(d => d.data === ag.data) ? ag.data : ag.dias[0].data;
+    const linhaDias = el('div', { class: 'pt-dias' });
+    const grade = el('div', { class: 'pt-horas' });
+    const continuar = botao('Continuar', agendarDados);
+    continuar.disabled = !ag.hora;
+    function pintar() {
+      linhaDias.textContent = ''; grade.textContent = '';
+      ag.dias.forEach(d => linhaDias.appendChild(el('button', { type: 'button', class: 'pt-dia' + (d.data === ag.data ? ' pt-sel' : ''), onclick: () => { ag.data = d.data; ag.hora = ''; continuar.disabled = true; pintar(); } },
+        el('small', { text: diaSemana(d.data) }), dataBR(d.data).slice(0, 5))));
+      (ag.dias.find(d => d.data === ag.data) || { horarios: [] }).horarios.forEach(h => grade.appendChild(el('button', { type: 'button', class: 'pt-hora' + (h.hora === ag.hora ? ' pt-sel' : ''),
+        onclick: () => { ag.hora = h.hora; ag.local = h.local || ''; continuar.disabled = false; pintar(); } }, h.hora)));
+    }
+    pintar();
+    tela(voltar(identificar), card('Escolha o dia e o horário', linhaDias, grade), continuar,
+      card('Nenhum horário serve?', el('p', { class: 'pt-meta', text: 'Entre na lista de espera com os seus dados — a clínica chama você se abrir uma vaga antes.' }), botaoEspera()));
+  }
+  function agendarDados() {
+    const f = {
+      nome: el('input', { type: 'text', autocomplete: 'name', maxlength: '120' }),
+      cpf: mascaraCpf(el('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: '14' })),
+      nascimento: el('input', { type: 'date' }),
+      celular: el('input', { type: 'tel', autocomplete: 'tel', maxlength: '16', placeholder: '(DDD) 9xxxx-xxxx' }),
+      pagamento: el('select', {}, el('option', { value: '', text: '— escolha —' }), el('option', { value: 'particular', text: 'Particular' }), el('option', { value: 'plano', text: 'Plano de saúde' })),
+      plano: el('input', { type: 'text', maxlength: '80' }), carteirinha: el('input', { type: 'text', maxlength: '40' }),
+      especial: el('input', { type: 'checkbox' }),
+      respNome: el('input', { type: 'text', maxlength: '120' }),
+      respCpf: mascaraCpf(el('input', { type: 'text', inputmode: 'numeric', maxlength: '14' })),
+      lgpd: el('input', { type: 'checkbox' }),
+      anexos: el('input', { type: 'file', accept: 'image/*,application/pdf', multiple: true }),
+      cirurgia: el('input', { type: 'checkbox' }),
+      site: el('input', { type: 'text', tabindex: '-1', autocomplete: 'off', class: 'pt-oculto', 'aria-hidden': 'true' })
+    };
+    if (ag.cpf) f.cpf.value = ag.cpf;
+    if (ag.nasc) f.nascimento.value = ag.nasc;
+    const blocoPlano = el('div', { class: 'pt-oculto' }, campo('Nome do plano', f.plano), campo('Número da carteirinha', f.carteirinha));
+    const blocoResp = el('div', { class: 'pt-oculto' }, msg('pt-aviso', 'Paciente menor de 18 anos ou que precisa de responsável: informe o responsável.'),
+      campo('Nome completo do responsável', f.respNome), campo('CPF do responsável', f.respCpf));
+    const erro = msg('pt-erro pt-oculto', '');
+    const rotBtn = ag.espera ? 'Entrar na lista de espera' : 'Agendar';
+    const btn = botao(rotBtn, enviar); btn.disabled = true;
+    function precisaResp() { const i = idade(f.nascimento.value); return f.especial.checked || (i != null && i < 18); }
+    function valido() {
+      const i = idade(f.nascimento.value), cel = digitos(f.celular.value);
+      return f.nome.value.trim().split(/\s+/).length >= 2 && cpfValido(f.cpf.value) && i != null && i >= 0 && i <= 130 &&
+        (cel.length === 10 || cel.length === 11) && !!f.pagamento.value &&
+        (f.pagamento.value !== 'plano' || (f.plano.value.trim() && f.carteirinha.value.trim())) &&
+        (!precisaResp() || (f.respNome.value.trim().split(/\s+/).length >= 2 && cpfValido(f.respCpf.value))) && f.lgpd.checked;
+    }
+    function atualizar() {
+      blocoPlano.classList.toggle('pt-oculto', f.pagamento.value !== 'plano');
+      blocoResp.classList.toggle('pt-oculto', !precisaResp());
+      btn.disabled = !valido();
+    }
+    Object.values(f).forEach(i => { i.addEventListener('input', atualizar); i.addEventListener('change', atualizar); });
+    async function enviar() {
+      if (!valido()) return;
+      btn.disabled = true; btn.textContent = ag.espera ? 'Enviando…' : 'Agendando…'; erro.classList.add('pt-oculto');
+      try {
+        const dados = { tipo: ag.tipo, nome: f.nome.value, cpf: f.cpf.value, nascimento: f.nascimento.value,
+          celular: f.celular.value, pagamento: f.pagamento.value, plano: f.plano.value, carteirinha: f.carteirinha.value, especial: f.especial.checked,
+          responsavel_nome: f.respNome.value, responsavel_cpf: f.respCpf.value, lgpd: f.lgpd.checked, site: f.site.value };
+        const r = ag.espera ? await chamar('espera', Object.assign(dados, { cirurgia_proxima_semana: f.cirurgia.checked }))
+          : await chamar('agendar', Object.assign(dados, { data: ag.data, hora: ag.hora }));
+        const arquivos = Array.from(f.anexos.files || []).slice(0, 5);
+        const res = ag.espera ? card('Você está na lista de espera ✅',
+          msg('pt-ok', 'Recebemos os seus dados. A clínica vai chamar você pelo celular assim que abrir uma vaga' + (f.cirurgia.checked ? ' — avisamos que a sua cirurgia está prevista para a próxima semana.' : '.'))) : card('Agendamento recebido ✅',
+          msg('pt-ok', (r.status === 'confirmado' ? 'Consulta confirmada' : 'Pedido recebido — a clínica vai confirmar') + ': ' + dataBR(r.data) + ' às ' + r.hora + (r.local ? ', ' + r.local : '') + '.'),
+          el('p', { class: 'pt-meta', text: 'Protocolo: ' + r.protocolo }),
+          el('p', { class: 'pt-meta', text: 'Para remarcar, desmarcar ou assinar o termo, volte a este mesmo link e entre com CPF e data de nascimento.' }));
+        const prog = el('p', { class: 'pt-meta' });
+        tela(res, prog, botao('Voltar ao início', inicio, 'pt-sec'));
+        for (let i = 0; i < arquivos.length; i++) {
+          prog.textContent = 'Enviando documento ' + (i + 1) + ' de ' + arquivos.length + '…';
+          try {
+            if (arquivos[i].size > 5 * 1024 * 1024) { prog.textContent = arquivos[i].name + ': maior que 5 MB, não enviado.'; continue; }
+            await chamar('anexo', { protocolo: r.protocolo, token: r.anexoToken, nome: arquivos[i].name, arquivo: await b64DeArquivo(arquivos[i]) });
+          } catch (e) { prog.textContent = arquivos[i].name + ': ' + e.message; }
+        }
+        if (arquivos.length) prog.textContent = '📎 Documentos enviados.';
+      } catch (e) {
+        if (e.restrito) { restrito(e.message); return; }
+        erro.textContent = e.message; erro.classList.remove('pt-oculto');
+        btn.textContent = rotBtn; atualizar();
+        if (!ag.espera && /ocupado|disponível/.test(e.message)) { ag.hora = ''; setTimeout(agendarHorario, 1800); }
+      }
+    }
+    const tipoEsc = (estado.cfg.tipos || []).find(t => t.k === ag.tipo);
+    const cabeca = ag.espera
+      ? [msg('pt-aviso', '📋 Lista de espera' + (tipoEsc ? ' — ' + rotuloDe(tipoEsc) : '') + '. Preencha os seus dados; a clínica chama você quando abrir uma vaga.'),
+        el('label', { class: 'pt-check pt-destaque' }, f.cirurgia, el('span', { text: '🗓️ Minha cirurgia está prevista para a próxima semana' }))]
+      : [msg('pt-aviso', (tipoEsc ? rotuloDe(tipoEsc) + ' · ' : '') + 'Horário escolhido: ' + dataBR(ag.data) + ' às ' + ag.hora + (ag.local ? ' — ' + ag.local : ''))];
+    tela(voltar(ag.espera ? agendarTipo : agendarHorario),
+      card('Seus dados', ...cabeca,
+        campo('Nome completo', f.nome), campo('CPF', f.cpf), campo('Data de nascimento', f.nascimento), campo('Celular (WhatsApp)', f.celular),
+        campo('Plano de saúde ou particular', f.pagamento), blocoPlano,
+        el('label', { class: 'pt-check' }, f.especial, el('span', { text: 'Paciente com necessidades especiais / precisa de responsável' })), blocoResp, f.site),
+      card('Documentos (opcional)', el('p', { class: 'pt-meta', text: 'Foto ou PDF de CNH, RG e carteirinha do plano — até 5 arquivos de 5 MB.' }), f.anexos),
+      card('Proteção de dados (LGPD)', el('div', { class: 'pt-lgpd', text: estado.cfg.lgpd || 'Seus dados (nome, CPF, nascimento, celular, plano e documentos enviados) serão usados exclusivamente pela clínica para agendar e realizar o seu atendimento, guardados com segurança e não compartilhados com terceiros, exceto quando exigido por lei ou pelo seu plano de saúde.' }),
+        el('label', { class: 'pt-check' }, f.lgpd, el('span', { text: 'Li e concordo com o envio e o tratamento dos meus dados conforme a LGPD.' }))),
+      erro, btn);
+  }
+
+  /* ---------- ENTRAR (CPF + nascimento) ---------- */
+  function entrar() {
+    const cpf = mascaraCpf(el('input', { type: 'text', inputmode: 'numeric', maxlength: '14' }));
+    const nasc = el('input', { type: 'date' });
+    const erro = msg('pt-erro pt-oculto', '');
+    const btn = botao('Entrar', async () => {
+      btn.disabled = true; erro.classList.add('pt-oculto');
+      try { const r = await chamar('entrar', { cpf: cpf.value, nascimento: nasc.value }); estado.sessao = r.sessao; estado.area = r; area(); }
+      catch (e) { erro.textContent = e.message; erro.classList.remove('pt-oculto'); btn.disabled = false; }
+    });
+    const atualizar = () => { btn.disabled = !(cpfValido(cpf.value) && !!nasc.value); };
+    [cpf, nasc].forEach(i => { i.addEventListener('input', atualizar); i.addEventListener('change', atualizar); });
+    atualizar();
+    tela(voltar(inicio), card('Identifique-se', el('p', { class: 'pt-meta', text: 'Informe o CPF e a data de nascimento do paciente.' }),
+      campo('CPF do paciente', cpf), campo('Data de nascimento', nasc), erro, btn));
+  }
+  async function recarregarArea() {
+    try { estado.area = Object.assign({ sessao: estado.sessao }, await chamar('meus', { sessao: estado.sessao })); area(); }
+    catch (e) { estado.sessao = ''; entrar(); }
+  }
+  function area() {
+    const a = estado.area || {};
+    const STATUS = { aguardando: 'aguardando confirmação da clínica', confirmado: 'confirmado' };
+    const ags = (a.agendamentos || []).map(p => p.espera ? el('div', { class: 'pt-item' },
+      el('b', { text: '📋 Lista de espera — ' + p.tipo }),
+      el('span', { class: 'pt-meta', text: (p.cirurgiaProximaSemana ? '🗓️ cirurgia prevista para a próxima semana · ' : '') + 'a clínica chama você quando abrir uma vaga' }), el('br'),
+      botao('Sair da lista de espera', () => desmarcar(p), 'pt-perigo pt-peq')) : el('div', { class: 'pt-item' },
+      el('b', { text: dataBR(p.data) + ' às ' + p.hora + ' — ' + p.tipo }),
+      el('span', { class: 'pt-meta', text: (p.local ? p.local + ' · ' : '') + (STATUS[p.status] || p.status) }), el('br'),
+      p.podeAlterar ? [botao('🔁 Remarcar', () => remarcar(p), 'pt-sec pt-peq'), botao('❌ Desmarcar', () => desmarcar(p), 'pt-perigo pt-peq')]
+        : el('span', { class: 'pt-meta', text: 'Alterações só com a clínica (prazo de ' + (a.prazoAlteracaoH || 0) + ' h).' })));
+    const docs = (a.documentos || []).map(d => el('div', { class: 'pt-item' },
+      el('b', { text: d.titulo }),
+      el('span', { class: 'pt-meta', text: d.assinado ? 'assinado ✅' : d.tipo === 'tcle' ? 'aguardando a sua assinatura' : 'disponível' }), el('br'),
+      d.tipo === 'tcle' && !d.assinado ? botao('✍️ Ler e assinar', () => abrirTermo(d), 'pt-peq') : botao('⬇️ Baixar', () => baixarDoc(d), 'pt-sec pt-peq')));
+    tela(voltar(() => { estado.sessao = ''; inicio(); }),
+      card('Olá' + (a.primeiroNome ? ', ' + a.primeiroNome : '') + '!'),
+      card('Meus agendamentos', ags.length ? ags : el('p', { class: 'pt-meta', text: 'Nenhum agendamento futuro.' })),
+      card('Termos e documentos', docs.length ? docs : el('p', { class: 'pt-meta', text: 'Nenhum documento enviado pela clínica.' })));
+  }
+  async function remarcar(p) {
+    tela(voltar(area), card('Remarcar', el('p', { class: 'pt-carregando', text: 'Buscando horários livres…' })));
+    let dias = [];
+    const tipoK = (estado.cfg.tipos || []).find(t => t.rot === p.tipo) || (estado.cfg.tipos || [])[0];
+    try { dias = (await chamar('horarios', { tipo: tipoK ? tipoK.k : '', sessao: estado.sessao })).dias || []; }
+    catch (e) { if (e.restrito) { restrito(e.message); return; } tela(voltar(area), card('Remarcar', msg('pt-erro', e.message))); return; }
+    if (!dias.length) { tela(voltar(area), card('Remarcar', msg('pt-aviso', 'Não há horários livres no momento.'))); return; }
+    let data = dias[0].data, hora = '';
+    const linha = el('div', { class: 'pt-dias' }), grade = el('div', { class: 'pt-horas' });
+    const erro = msg('pt-erro pt-oculto', '');
+    const ok = botao('Confirmar novo horário', async () => {
+      ok.disabled = true;
+      try { await chamar('remarcar', { sessao: estado.sessao, id: p.id, data, hora }); await recarregarArea(); }
+      catch (e) { erro.textContent = e.message; erro.classList.remove('pt-oculto'); ok.disabled = false; }
+    });
+    ok.disabled = true;
+    function pintar() {
+      linha.textContent = ''; grade.textContent = '';
+      dias.forEach(d => linha.appendChild(el('button', { type: 'button', class: 'pt-dia' + (d.data === data ? ' pt-sel' : ''), onclick: () => { data = d.data; hora = ''; ok.disabled = true; pintar(); } },
+        el('small', { text: diaSemana(d.data) }), dataBR(d.data).slice(0, 5))));
+      (dias.find(d => d.data === data) || { horarios: [] }).horarios.forEach(h => grade.appendChild(el('button', { type: 'button', class: 'pt-hora' + (h.hora === hora ? ' pt-sel' : ''), onclick: () => { hora = h.hora; ok.disabled = false; pintar(); } }, h.hora)));
+    }
+    pintar();
+    tela(voltar(area), card('Remarcar', msg('pt-aviso', 'Atual: ' + dataBR(p.data) + ' às ' + p.hora), linha, grade), erro, ok);
+  }
+  function desmarcar(p) {
+    const motivo = el('input', { type: 'text', maxlength: '200', placeholder: 'opcional' });
+    const erro = msg('pt-erro pt-oculto', '');
+    const btn = botao(p.espera ? 'Sim, sair da lista' : 'Sim, desmarcar', async () => {
+      btn.disabled = true;
+      try { await chamar('desmarcar', { sessao: estado.sessao, id: p.id, motivo: motivo.value }); await recarregarArea(); }
+      catch (e) { erro.textContent = e.message; erro.classList.remove('pt-oculto'); btn.disabled = false; }
+    }, 'pt-perigo');
+    tela(voltar(area), card(p.espera ? 'Sair da lista de espera' : 'Desmarcar consulta', msg('pt-aviso', p.espera ? 'Tem certeza que quer sair da lista de espera?' : 'Tem certeza que quer desmarcar a consulta de ' + dataBR(p.data) + ' às ' + p.hora + '?'),
+      campo('Motivo', motivo), erro, btn));
+  }
+  async function baixarDoc(d) {
+    try { const r = await chamar('documento', { sessao: estado.sessao, id: d.id }); baixar(r.pdf, (d.titulo || 'documento').replace(/[^\w\-]+/g, '_') + (r.assinado ? '_assinado' : '') + '.pdf'); }
+    catch (e) { alert(e.message); }
+  }
+
+  /* ---------- TERMO: ler o PDF e escolher como assinar ---------- */
+  let pdfjs = null;
+  async function renderizarPdf(base64, host, aoFim) {
+    host.textContent = 'Abrindo o termo…';
+    if (!pdfjs) { const base = new URL('vendor/pdfjs/', location.href).href; pdfjs = await import(base + 'pdf.min.mjs'); pdfjs.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.mjs'; }
+    const bin = atob(base64), u = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    const doc = await pdfjs.getDocument({ data: u, isEvalSupported: false }).promise;
+    host.textContent = '';
+    for (let n = 1; n <= doc.numPages; n++) {
+      const pag = await doc.getPage(n);
+      const vp = pag.getViewport({ scale: 1.6 });
+      const c = el('canvas'); c.width = vp.width; c.height = vp.height;
+      host.appendChild(c);
+      await pag.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+    }
+    const verFim = () => { if (host.scrollTop + host.clientHeight >= host.scrollHeight - 30) { aoFim(); host.removeEventListener('scroll', verFim); } };
+    host.addEventListener('scroll', verFim); setTimeout(verFim, 300);
+  }
+  async function abrirTermo(d) {
+    tela(voltar(area), card(d.titulo, el('p', { class: 'pt-carregando', text: 'Abrindo o termo…' })));
+    let r;
+    try { r = await chamar('documento', { sessao: estado.sessao, id: d.id }); } catch (e) { tela(voltar(area), card(d.titulo, msg('pt-erro', e.message))); return; }
+    const visor = el('div', { class: 'pt-pdf' });
+    const leu = el('input', { type: 'checkbox', disabled: true });
+    const dica = el('p', { class: 'pt-meta', text: 'Role o termo até o fim para continuar.' });
+    const opcoes = el('div', { class: 'pt-menu pt-oculto' },
+      botao('✍️ Assinar aqui (desenho + selfie)', () => assinarSoft(d, r.hash)),
+      botao('🏛️ Assinar pelo gov.br', () => assinarGov(d, r.pdf), 'pt-sec'));
+    leu.addEventListener('change', () => opcoes.classList.toggle('pt-oculto', !leu.checked));
+    tela(voltar(area), card(d.titulo, visor, dica, el('label', { class: 'pt-check' }, leu, el('span', { text: 'Li, compreendi e concordo com este termo.' }))), opcoes);
+    try { await renderizarPdf(r.pdf, visor, () => { leu.disabled = false; dica.textContent = 'Marque a caixa abaixo para escolher como assinar.'; }); }
+    catch (e) { visor.textContent = 'Não foi possível mostrar o termo aqui. '; visor.appendChild(botao('⬇️ Baixar para ler', () => baixar(r.pdf, 'termo.pdf'), 'pt-sec pt-peq')); leu.disabled = false; }
+  }
+  function quadroAssinatura() {
+    const c = el('canvas', { class: 'pt-quadro' });
+    let ctx = null, desenhando = false, tracos = 0;
+    const ajustar = () => { const r = c.getBoundingClientRect(); const dpr = window.devicePixelRatio || 1; c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr);
+      ctx = c.getContext('2d'); ctx.scale(dpr, dpr); ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111'; tracos = 0; };
+    const pos = e => { const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    c.addEventListener('pointerdown', e => { if (!ctx) ajustar(); desenhando = true; c.setPointerCapture(e.pointerId); const [x, y] = pos(e); ctx.beginPath(); ctx.moveTo(x, y); e.preventDefault(); });
+    c.addEventListener('pointermove', e => { if (!desenhando) return; const [x, y] = pos(e); ctx.lineTo(x, y); ctx.stroke(); tracos++; e.preventDefault(); });
+    ['pointerup', 'pointercancel'].forEach(t => c.addEventListener(t, () => { desenhando = false; c.dispatchEvent(new Event('assinou')); }));
+    return { c, limpar: () => ajustar(), vazio: () => tracos < 8, png: () => c.toDataURL('image/png').split(',')[1], preparar: ajustar };
+  }
+  function reduzirFoto(arq) {
+    return new Promise((ok, falha) => {
+      const url = URL.createObjectURL(arq), img = new Image();
+      img.onload = () => { const max = 1024, esc = Math.min(1, max / Math.max(img.width, img.height)); const c = document.createElement('canvas');
+        c.width = Math.round(img.width * esc); c.height = Math.round(img.height * esc); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', 0.82)); };
+      img.onerror = () => { URL.revokeObjectURL(url); falha(new Error('Não consegui ler a foto. Tire de novo.')); };
+      img.src = url;
+    });
+  }
+  function assinarSoft(d, hash) {
+    const q = quadroAssinatura();
+    const nome = el('input', { type: 'text', maxlength: '120', autocomplete: 'name' });
+    const souResp = el('input', { type: 'checkbox' });
+    const respCpf = mascaraCpf(el('input', { type: 'text', inputmode: 'numeric', maxlength: '14' }));
+    const blocoResp = el('div', { class: 'pt-oculto' }, campo('CPF do responsável', respCpf));
+    const foto = el('input', { type: 'file', accept: 'image/*', capture: 'user' });
+    const previa = el('img', { class: 'pt-selfie pt-oculto', alt: 'Selfie' });
+    let selfie = '';
+    const erro = msg('pt-erro pt-oculto', '');
+    const btn = botao('Assinar', enviar); btn.disabled = true;
+    const atualizar = () => { blocoResp.classList.toggle('pt-oculto', !souResp.checked);
+      btn.disabled = q.vazio() || !selfie || nome.value.trim().split(/\s+/).length < 2 || (souResp.checked && !cpfValido(respCpf.value)); };
+    [nome, souResp, respCpf].forEach(i => { i.addEventListener('input', atualizar); i.addEventListener('change', atualizar); });
+    q.c.addEventListener('assinou', atualizar);
+    foto.addEventListener('change', async () => {
+      const arq = foto.files && foto.files[0]; if (!arq) return;
+      try { selfie = await reduzirFoto(arq); previa.src = selfie; previa.classList.remove('pt-oculto'); } catch (e) { selfie = ''; erro.textContent = e.message; erro.classList.remove('pt-oculto'); }
+      atualizar();
+    });
+    async function enviar() {
+      btn.disabled = true; btn.textContent = 'Assinando…'; erro.classList.add('pt-oculto');
+      try {
+        const r = await chamar('assinar', { sessao: estado.sessao, id: d.id, hash_visto: hash, concordo: true, nome: nome.value, responsavel: souResp.checked,
+          responsavel_cpf: respCpf.value, assinatura: q.png(), selfie: selfie.split(',')[1] });
+        tela(card('Termo assinado ✅', msg('pt-ok', 'Assinatura registrada. Código de verificação: ' + r.codigo),
+          botao('⬇️ Baixar minha cópia', () => baixar(r.pdf, 'termo_assinado_' + r.codigo + '.pdf')),
+          el('p'), botao('Voltar', recarregarArea, 'pt-sec')));
+      } catch (e) { erro.textContent = e.message; erro.classList.remove('pt-oculto'); btn.textContent = 'Assinar'; atualizar(); }
+    }
+    tela(voltar(() => abrirTermo(d)),
+      card('1. Assine no quadro', q.c, botao('Limpar', () => { q.limpar(); atualizar(); }, 'pt-sec pt-peq')),
+      card('2. Quem assina', campo('Nome completo de quem assina', nome),
+        el('label', { class: 'pt-check' }, souResp, el('span', { text: 'Sou o responsável legal pelo paciente' })), blocoResp),
+      card('3. Selfie de confirmação', el('p', { class: 'pt-meta', text: 'Tire uma foto do rosto de quem está assinando. A foto fica guardada só como comprovação desta assinatura e não aparece no documento.' }), foto, previa),
+      erro, btn);
+    setTimeout(q.preparar, 50);
+  }
+  function assinarGov(d, pdf) {
+    const arq = el('input', { type: 'file', accept: 'application/pdf' });
+    const erro = msg('pt-erro pt-oculto', '');
+    const btn = botao('Enviar o termo assinado', async () => {
+      const f = arq.files && arq.files[0]; if (!f) return;
+      btn.disabled = true; btn.textContent = 'Enviando…';
+      try { await chamar('govbr', { sessao: estado.sessao, id: d.id, pdf: await b64DeArquivo(f) });
+        tela(card('Termo recebido ✅', msg('pt-ok', 'Recebemos o termo assinado pelo gov.br.'), botao('Voltar', recarregarArea, 'pt-sec'))); }
+      catch (e) { erro.textContent = e.message; erro.classList.remove('pt-oculto'); btn.disabled = false; btn.textContent = 'Enviar o termo assinado'; }
+    });
+    btn.disabled = true;
+    arq.addEventListener('change', () => { btn.disabled = !(arq.files && arq.files[0]); });
+    tela(voltar(() => abrirTermo(d)), card('Assinar pelo gov.br',
+      el('p', { text: '1. Baixe o termo.' }), botao('⬇️ Baixar o termo', () => baixar(pdf, 'termo.pdf'), 'pt-sec'),
+      el('p', { text: '2. Abra o assinador do gov.br, entre com a sua conta (nível prata ou ouro) e assine o arquivo baixado.' }),
+      el('a', { class: 'pt-btn pt-sec', href: 'https://assinador.iti.br/', target: '_blank', rel: 'noopener noreferrer' }, '🏛️ Abrir o assinador gov.br'),
+      el('p', { text: '3. Envie aqui o arquivo assinado que o gov.br gerou.' }), arq, erro, el('p'), btn));
+  }
+
+  iniciar();
+})();

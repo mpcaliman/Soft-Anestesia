@@ -255,7 +255,7 @@ create table if not exists supabase_migrations.schema_migrations(version text pr
     || x.path === 'supabase/migrations/0002_assinaturas_hardening.sql');
   // 0035 entrou depois da 0034: ela acrescenta os exames em série à allowlist
   // clínica da retificação. O ensaio cobre de 0018 em diante, então cresce com ela.
-  assert.equal(plan.length, 22, 'Exactly 0018–0038 and signature hardening must be rehearsed');
+  assert.equal(plan.length, 23, 'Exactly 0018–0039 and signature hardening must be rehearsed');
   // psql --file executes each top-level command in autocommit. The original
   // transaction-free 0026 therefore exercises CONCURRENTLY without rewriting it.
   phase = 'application-upgrade';

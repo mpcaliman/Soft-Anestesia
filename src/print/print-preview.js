@@ -679,6 +679,18 @@ const printPreview = {
     toast('Não consegui imprimir' + (motivo ? ': ' + motivo : '.') +
       ' Enquanto isso, use ☁️ Salvar PDF na nuvem — esse caminho não depende da janela de impressão.', 'error');
   },
+  /* CELULAR OU TABLET. A janela nova de impressão só imprime depois de
+     carregar, longe do toque — e o navegador do celular recusa essa impressão
+     sem aviso nenhum: a tela dizia "sendo aberto" e nada vinha. No celular a
+     impressão é da própria página, no mesmo toque. */
+  emCelular() {
+    try {
+      const ua = String((window.navigator && window.navigator.userAgent) || '');
+      if (/iPhone|iPad|iPod|Android|Mobile/i.test(ua)) return true;
+      if (/Macintosh/.test(ua) && (window.navigator.maxTouchPoints || 0) > 1) return true;   /* iPad "de mesa" */
+      return !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches && !window.matchMedia('(hover: hover)').matches);
+    } catch (e) { return false; }
+  },
   /* Soft aberto como app (ícone na tela inicial do iPhone/Android) */
   modoApp() {
     try {
@@ -872,7 +884,8 @@ ${TAG_CLOSE_HTML}`;
          bloqueado, cai para o método do iframe. */
       /* NO APP DO IPHONE (tela inicial, modo standalone) a janela nova abre
          fora do app e a impressão não volta: imprime-se a própria página */
-      const win = printPreview.modoApp() ? null : window.open('', '_blank');
+      const naPropriaPagina = printPreview.modoApp() || printPreview.emCelular();
+      const win = naPropriaPagina ? null : window.open('', '_blank');
       if (win && win.document) {
         win.document.open();
         win.addEventListener('afterprint', () => { setTimeout(() => win.close(), 400); }, { once: true });
@@ -907,8 +920,23 @@ ${TAG_CLOSE_HTML}`;
       window.addEventListener('afterprint', limparImpressao);
       /* afterprint não existe em todo navegador: rede de segurança */
       setTimeout(limparImpressao, 60000);
-      /* um quadro para o navegador aplicar o estilo antes de abrir o diálogo */
-      setTimeout(() => { try { window.print(); } catch (err) { limparImpressao(); toast('Não consegui abrir a impressão: ' + (err.message || ''), 'error'); } }, 150);
+      /* no celular, no mesmo toque (fora dele o navegador recusa calado);
+         no computador, um quadro para o estilo entrar antes do diálogo */
+      const pedirImpressao = () => { try { window.print(); } catch (err) { limparImpressao(); toast('Não consegui abrir a impressão: ' + (err.message || '') + ' Use 📤 PDF / Compartilhar.', 'error'); } };
+      if (!naPropriaPagina) { setTimeout(pedirImpressao, 150); }
+      else {
+        /* se o diálogo não abrir, a tela diz o caminho que sempre funciona */
+        let abriu = false;
+        const marcar = () => { abriu = true; };
+        window.addEventListener('beforeprint', marcar, { once: true });
+        pedirImpressao();
+        setTimeout(() => {
+          window.removeEventListener('beforeprint', marcar);
+          /* só o aviso: a classe de impressão vale só no papel e sai no afterprint */
+          if (!abriu) { toast('O celular não abriu a impressão. Toque em 📤 PDF / Compartilhar e escolha Imprimir.', 'warn'); }
+        }, 2000);
+        return;
+      }
 
       toast('Diálogo de impressão sendo aberto — escolha "Salvar como PDF" para gerar arquivo.', 'success');
     } catch (e) {
@@ -1984,6 +2012,8 @@ ${TAG_CLOSE_HTML}`;
       printPreview._complementos(d) +
       /* o bloco de assinatura da pré grava o nome em "profissional" */
       printPreview._signature(d.profissional || d.anestesiologista, d.crm ? printPreview._fmt('rotuloCrm', d.crm) : '', d) +
+      /* QR do portal do paciente (link geral): ele entra com CPF + nascimento e assina o TCLE */
+      ((window.portalPaciente && window.portalPaciente.qrHTML()) || '') +
       printPreview._footer('Avaliação pré-anestésica') +
       printPreview._buildProtocoloJejumAnexo(d) +
       '</div>';

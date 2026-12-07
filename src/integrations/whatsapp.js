@@ -89,7 +89,7 @@ window.whatsappConf = (() => {
       let n = 0;
       try {
         if (!org() || !(typeof cloudRel !== 'undefined' && cloudRel.disponivel())) return 0;
-        const rows = await programador._req('whatsapp_mensagens?select=id,agenda_ref,resposta,estado,respondida_em&organization_id=eq.' +
+        const rows = await nuvemReq.req('whatsapp_mensagens?select=id,agenda_ref,resposta,estado,respondida_em&organization_id=eq.' +
           encodeURIComponent(org()) + '&aplicada_em=is.null&resposta=not.is.null&order=respondida_em.asc&limit=200');
         for (const m of (Array.isArray(rows) ? rows : [])) {
           const ag = store.getById('agenda', m.agenda_ref);
@@ -102,7 +102,7 @@ window.whatsappConf = (() => {
             store.save('agenda', ag);
             n++;
           }
-          try { await programador._rpc('app_whatsapp_resposta_aplicada', { p_id: m.id }); } catch (e) {}
+          try { await nuvemReq.rpc('app_whatsapp_resposta_aplicada', { p_id: m.id }); } catch (e) {}
         }
         if (n) { try { toast('📲 ' + n + ' resposta(s) do WhatsApp aplicada(s) na Agenda', 'success'); } catch (e) {} try { if (state.currentModule === 'agenda') agenda.render(); } catch (e) {} }
       } catch (e) {}

@@ -57,7 +57,7 @@
   function linha(a, comHora){
     return '<span class="agv-ponto st-'+esc(st(a))+'"></span>'
       + (comHora && a.hora ? '<b>'+esc(a.hora)+'</b> · ' : '')
-      + '<span onclick="agenda.editar('+utils.jsArg(a._id||'')+')" class="agv-nome">'+esc(nomeCurto(a.paciente||a.tipo||'Compromisso'))+'</span>'
+      + '<span onclick="agenda.editar('+utils.jsArg(a._id||'')+')" class="agv-nome">'+(a.paciente ? agendaView.marcas(a) : '')+esc(nomeCurto(a.paciente||a.tipo||'Compromisso'))+'</span>'
       + (tipoCurto(a) ? ' <small>· '+esc(tipoCurto(a))+'</small>' : '');
   }
 
@@ -134,7 +134,7 @@
     var wa = '';
     try { wa = agendaView.waSelo(a).replace(/^<br>/, ''); } catch(e){}
     var podeConf = !a.status || a.status === 'agendado';
-    pop.innerHTML = '<div class="agv-pop-cab"><b>'+esc(a.hora || '')+' · '+esc(a.paciente || a.tipo || 'Compromisso')+'</b>'
+    pop.innerHTML = '<div class="agv-pop-cab"><b>'+esc(a.hora || '')+' · '+(a.paciente ? agendaView.marcas(a) : '')+esc(a.paciente || a.tipo || 'Compromisso')+'</b>'
       + '<span class="status-pill '+esc(st(a))+'">'+esc(st(a))+'</span></div>'
       + det('Data', (function(){ try { return utils.formatarData(a.data); } catch(e){ return a.data; } })())
       + det('Tipo', tipoCurto(a)) + det('Procedimento', a.procedimento) + det('Profissional', a.cirurgiao)

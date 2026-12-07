@@ -36,6 +36,7 @@ window.preTcle = (() => {
     const b = document.getElementById('pre-tcle-abrir'), s = document.getElementById('pre-tcle-estado');
     if (b) b.style.display = ativo ? 'none' : '';
     const rb = document.getElementById('pre-tcle-riscos'); if (rb) rb.style.display = ativo ? '' : 'none';
+    const pb = document.getElementById('pre-tcle-portal'); if (pb) pb.style.display = ativo ? '' : 'none';
     const h = host(); if (h) h.style.display = ativo ? '' : 'none';
     if (s) {
       let txt = 'Não incluído — a pré sai sozinha.';

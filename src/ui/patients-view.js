@@ -32,6 +32,7 @@ const patientsView = {
         case 'historico': historico.prontuario(p.nome || '', p._id || p._patientRef || '', linker._chavePaciente(p) || ''); break;
         case 'resumo': pacientes.resumo(p.nome || '', p._id || p._patientRef || '', linker._chavePaciente(p) || ''); break;
         case 'acoes': quickActions.abrir(id); break;
+        case 'portal': patientsView.conferirPortal(id); break;
         case 'excluir': pacientes.excluir(id); break;
       }
     });
@@ -92,6 +93,10 @@ const patientsView = {
     const plano = (document.getElementById('pac-f-plano')?.value || '').trim();
     const ordem = (document.getElementById('pac-f-ordem')?.value || 'nome');
     let list = pacientes.list();
+    /* vindos pelo portal do paciente (link) / ainda a conferir */
+    const origem = (document.getElementById('pac-f-origem') || {}).value || '';
+    if (origem === 'portal') list = list.filter(p => p && p._origemPortal);
+    if (origem === 'conferir') list = list.filter(p => p && (p._conferir || p._atualizacaoSugerida));
     if (plano) list = list.filter(p => patientsView._fmt('semAcento', p.plano) === patientsView._fmt('semAcento', plano));
     const qDig = patientsView._fmt('soDigitos', q);
     if (q) list = list.filter(p => {
@@ -105,6 +110,32 @@ const patientsView = {
     const cmp = pacientes.ORDENS[ordem] || pacientes.ORDENS.nome;
     /* cópia: ordenar a lista do store trocaria a ordem de gravação */
     return list.slice().sort(cmp);
+  },
+  /* cadastro que veio pelo portal do paciente: conferir, aplicar a
+     atualização sugerida e baixar os documentos que ele enviou */
+  conferirPortal(id) {
+    const p = store.getById('pacientes', id); if (!p) return;
+    const esc = utils.escapeHTML, sug = p._atualizacaoSugerida || null;
+    const ROT = { telefone: 'Celular', plano: 'Plano', carteirinha: 'Carteirinha', cpf: 'CPF' };
+    const linhasSug = sug ? Object.keys(ROT).filter(k => sug[k]).map(k => '<tr><td>' + ROT[k] + '</td><td>' + esc(p[k] || '—') + '</td><td><b>' + esc(sug[k]) + '</b></td></tr>').join('') : '';
+    const anexos = (p._anexosPortal || []).map((a, i) => '<li>' + esc(a.nome || ('documento ' + (i + 1))) + ' <button type="button" class="btn btn-xs" data-pp-anexo="' + i + '">⬇️ Baixar</button></li>').join('');
+    modal.open('📲 Dados enviados pelo paciente — ' + esc(p.nome || ''),
+      (p._conferir ? '<p style="font-size:.86rem;margin:0 0 8px">Cadastro <b>criado pelo portal</b>. Confira nome, CPF, nascimento e plano; corrija em <b>Editar</b> se precisar.</p>' : '') +
+      '<p style="font-size:.84rem;margin:0 0 8px">CPF <b>' + esc(p.cpf || '—') + '</b> · nascimento <b>' + esc(utils.formatarData(p.nascimento) || '—') + '</b> · ' + esc(p.plano || '—') + (p.carteirinha ? ' · carteirinha ' + esc(p.carteirinha) : '') +
+        (p.responsavel && p.responsavel.nome ? '<br>Responsável: <b>' + esc(p.responsavel.nome) + '</b>' + (p.responsavel.cpf ? ' (CPF ' + esc(p.responsavel.cpf) + ')' : '') : '') + '</p>' +
+      (linhasSug ? '<p style="font-size:.84rem;margin:8px 0 4px"><b>O paciente informou dados diferentes do cadastro:</b></p><table class="dash-detail-table"><thead><tr><th>Campo</th><th>Cadastro</th><th>Informado</th></tr></thead><tbody>' + linhasSug + '</tbody></table>' : '') +
+      (anexos ? '<p style="font-size:.84rem;margin:10px 0 4px"><b>Documentos enviados (CNH, RG, carteirinha…):</b></p><ul style="margin:0;padding-left:18px">' + anexos + '</ul>' : ''),
+      (sug ? '<button type="button" class="btn btn-primary" data-pp-aplicar>Usar os dados informados</button><button type="button" class="btn" data-pp-ignorar>Manter o cadastro</button>' : '') +
+      (p._conferir ? '<button type="button" class="btn btn-success" data-pp-conferido>✔ Conferido</button>' : '') +
+      '<button type="button" class="btn" data-pp-fechar>Fechar</button>');
+    const raiz = document.getElementById('modal') || document;
+    const salvar = (mud) => { portalPaciente.atualizarCadastro(id, mud); modal.close(); pacientes.render(); };
+    raiz.querySelectorAll('[data-pp-anexo]').forEach(b => b.addEventListener('click', () => { const a = (p._anexosPortal || [])[Number(b.dataset.ppAnexo)]; if (a) portalPaciente.baixarArquivo(a.path, a.nome || 'documento'); }));
+    const on = (sel, fn) => { const b = raiz.querySelector(sel); if (b) b.addEventListener('click', fn); };
+    on('[data-pp-aplicar]', () => { const mud = { _atualizacaoSugerida: undefined }; Object.keys(ROT).forEach(k => { if (sug[k]) mud[k] = sug[k]; }); salvar(mud); toast('Cadastro atualizado com os dados do paciente', 'success'); });
+    on('[data-pp-ignorar]', () => salvar({ _atualizacaoSugerida: undefined }));
+    on('[data-pp-conferido]', () => salvar({ _conferir: undefined }));
+    on('[data-pp-fechar]', () => modal.close());
   },
   render() {
     pacientes._encherPlanos();
@@ -130,7 +161,7 @@ const patientsView = {
     const excedente = listaCompleta.length - list.length;
     tbody.innerHTML = list.map(p => `
       <tr>
-        <td data-label="Nome"><strong>${utils.escapeHTML(p.nome || '')}</strong>${(typeof pacientes.registroDe === 'function' && pacientes.registroDe(p)) ? ' <small class="pac-registro" style="font-family:ui-monospace,monospace;color:var(--text-mute);white-space:nowrap">' + utils.escapeHTML(pacientes.registroDe(p)) + '</small>' : ''}${(Array.isArray(p.nomesAnteriores) && p.nomesAnteriores.length) ? '<br><small style="color:var(--text-mute)">antes: ' + utils.escapeHTML(p.nomesAnteriores.join('; ')) + '</small>' : ''}${(p.apartamento === true || p.apartamento === '1' || p.apartamento === 1) ? ' <span style="font-size:.66rem;background:#e8f1fa;color:#1c64a9;padding:2px 7px;border-radius:10px;font-weight:600;white-space:nowrap">🏨 Apto</span>' : ''}</td>
+        <td data-label="Nome"><strong>${utils.escapeHTML(p.nome || '')}</strong>${(typeof pacientes.registroDe === 'function' && pacientes.registroDe(p)) ? ' <small class="pac-registro" style="font-family:ui-monospace,monospace;color:var(--text-mute);white-space:nowrap">' + utils.escapeHTML(pacientes.registroDe(p)) + '</small>' : ''}${(Array.isArray(p.nomesAnteriores) && p.nomesAnteriores.length) ? '<br><small style="color:var(--text-mute)">antes: ' + utils.escapeHTML(p.nomesAnteriores.join('; ')) + '</small>' : ''}${(p.apartamento === true || p.apartamento === '1' || p.apartamento === 1) ? ' <span style="font-size:.66rem;background:#e8f1fa;color:#1c64a9;padding:2px 7px;border-radius:10px;font-weight:600;white-space:nowrap">🏨 Apto</span>' : ''}${(p._conferir || p._atualizacaoSugerida || (p._anexosPortal && p._anexosPortal.length)) ? '<br><button type="button" class="btn btn-xs" data-pac-action="portal" data-pac-id="' + utils.escapeAttr(p._id || '') + '" title="Dados e documentos enviados pelo paciente no portal">' + (p._conferir ? '🆕 Novo pelo link — conferir' : p._atualizacaoSugerida ? '✎ Atualização sugerida pelo paciente' : '📎 Documentos do paciente') + (p._anexosPortal && p._anexosPortal.length ? ' · 📎 ' + p._anexosPortal.length : '') + '</button>' : ''}</td>
         <td data-label="CPF">${utils.escapeHTML(patientsView._fmt('formatarCpf', p.cpf || ''))}</td>
         <td data-label="Nascimento">${utils.formatarData(p.nascimento)}</td>
         <td data-label="Plano">${utils.escapeHTML(p.plano || '')}</td>

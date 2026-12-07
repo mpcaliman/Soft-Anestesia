@@ -1,0 +1,219 @@
+// A função `portal` é a única porta do paciente. Estes testes fixam o
+// contrato: só horários livres saem, os dados obrigatórios são exigidos, um
+// horário não tem dois pedidos, CPF + nascimento só abrem o que é da própria
+// pessoa (com bloqueio por tentativas), a assinatura exige ter visto o mesmo
+// PDF, e as rotas da equipe exigem login e clínica.
+import assert from 'node:assert/strict';
+import { createPortalHandler, cpfValido, gerarHorarios, validarPaciente, tipoDoArquivo } from '../supabase/functions/portal/handler.mjs';
+
+const ORG = '10000000-0000-4000-8000-000000000001', OUTRA = '20000000-0000-4000-8000-000000000002';
+const CPF = '52998224725', CPF2 = '11144477735', RESP = '39053344705';
+const AGORA = Date.parse('2026-12-07T12:00:00-03:00');            /* segunda-feira */
+const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex');
+const JPG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(40, 1)]);
+const PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF');
+const cfgBase = () => ({ organization_id: ORG, ativo: true, nome_exibicao: 'Clínica Teste', confirmacao: 'aprovacao', antecedencia_h: 24, janela_dias: 14,
+  prazo_alteracao_h: 24, tipos: [{ k: 'pre', rot: 'Consulta pré-anestésica', duracao: 30 }],
+  regras: [{ dias: [1, 2, 3, 4, 5], inicio: '08:00', fim: '10:00', local: 'Consultório' }], bloqueios: ['2026-12-09'], lgpd_texto: 'Aviso LGPD' });
+
+function montar({ cfg = cfgBase(), membro = true, agenda = [] } = {}) {
+  const t = { pedidos: [], docs: [], sessoes: [], tent: [], arquivos: new Map() };
+  let seq = 0;
+  const db = {
+    ehMembro: async (u, org) => membro && u === 'u-1' && org === ORG,
+    config: async (org) => (cfg && org === ORG ? cfg : null),
+    ocupados: async (org) => agenda.concat(t.pedidos.filter(p => p.organization_id === org && ['aguardando', 'confirmado'].includes(p.status)).map(p => ({ id: p.id, inicio: p.inicio, fim: p.fim }))),
+    falhas: async (org, k, desde, todas) => t.tent.filter(x => x.org === org && x.k === k && x.em >= desde && (todas || x.falhou)).length,
+    registrarTentativa: async (org, k, falhou) => { t.tent.push({ org, k, falhou, em: new Date(AGORA).toISOString() }); },
+    inserirPedido: async (l) => {
+      if (t.pedidos.some(p => p.organization_id === l.organization_id && p.inicio === l.inicio && ['aguardando', 'confirmado'].includes(p.status))) throw Object.assign(new Error('dup'), { code: '23505' });
+      const id = 'p' + (++seq); t.pedidos.push({ id, created_at: new Date(AGORA).toISOString(), anexos: [], alteracoes: [], ...l }); return { id };
+    },
+    pedido: async (id) => t.pedidos.find(p => p.id === id) || null,
+    pedidoPorProtocolo: async (org, pr) => t.pedidos.find(p => p.organization_id === org && p.protocolo === pr) || null,
+    atualizarPedido: async (id, patch) => { Object.assign(t.pedidos.find(p => p.id === id), patch); },
+    pedidosDaPessoa: async (org, h, n) => t.pedidos.filter(p => p.organization_id === org && p.cpf_hash === h && p.nascimento === n),
+    criarSessao: async (r) => { t.sessoes.push(r); },
+    sessao: async (h) => t.sessoes.find(s => s.token_hash === h) || null,
+    documentosDaPessoa: async (org, h, n) => t.docs.filter(d => d.organization_id === org && d.cpf_hash === h && d.nascimento === n),
+    documento: async (id) => t.docs.find(d => d.id === id) || null,
+    inserirDocumento: async (r) => { t.docs.push({ ...r }); },
+    atualizarDocumento: async (id, patch) => { Object.assign(t.docs.find(d => d.id === id), patch); },
+    cancelarDocumentosRef: async (org, ref) => { t.docs.filter(d => d.organization_id === org && d.ref === ref && d.status === 'pendente').forEach(d => { d.status = 'cancelado'; }); },
+  };
+  const storage = { put: async (p, b) => { t.arquivos.set(p, Buffer.from(b)); }, get: async (p) => t.arquivos.get(p) || null };
+  const pdf = { assinar: async (orig, info) => Buffer.concat([Buffer.from(orig), Buffer.from('\nASSINADO ' + info.codigo + ' ' + info.nome)]) };
+  const h = createPortalHandler({ env: () => '', getUser: async jwt => (jwt === 'jwt-ok' ? { id: 'u-1' } : null), db, storage, pdf, agora: () => AGORA });
+  return { h, t };
+}
+const req = (op, corpo, { jwt, ip = '200.1.1.1' } = {}) => new Request('https://p.supabase.co/functions/v1/portal?op=' + op, {
+  method: 'POST', headers: Object.assign({ 'x-forwarded-for': ip, 'user-agent': 'teste' }, jwt ? { Authorization: 'Bearer ' + jwt } : {}), body: JSON.stringify(Object.assign({ org: ORG }, corpo)),
+});
+const call = async (h, op, corpo, o) => { const r = await h(req(op, corpo, o)); return { status: r.status, d: await r.json() }; };
+const paciente = (extra = {}) => Object.assign({ tipo: 'pre', data: '2026-12-10', hora: '08:30', nome: 'Maria Sintética Teste', cpf: CPF, nascimento: '1980-05-01',
+  celular: '(73) 99999-0000', pagamento: 'particular', lgpd: true }, extra);
+let n = 0; const ok = (m) => { n++; console.log('  ✓ ' + m); };
+
+assert.ok(cpfValido(CPF) && cpfValido(CPF2) && !cpfValido('11111111111') && !cpfValido('52998224724')); ok('CPF com dígito verificador');
+assert.equal(tipoDoArquivo(PDF), 'application/pdf'); assert.equal(tipoDoArquivo(PNG), 'image/png'); assert.equal(tipoDoArquivo(Buffer.from('MZ' + 'x'.repeat(20))), ''); ok('tipo pelo conteúdo do arquivo');
+
+{ /* só horários livres, sem nada de quem ocupa */
+  const dias = gerarHorarios(cfgBase(), [{ inicio: '2026-12-10T08:00:00-03:00', fim: '2026-12-10T08:30:00-03:00' }], AGORA, 'pre');
+  assert.ok(!dias.some(d => d.data === '2026-12-07'), 'antecedência de 24 h');
+  assert.ok(!dias.some(d => d.data === '2026-12-09'), 'dia bloqueado');
+  assert.ok(!dias.some(d => d.data === '2026-12-12' || d.data === '2026-12-13'), 'fim de semana fora das regras');
+  const d10 = dias.find(d => d.data === '2026-12-10');
+  assert.deepEqual(d10.horarios.map(x => x.hora), ['08:30', '09:00', '09:30']);
+  ok('horários respeitam regras, antecedência, bloqueio e ocupados');
+}
+{ const { h } = montar({ agenda: [{ inicio: '2026-12-10T08:00:00-03:00', fim: '2026-12-10T08:30:00-03:00' }] });
+  const r = await call(h, 'horarios', { tipo: 'pre', cpf: CPF2, nascimento: '1990-01-01' });
+  assert.equal(r.status, 200);
+  assert.ok(!/paciente|nome|cpf/i.test(JSON.stringify(r.d)), 'nenhum dado de pessoa');
+  ok('horarios devolve só datas, horas e local');
+}
+{ const { h } = montar({ cfg: Object.assign(cfgBase(), { ativo: false }) });
+  assert.equal((await call(h, 'config', {})).d.ativo, false);
+  assert.equal((await call(h, 'agendar', paciente())).status, 404); ok('portal desligado não agenda');
+}
+{ const { h } = montar();
+  assert.equal((await call(h, 'agendar', paciente({ lgpd: false }))).status, 400);
+  assert.match((await call(h, 'agendar', paciente({ cpf: '11111111111' }))).d.erro, /CPF válido/);
+  assert.match((await call(h, 'agendar', paciente({ pagamento: 'plano' }))).d.erro, /plano.*carteirinha/);
+  assert.match((await call(h, 'agendar', paciente({ nascimento: '2015-01-01' }))).d.erro, /responsável/);
+  assert.match((await call(h, 'agendar', paciente({ especial: true }))).d.erro, /responsável/);
+  assert.equal((await call(h, 'agendar', paciente({ nascimento: '2015-01-01', responsavel_nome: 'João Responsável', responsavel_cpf: RESP }))).status, 200);
+  ok('obrigatórios: LGPD, CPF, plano + carteirinha, responsável de menor/necessidades especiais');
+}
+{ const { h, t } = montar();
+  const a = await call(h, 'agendar', paciente());
+  assert.equal(a.status, 200); assert.equal(a.d.status, 'aguardando'); assert.match(a.d.protocolo, /^[A-Z0-9]{8}$/);
+  assert.equal((await call(h, 'agendar', paciente({ cpf: CPF2, nome: 'Outra Pessoa Teste' }))).status, 409);
+  const hs = (await call(h, 'horarios', { tipo: 'pre', cpf: CPF2, nascimento: '1990-01-01' })).d.dias.find(d => d.data === '2026-12-10').horarios.map(x => x.hora);
+  assert.ok(!hs.includes('08:30'), 'o horário some para os próximos');
+  assert.ok(t.pedidos[0].cpf_hash.length === 64 && t.pedidos[0].lgpd_aceite_em, 'CPF em hash + aceite gravado');
+  /* armadilha para robôs */
+  const antes = t.pedidos.length; await call(h, 'agendar', paciente({ hora: '09:00', site: 'http://x' })); assert.equal(t.pedidos.length, antes);
+  ok('agendar: um pedido por horário, horário some, armadilha para robôs');
+  /* anexos: só com o token do agendamento, só tipos aceitos */
+  assert.equal((await call(h, 'anexo', { protocolo: a.d.protocolo, token: 'errado-errado-errado', arquivo: PDF.toString('base64') })).status, 403);
+  assert.equal((await call(h, 'anexo', { protocolo: a.d.protocolo, token: a.d.anexoToken, arquivo: Buffer.from('MZexecutavel-falso-xxxxxx').toString('base64') })).status, 400);
+  assert.equal((await call(h, 'anexo', { protocolo: a.d.protocolo, token: a.d.anexoToken, arquivo: JPG.toString('base64'), nome: 'RG' })).status, 200);
+  assert.equal(t.pedidos[0].anexos.length, 1); assert.ok(t.pedidos[0].anexos[0].path.startsWith(ORG + '/pedidos/'));
+  ok('anexos: token do agendamento e tipo pelo conteúdo');
+}
+{ const { h, t } = montar();
+  await call(h, 'agendar', paciente());
+  assert.equal((await call(h, 'entrar', { cpf: CPF, nascimento: '1980-05-02' })).status, 404);
+  for (let i = 0; i < 4; i++) await call(h, 'entrar', { cpf: CPF, nascimento: '1980-05-02' }, { ip: '10.0.0.' + i });
+  assert.equal((await call(h, 'entrar', { cpf: CPF, nascimento: '1980-05-01' }, { ip: '10.9.9.9' })).status, 429, 'bloqueia o CPF após 5 erros');
+  ok('entrar: CPF + nascimento, bloqueio após 5 erros');
+  t.tent.length = 0;
+  const e = await call(h, 'entrar', { cpf: CPF, nascimento: '1980-05-01' });
+  assert.equal(e.status, 200); assert.equal(e.d.primeiroNome, 'Maria');
+  assert.ok(!/Sintética|52998224725|99999/.test(JSON.stringify(e.d)), 'só o primeiro nome, sem CPF nem celular');
+  assert.equal(e.d.agendamentos.length, 1); assert.equal(e.d.agendamentos[0].podeAlterar, true);
+  /* remarcar e desmarcar */
+  const id = e.d.agendamentos[0].id;
+  assert.equal((await call(h, 'remarcar', { sessao: e.d.sessao, id, data: '2026-12-11', hora: '09:00' })).status, 200);
+  assert.equal(t.pedidos[0].inicio, new Date('2026-12-11T09:00:00-03:00').toISOString()); assert.equal(t.pedidos[0].processado_em, null);
+  assert.equal((await call(h, 'remarcar', { sessao: 'x'.repeat(30), id, data: '2026-12-11', hora: '09:30' })).status, 401);
+  assert.equal((await call(h, 'desmarcar', { sessao: e.d.sessao, id, motivo: 'viagem' })).status, 200);
+  assert.equal(t.pedidos[0].status, 'cancelado_paciente');
+  ok('remarcar e desmarcar só com a sessão do próprio paciente');
+}
+{ /* prazo de alteração */
+  const cfg = Object.assign(cfgBase(), { antecedencia_h: 0, prazo_alteracao_h: 48 });
+  const { h } = montar({ cfg });
+  await call(h, 'agendar', paciente({ data: '2026-12-08', hora: '09:00' }));
+  const e = await call(h, 'entrar', { cpf: CPF, nascimento: '1980-05-01' });
+  assert.equal(e.d.agendamentos[0].podeAlterar, false);
+  assert.equal((await call(h, 'desmarcar', { sessao: e.d.sessao, id: e.d.agendamentos[0].id })).status, 409);
+  ok('dentro do prazo mínimo não altera pelo site');
+}
+{ /* TCLE: equipe envia, paciente vê só o PDF e assina */
+  const { h, t } = montar();
+  assert.equal((await call(h, 'staff_documento', { tipo: 'tcle', nome: 'Maria Sintética', cpf: CPF, nascimento: '1980-05-01', pdf: PDF.toString('base64') })).status, 401);
+  const { h: h2 } = montar({ membro: false });
+  assert.equal((await call(h2, 'staff_documento', { tipo: 'tcle', cpf: CPF, nascimento: '1980-05-01', pdf: PDF.toString('base64') }, { jwt: 'jwt-ok' })).status, 403);
+  const env = await call(h, 'staff_documento', { tipo: 'tcle', ref: 'termo-1', nome: 'Maria Sintética', cpf: CPF, nascimento: '1980-05-01', pdf: PDF.toString('base64') }, { jwt: 'jwt-ok' });
+  assert.equal(env.status, 200);
+  const e = await call(h, 'entrar', { cpf: CPF, nascimento: '1980-05-01' });
+  assert.equal(e.status, 200, 'documento também abre o acesso'); assert.equal(e.d.documentos.length, 1);
+  const doc = await call(h, 'documento', { sessao: e.d.sessao, id: env.d.id });
+  assert.equal(Buffer.from(doc.d.pdf, 'base64').toString(), PDF.toString());
+  const outro = await call(h, 'entrar', { cpf: CPF2, nascimento: '1990-01-01' });
+  assert.equal(outro.status, 404, 'outra pessoa não entra');
+  const base = { sessao: e.d.sessao, id: env.d.id, hash_visto: doc.d.hash, nome: 'Maria Sintética Teste', concordo: true, assinatura: PNG.toString('base64'), selfie: JPG.toString('base64') };
+  assert.equal((await call(h, 'assinar', Object.assign({}, base, { concordo: false }))).status, 400);
+  assert.equal((await call(h, 'assinar', Object.assign({}, base, { hash_visto: 'a'.repeat(64) }))).status, 409);
+  assert.equal((await call(h, 'assinar', Object.assign({}, base, { selfie: '' }))).status, 400);
+  const as = await call(h, 'assinar', base);
+  assert.equal(as.status, 200); assert.match(Buffer.from(as.d.pdf, 'base64').toString(), /ASSINADO [0-9A-F]{10} Maria Sintética Teste/);
+  const d0 = t.docs[0];
+  assert.equal(d0.status, 'assinado'); assert.ok(t.arquivos.has(d0.evidencias.selfie_path) && t.arquivos.has(d0.evidencias.assinatura_path));
+  assert.equal(d0.evidencias.pdf_hash_visto, d0.pdf_hash);
+  assert.equal((await call(h, 'assinar', base)).status, 409, 'não assina duas vezes');
+  const copia = await call(h, 'documento', { sessao: e.d.sessao, id: env.d.id });
+  assert.equal(copia.d.assinado, true, 'a cópia baixada é a assinada');
+  ok('TCLE: só o PDF; assinatura exige concordo, mesmo hash, desenho e selfie; cópia assinada');
+  /* reenviar o mesmo termo cancela o pendente anterior */
+  const e2 = await call(h, 'staff_documento', { tipo: 'tcle', ref: 'termo-2', nome: 'Maria', cpf: CPF, nascimento: '1980-05-01', pdf: PDF.toString('base64') }, { jwt: 'jwt-ok' });
+  await call(h, 'staff_documento', { tipo: 'tcle', ref: 'termo-2', nome: 'Maria', cpf: CPF, nascimento: '1980-05-01', pdf: PDF.toString('base64') }, { jwt: 'jwt-ok' });
+  assert.equal(t.docs.find(d => d.id === e2.d.id).status, 'cancelado');
+  /* gov.br: precisa de assinatura digital no PDF */
+  const ult = t.docs[t.docs.length - 1];
+  assert.equal((await call(h, 'govbr', { sessao: e.d.sessao, id: ult.id, pdf: PDF.toString('base64') })).status, 400);
+  const pdfAssinado = Buffer.from('%PDF-1.7\n<< /Type /Sig /ByteRange [0 10 20 30] >>\n%%EOF');
+  assert.equal((await call(h, 'govbr', { sessao: e.d.sessao, id: ult.id, pdf: pdfAssinado.toString('base64') })).status, 200);
+  assert.equal(ult.status, 'assinado_govbr');
+  ok('gov.br: só PDF com assinatura digital; reenvio cancela o termo pendente anterior');
+  /* arquivos só da própria clínica */
+  assert.equal((await call(h, 'staff_arquivo', { path: OUTRA + '/docs/x.pdf' }, { jwt: 'jwt-ok' })).status, 403);
+  assert.equal((await call(h, 'staff_arquivo', { path: d0.assinado_path }, { jwt: 'jwt-ok' })).status, 200);
+  ok('staff_arquivo: login, clínica e pasta da clínica');
+}
+{ const { h } = montar();
+  assert.equal((await h(new Request('https://p/functions/v1/portal?op=config', { method: 'POST', body: JSON.stringify({ org: 'x' }) }))).status, 400);
+  assert.equal((await h(new Request('https://p/functions/v1/portal?op=config', { method: 'GET' }))).status, 405);
+  ok('link inválido e método errado');
+}
+{ /* lista de espera: mesmos obrigatórios, sem horário, uma por pessoa e tipo */
+  const { h, t } = montar();
+  const semData = paciente({ data: undefined, hora: undefined });
+  assert.equal((await call(h, 'espera', Object.assign({}, semData, { lgpd: false }))).status, 400, 'LGPD obrigatória');
+  assert.equal((await call(h, 'espera', Object.assign({}, semData, { cpf: '11111111111' }))).status, 400, 'CPF válido obrigatório');
+  const r = await call(h, 'espera', Object.assign({}, semData, { cirurgia_proxima_semana: true }));
+  assert.equal(r.status, 200); assert.equal(r.d.status, 'espera');
+  assert.equal(t.pedidos[0].inicio, null); assert.equal(t.pedidos[0].status, 'espera'); assert.equal(t.pedidos[0].paciente.cirurgia_proxima_semana, true);
+  assert.equal((await call(h, 'espera', semData)).status, 409, 'não entra duas vezes');
+  const hs = (await call(h, 'horarios', { tipo: 'pre', cpf: CPF2, nascimento: '1990-01-01' })).d.dias.find(d => d.data === '2026-12-10').horarios.map(x => x.hora);
+  assert.ok(hs.includes('08:00'), 'lista de espera não ocupa horário');
+  const e = await call(h, 'entrar', { cpf: CPF, nascimento: '1980-05-01' });
+  assert.equal(e.status, 200);
+  const it = e.d.agendamentos.find(a => a.espera);
+  assert.ok(it && it.cirurgiaProximaSemana && it.podeSair && !it.podeAlterar);
+  assert.equal((await call(h, 'remarcar', { sessao: e.d.sessao, id: it.id, data: '2026-12-10', hora: '08:00' })).status, 409);
+  assert.equal((await call(h, 'desmarcar', { sessao: e.d.sessao, id: it.id })).status, 200);
+  assert.equal(t.pedidos[0].status, 'cancelado_paciente');
+  ok('lista de espera: obrigatórios, sem horário, uma por pessoa, sair com CPF + nascimento');
+}
+{ /* bloqueio da clínica: CPF (ou nome + nascimento) restrito não vê horário nem agenda */
+  const { createHash } = await import('node:crypto');
+  const hx = v => createHash('sha256').update(v).digest('hex');
+  const cfg = Object.assign(cfgBase(), { restritos: [hx(ORG + ':' + CPF), hx(ORG + ':n:' + 'joana sintetica teste' + '|' + '1975-02-02')] });
+  const { h, t } = montar({ cfg });
+  assert.equal((await call(h, 'horarios', { tipo: 'pre' })).status, 400, 'horários exigem CPF + nascimento');
+  const l = await call(h, 'liberar', { cpf: CPF, nascimento: '1980-05-01' });
+  assert.equal(l.status, 403); assert.ok(l.d.restrito && /secretaria/.test(l.d.erro));
+  const hr = await call(h, 'horarios', { tipo: 'pre', cpf: CPF, nascimento: '1980-05-01' });
+  assert.equal(hr.status, 403); assert.ok(!hr.d.dias, 'nenhum horário para quem está bloqueado');
+  assert.equal((await call(h, 'agendar', paciente())).status, 403);
+  assert.equal((await call(h, 'espera', paciente({ data: undefined, hora: undefined }))).status, 403);
+  assert.equal((await call(h, 'agendar', paciente({ cpf: CPF2, nome: 'Joana Sintética Teste', nascimento: '1975-02-02' }))).status, 403, 'nome + nascimento também');
+  assert.equal(t.pedidos.length, 0);
+  assert.equal((await call(h, 'liberar', { cpf: CPF2, nascimento: '1990-01-01' })).status, 200, 'quem não está bloqueado segue');
+  ok('bloqueio da clínica: recado para a secretaria, sem horários e sem agendar');
+}
+assert.ok(validarPaciente(paciente(), AGORA).celular === '73999990000');
+console.log('\n' + n + ' verificações da função do portal passaram.');
