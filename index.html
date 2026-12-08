@@ -4732,6 +4732,14 @@ body[data-mod="anestesia"] .dose-quickbar { display: flex; }
   border-radius: 999px; padding: 6px 6px 6px 12px; font-size: .82rem; cursor: pointer; }
 .at-fixo-chip b { min-width: 24px; text-align: center; border-radius: 999px; padding: 2px 8px; background: #9aa5b1; color: #fff; font-size: .78rem; }
 .at-fixos-espera { margin-top: 6px; }
+.ag-on-resumo { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: .84rem; margin: 0 0 8px; }
+.ag-on-aviso { background: #fff4e5; border: 1px solid #f0c890; border-radius: 8px; padding: 6px 10px; font-size: .82rem; margin: 0 0 6px; }
+.ag-on-dia { border-top: 1px solid var(--border); padding: 6px 0; }
+.ag-on-dia-cab { background: none; border: 0; padding: 2px 0; font-weight: 700; font-size: .84rem; cursor: pointer; color: inherit; }
+.ag-on-slots { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 3px; }
+.ag-on-chip { border: 0; border-radius: 999px; padding: 4px 9px; font-size: .78rem; font-weight: 600; cursor: pointer; }
+.prog-legado-umclique { border: 2px solid var(--primary); border-radius: 10px; padding: 12px; margin: 0 0 12px; background: var(--primary-soft, #eef4fb); }
+.prog-legado-avancado > summary { cursor: pointer; font-weight: 600; margin: 6px 0; }
 .at-fixos-espera .at-tit { margin-top: 6px; }
 .at-novos { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
 .at-novo { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 14px 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); cursor: pointer; font: inherit; font-size: .86rem; font-weight: 600; color: var(--text); }
@@ -4750,6 +4758,10 @@ body[data-mod="anestesia"] .dose-quickbar { display: flex; }
 .at-link { border: 0; background: none; padding: 0; font: inherit; color: var(--primary); cursor: pointer; text-align: left; }
 @media (max-width: 860px) { #at-pagina.mp-pagina { grid-template-columns: 1fr; } }
 .modal-arrastavel .modal-header { cursor: move; touch-action: none; user-select: none; }
+/* toda janela muda de tamanho pelo canto (computador); no celular segue tela cheia */
+@media (min-width: 769px) {
+  .modal.modal-arrastavel { resize: both; width: min(760px, 100%); max-width: 96vw; max-height: 94vh; min-width: 320px; min-height: 180px; }
+}
 /* AGENDA EM VISÃO ÚNICA */
 .agv-modos { display: flex; gap: 4px; flex-wrap: wrap; }
 .agv-zoom { display: flex; gap: 4px; margin-left: auto; }
@@ -5093,7 +5105,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-07a</b><br>
+    v7.1 · build <b id="build-tag">2026-12-08a</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -9070,10 +9082,6 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
             <!-- UM CAMPO SÓ PARA O PAGAMENTO. "Tipo" e "forma" eram duas perguntas
                  para uma resposta ("Particular — PIX"). Por baixo continuam os dois
                  campos de sempre, que relatórios, caixa e Dashboard leem. -->
-            <div class="field col-3"><label>Pagamento</label>
-              <select name="pagamento_unico" data-pagamento-unico onchange="fin.pagamento.aplicar(this)"></select>
-              <input type="hidden" name="tipo_pagamento"><input type="hidden" name="forma_pagamento">
-            </div>
             <div class="field col-6"><label>Procedimento principal <small style="color:var(--text-mute);font-weight:400">(CBHPM — o ➕ abre outra linha de código TUSS)</small></label><input type="text" name="procedimento" class="cbhpm-autocomplete" data-mais-acao="financeiro" placeholder="Digite parte do procedimento ou o código TUSS..."></div>
             <div class="field col-6"><label>Cirurgião</label><input type="text" name="cirurgiao"></div>
             <!-- Quem fez a anestesia. Obrigatório: é por ele que a produção de
@@ -9241,13 +9249,18 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
                  metade lia o outro, e havia código somando os dois com OR para
                  se defender disso. Agora existe UM lugar — o status — e "pago"
                  é derivado dele, mostrado aqui só para conferência. -->
-            <div class="field col-3"><label>Pago? <small style="color:var(--text-mute);font-weight:400">— vem do status</small></label>
-              <input type="text" name="pago_rotulo" readonly style="background:var(--surface-alt);font-weight:600" title="Recebido, Finalizado ou Cortesia contam como quitado. Para mudar, mude o status.">
+            <!-- UMA PERGUNTA, UM CAMPO. "Valor pago" repetia o valor recebido,
+                 "Data do pagamento" repetia a data de recebimento e "Pago?" repetia
+                 o status. Ficam um valor (acima), uma data e a forma de pagamento
+                 aqui; os campos antigos continuam gravados com o mesmo valor ao
+                 salvar, porque relatórios, caixa e conciliação os leem. -->
+            <input type="hidden" name="pago_rotulo"><input type="hidden" name="data_pagamento"><input type="hidden" name="valor_pago">
+            <div class="field col-3"><label>Data do recebimento</label><input type="date" name="data_recebimento"></div>
+            <div class="field col-3"><label>Forma de pagamento</label>
+              <select name="pagamento_unico" data-pagamento-unico onchange="fin.pagamento.aplicar(this)"></select>
+              <input type="hidden" name="tipo_pagamento"><input type="hidden" name="forma_pagamento">
             </div>
-            <div class="field col-3"><label>Data do pagamento</label><input type="date" name="data_pagamento"></div>
             <div class="field col-3"><label>Conta que recebeu</label><input type="text" name="conta_recebeu" placeholder="ex.: Conta PJ Itaú, Caixa da clínica"></div>
-            <div class="field col-2"><label>Valor pago (R$)</label><input type="number" name="valor_pago" step="0.01" min="0"></div>
-            <div class="field col-2"><label>Data recebimento</label><input type="date" name="data_recebimento"></div>
 
             <div class="field col-2"><label>Conferido?</label>
               <div style="padding-top:6px"><label class="check" style="display:inline-flex"><input type="checkbox" name="conferido"> <span>Conferido</span></label></div>
@@ -9303,6 +9316,9 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
       </div>
       <div class="field" style="grid-column:auto"><label>Até</label>
         <input type="date" id="fin-f-ate" onchange="financeiro._marcarPeriodo(''); financeiro.aoMudarPeriodo()">
+      </div>
+      <div class="field" style="grid-column:auto"><label>Paciente</label>
+        <input type="text" id="fin-f-paciente" placeholder="Nome ou parte dele" oninput="financeiro.render()">
       </div>
       <div class="field" style="grid-column:auto"><label>Hospital</label>
         <input type="text" id="fin-f-hospital" placeholder="Filtrar por hospital" oninput="financeiro.render()">
@@ -9790,6 +9806,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
   <div class="action-bar">
     <button class="btn btn-sm" id="btn-expandir-agenda" onclick="ui.alternarTodos('agenda')" title="Expandir ou recolher todos os campos">⊕ Expandir tudo</button>
     <button class="btn btn-primary" onclick="agenda.editar(null)"><span class="icon">+</span> Novo compromisso</button>
+    <button class="btn" onclick="portalPaciente.abrirGrade()" title="O que está liberado no portal, o que já foi marcado, o que aguarda aprovação e o que está bloqueado — e bloquear/liberar com um toque"><span class="icon">📅</span> Agenda online</button>
     <button class="btn" onclick="portalPaciente.editarHorarios()" title="Dias, horários e regras que o paciente vê no portal para agendar sozinho"><span class="icon">🗓️</span> Agendamento online</button>
     <button class="btn" onclick="printPreview.abrir()"><span class="icon">🖨️</span> Visualizar / Imprimir</button>
     <button class="btn" onclick="agenda.exportar()"><span class="icon">⬇️</span> Exportar JSON</button>
@@ -9869,6 +9886,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
           <div class="table-actions" style="margin-top:14px">
             <button type="submit" class="btn btn-success"><span class="icon">💾</span> Salvar</button>
             <button type="button" class="btn" onclick="agenda.cancelar()">Cancelar</button>
+            <button type="button" class="btn btn-danger" id="ag-desmarcar-btn" onclick="agenda.desmarcar()" style="display:none" title="Desmarcar este compromisso: ele fica como Cancelado (no relatório de cancelados) e o horário volta a ficar livre">❌ Desmarcar</button>
           </div>
         </form>
       </div>
@@ -51675,7 +51693,74 @@ const financeiro = {
     const alvo = ev && ev.target;
     if (alvo && alvo.closest && alvo.closest('button, a, input, select, textarea, label')) return;
     try { if (String(window.getSelection()) .trim().length > 0) return; } catch (e) {}
-    financeiro.editar(id);
+    financeiro.detalhe(id);
+  },
+  /* JANELA DE DETALHE: tocar na linha mostra o lançamento inteiro e já deixa
+     conciliar ali mesmo (valor, data, forma de pagamento, conta). O formulário
+     completo continua a um toque, em ✏️ Editar. */
+  detalhe(id) {
+    const x = store.getById('financeiro', id);
+    if (!x) return;
+    const E = utils.escapeHTML, rs = v => utils.formatarMoeda(parseFloat(v) || 0);
+    const v = financeiro.valores ? financeiro.valores(x) : null;
+    const linha = (rot, val) => val ? '<div><small style="color:var(--text-mute)">' + rot + '</small><br><b>' + val + '</b></div>' : '';
+    const forma = fin.pagamento.valor(x.tipo_pagamento, x.forma_pagamento);
+    const opcoes = '<option value="">—</option>' + fin.pagamento.lista().map(o => '<option value="' + utils.escapeAttr(o) + '"' + (o === forma ? ' selected' : '') + '>' + E(o) + '</option>').join('');
+    const rec = parseFloat(x.valor_recebido) || parseFloat(x.valor_pago) || 0;
+    const corpo =
+      '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;font-size:.86rem;margin-bottom:12px">' +
+        linha('Paciente', E(x.paciente || '—')) + linha('Data', E(utils.formatarData(String(x.data_proc || '').slice(0, 10)))) +
+        linha('Procedimento', E(x.procedimento || '')) + linha('Convênio', E(x.convenio || '')) + linha('Hospital', E(x.hospital || '')) +
+        linha('Cirurgião', E(x.cirurgiao || '')) + linha('Anestesista', E(x.anestesista || x.anestesiologista || '')) +
+        linha('Status', E((financeiro.STATUS_LABELS || {})[x.status] || x.status || 'pendente')) +
+        linha('Previsto', rs(x.valor_previsto)) + linha('Recebido', rs(rec)) + linha('Glosa', parseFloat(x.glosa) ? rs(x.glosa) : '') +
+        linha('A receber', v && v.aReceber != null ? rs(v.aReceber) : '') +
+      '</div>' +
+      '<h4 style="margin:6px 0 8px;font-size:.92rem">💰 Conciliar recebimento</h4>' +
+      '<div class="form-grid" id="fin-det-form">' +
+        '<div class="field col-3"><label>Valor recebido (R$)</label><input type="number" step="0.01" min="0" id="fin-det-valor" value="' + E(rec ? String(rec) : String(parseFloat(x.valor_previsto) || '')) + '"></div>' +
+        '<div class="field col-3"><label>Data do recebimento</label><input type="date" id="fin-det-data" value="' + E(x.data_recebimento || x.data_pagamento || utils.hojeISO()) + '"></div>' +
+        '<div class="field col-3"><label>Forma de pagamento</label><select id="fin-det-forma">' + opcoes + '</select></div>' +
+        '<div class="field col-3"><label>Conta que recebeu</label><input type="text" id="fin-det-conta" value="' + E(x.conta_recebeu || '') + '"></div>' +
+        '<div class="field col-3"><label>Glosa (R$)</label><input type="number" step="0.01" min="0" id="fin-det-glosa" value="' + E(x.glosa || '') + '"></div>' +
+        '<div class="field col-3"><label>&nbsp;</label><label class="check" style="display:inline-flex"><input type="checkbox" id="fin-det-conf"' + (x.conferido ? ' checked' : '') + '> <span>Conferido</span></label></div>' +
+      '</div>';
+    modal.open('📄 Lançamento — ' + (x.paciente || ''), corpo,
+      '<button type="button" class="btn" data-fin-det="fechar">Fechar</button>' +
+      '<button type="button" class="btn" data-fin-det="editar">✏️ Editar completo</button>' +
+      '<button type="button" class="btn btn-success" data-fin-det="conciliar">✅ Registrar recebimento</button>');
+    const rodape = document.getElementById('modal-footer');
+    if (rodape) rodape.onclick = ev => {
+      const b = ev.target.closest('[data-fin-det]'); if (!b) return;
+      if (b.dataset.finDet === 'fechar') modal.close();
+      else if (b.dataset.finDet === 'editar') { modal.close(); financeiro.editar(id); }
+      else if (b.dataset.finDet === 'conciliar') { if (financeiro.conciliarDetalhe(id)) modal.close(); }
+    };
+  },
+  /* grava o recebimento da janela de detalhe — o status segue os valores */
+  conciliarDetalhe(id) {
+    const x = store.getById('financeiro', id);
+    if (!x) return false;
+    const val = s => (document.getElementById(s) || {}).value;
+    const valor = parseFloat(val('fin-det-valor')) || 0;
+    const data = val('fin-det-data') || '';
+    if (valor > 0 && !data) { toast('Informe a data do recebimento', 'warn'); return false; }
+    const pt = fin.pagamento.partes(val('fin-det-forma') || '');
+    const novo = Object.assign({}, x, {
+      valor_recebido: valor ? String(valor) : '', valor_pago: valor ? String(valor) : '',
+      data_recebimento: data, data_pagamento: data,
+      glosa: val('fin-det-glosa') || x.glosa || '',
+      conta_recebeu: String(val('fin-det-conta') || '').trim(),
+      conferido: !!(document.getElementById('fin-det-conf') || {}).checked
+    });
+    if (pt.tipo) { novo.tipo_pagamento = pt.tipo; if (pt.tipo === 'Particular' || !pt.tipo) novo.forma_pagamento = pt.forma; }
+    if (x.status !== 'cortesia') novo.status = financeiro._sugerirStatus(novo);
+    novo.pago = financeiro.ehQuitado(novo.status);
+    const salvo = store.save('financeiro', novo);
+    try { store.notificarNuvem(salvo, 'Recebimento'); } catch (e) {}
+    toast('✅ Recebimento registrado — ' + ((financeiro.STATUS_LABELS || {})[novo.status] || novo.status), 'success');
+    try { financeiro.render(); } catch (e) {}
+    return true;
   },
   editar(id) {
     /* Painel de ação: moldura própria, ✕ no cabeçalho e exclusividade — não é
@@ -51714,6 +51799,12 @@ const financeiro = {
         }
         try { financeiro._pintarPago(document.getElementById(financeiro.formId), item.status); } catch (e) {}
         try { fin.pagamento.mostrar(document.getElementById(financeiro.formId)); } catch (e) {}
+        /* lançamento antigo com o valor/data só nos campos que saíram da tela */
+        {
+          const q = n => document.querySelector(`#${financeiro.formId} [name="${n}"]`);
+          if (q('valor_recebido') && !q('valor_recebido').value && item.valor_pago) q('valor_recebido').value = item.valor_pago;
+          if (q('data_recebimento') && !q('data_recebimento').value && item.data_pagamento) q('data_recebimento').value = item.data_pagamento;
+        }
         /* lançamentos antigos guardavam só a hora da faixa (hora_proc) */
         if (!item.hora_inicio && item.hora_proc) {
           const hi = document.querySelector(`#${financeiro.formId} [name="hora_inicio"]`);
@@ -51840,6 +51931,11 @@ const financeiro = {
     /* "pago" é derivado do status — um fato, um lugar. O campo continua no
        registro porque meia dúzia de telas e relatórios o leem. */
     data.pago = financeiro.ehQuitado(data.status);
+    /* um valor e uma data na tela; os campos antigos seguem iguais a eles */
+    if (data.valor_recebido !== '' && data.valor_recebido != null) data.valor_pago = data.valor_recebido;
+    else if (data.valor_pago !== '' && data.valor_pago != null) data.valor_recebido = data.valor_pago;
+    if (data.data_recebimento) data.data_pagamento = data.data_recebimento;
+    else if (data.data_pagamento) data.data_recebimento = data.data_pagamento;
     delete data.pago_rotulo;
     delete data.duracao_rotulo;
     delete data.pagamento_unico;
@@ -52814,6 +52910,7 @@ const financeiro = {
     const fDe = getVal('fin-f-de');
     const fAte = getVal('fin-f-ate');
     const fHosp = getVal('fin-f-hospital').toLowerCase();
+    const fPac = getVal('fin-f-paciente').trim();
     const fCir = getVal('fin-f-cirurgiao').toLowerCase();
     const planosSel = financeiro.planos._selecao;   /* null = todos */
     const fProc = getVal('fin-f-procedimento').toLowerCase();
@@ -52833,6 +52930,7 @@ const financeiro = {
       if (fPago === 'sim' && !x.pago) return false;
       if (fPago === 'nao' && x.pago) return false;
       if (fForma && !fin.pagamento.casa(x, fForma)) return false;
+      if (fPac && !utils.contem(x.paciente, fPac)) return false;
       if (fHosp && !utils.contem(x.hospital, fHosp)) return false;
       if (fCir && !utils.contem(x.cirurgiao, fCir)) return false;
       /* Nenhum plano marcado = nenhum registro passa. É o que o usuário
@@ -53308,7 +53406,7 @@ const financeiro = {
   },
 
   limparFiltros() {
-    ['fin-f-status', 'fin-f-pago', 'fin-f-de', 'fin-f-ate', 'fin-f-hospital',
+    ['fin-f-status', 'fin-f-pago', 'fin-f-de', 'fin-f-ate', 'fin-f-paciente', 'fin-f-hospital',
      'fin-f-cirurgiao', 'fin-f-procedimento', 'fin-f-forma'].forEach(id => {
       const el = document.getElementById(id); if (el) el.value = '';
     });
@@ -56371,11 +56469,43 @@ const agenda = {
         document.getElementById('agenda-form-titulo').textContent = 'Editar compromisso';
       }
     } else {
+      const bd = document.getElementById('ag-desmarcar-btn'); if (bd) bd.style.display = 'none';
       document.querySelector(`#${agenda.formId} [name="data"]`).value = dataPre || utils.hojeISO();
       document.querySelector(`#${agenda.formId} [name="status"]`).value = 'agendado';
       document.getElementById('agenda-form-titulo').textContent = 'Novo compromisso';
     }
     agenda._mostrarModalidade();
+    { const bd = document.getElementById('ag-desmarcar-btn'); const it = id && store.getById('agenda', id);
+      if (bd) bd.style.display = it && !/cancel/i.test(String(it.status || '')) ? '' : 'none'; }
+  },
+  /* DESMARCAR. O compromisso não some: fica "Cancelado", com quem e quando no
+     histórico, e entra no relatório ❌ Cancelados. O horário volta a ficar livre
+     (também no portal do paciente: o pedido vindo do link vira cancelado pela
+     clínica). */
+  async desmarcar() {
+    const f = document.getElementById(agenda.formId);
+    const id = f && (f.querySelector('[name="id"]') || {}).value;
+    const it = id && store.getById('agenda', id);
+    if (!it) return false;
+    const motivo = window.prompt('Desmarcar o compromisso de ' + (it.paciente || '') + ' em ' + utils.formatarData(it.data) + ' às ' + (it.hora || '') +
+      '?\n\nMotivo (opcional):', '');
+    if (motivo === null) return false;
+    let quem = ''; try { quem = (auth.usuarioAtual() || {}).usuario || ''; } catch (e) {}
+    const nota = '❌ Desmarcado pela clínica em ' + utils.formatarData(utils.hojeISO()) + (quem ? ' por ' + quem : '') + (motivo.trim() ? ': ' + motivo.trim() : '');
+    const novo = Object.assign({}, it, { status: 'cancelado', observacoes: [it.observacoes, nota].filter(Boolean).join('\n') });
+    if (novo._portal) novo._portal = Object.assign({}, novo._portal, { status: 'cancelado_clinica' });
+    delete novo._portalAlerta;
+    const salvo = store.save('agenda', novo);
+    try { store.notificarNuvem(salvo, 'Compromisso desmarcado'); } catch (e) {}
+    if (it._portal && it._portal.id && window.nuvemReq) {
+      try { await nuvemReq.rpc('app_portal_pedido_decidir', { p_id: it._portal.id, p_status: 'cancelado_clinica', p_agenda_ref: it._id }); }
+      catch (e) { toast('Desmarcado aqui, mas o portal não confirmou: ' + e.message + ' — tente de novo mais tarde.', 'warn'); }
+    }
+    toast('❌ Compromisso desmarcado — o horário ficou livre', 'success');
+    agenda.cancelar();
+    try { agenda.render(); } catch (e) {}
+    try { if (window.portalPaciente) portalPaciente.pintarAlertas(); } catch (e) {}
+    return true;
   },
   /* Consulta: pré-anestésica, geral ou dor — decide o que o Atender abre */
   _mostrarModalidade() {

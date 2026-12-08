@@ -33,6 +33,17 @@ supabase functions deploy portal --no-verify-jwt
 
 O `--no-verify-jwt` é necessário porque o paciente não tem login. Mesmo assim, as rotas da equipe conferem o login dentro da função.
 
+## 2b. Migração 0040 e nova versão da função (pacote de 08/12)
+
+1. No **SQL Editor**, rode `database/migrations/0040_portal_identidade_e_migracao_ultima_edicao.sql`. Ela faz três coisas:
+   - dá às funções portal e whatsapp o acesso às suas tabelas (é o mesmo SQL que você já rodou à mão; repetir não muda nada);
+   - acrescenta o logo da clínica ao portal;
+   - cria o "vale a última edição" da migração do legado.
+2. Em **Edge Functions → portal → Code**, troque o `index.ts` pelo arquivo novo e clique em **Deploy**. Essa versão:
+   - corrige o fuso das consultas já marcadas;
+   - respeita os horários bloqueados na 📅 Agenda online;
+   - mostra o nome e o logo da clínica.
+
 ## 3. Horários (Agenda)
 
 Abra **Agenda** e clique em **🗓️ Agendamento online**. Ali você define:
@@ -67,6 +78,9 @@ O mesmo QR sai no fim da avaliação pré-anestésica impressa.
   - lista de espera, com destaque para quem tem cirurgia na próxima semana;
   - pendências de convênio.
 - **Na Agenda:** o pedido aparece como "agendado pelo paciente" e o horário some para os próximos.
+- **📅 Agenda online** (na Agenda e no Paciente conectado): mostra os próximos 14 dias com cada horário marcado como 🟢 livre, 🟡 aguardando aprovação, 🔵 marcado pelo portal, ⚪ ocupado na Agenda ou 🚫 bloqueado.
+  - Toque num horário livre para bloquear só ele; toque de novo para liberar.
+  - Toque no dia para bloquear o dia inteiro.
 - **Bolas na frente do nome do paciente na Agenda:**
   - 🟠 remarca com frequência (2 ou mais remarcações);
   - 🔴 faltou 1 vez;

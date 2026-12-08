@@ -94,7 +94,14 @@ window.ajustesSalvar = (() => {
 /* ---------------------------------------------------------------- 2 ---- */
 window.barraEnxuta = (() => {
   const MODS = ['pre', 'consulta', 'anestesia', 'recuperacao', 'termo'];
-  const ROT = { pre: 'avaliação pré-anestésica', consulta: 'consulta', anestesia: 'ficha de anestesia', recuperacao: 'SRPA', termo: 'termo (TCLE)' };
+  const ROT = { pre: 'avaliação pré-anestésica', consulta: 'consulta', anestesia: 'ficha de anestesia', recuperacao: 'SRPA', termo: 'termo (TCLE)', financeiro: 'financeiro' };
+  /* FINANCEIRO ENXUTO (pedido de 08/12): à vista só o que se usa todo dia —
+     Novo · Sem lançamento · Conciliação · Relatórios · Fechar caixa · ☰.
+     Importar, Unimed, Juntar, extrato, valores pagos, relatório, busca,
+     impressão e exportação moram no ☰. */
+  const FIN = [['novo', /^\s*financeiro\.novoRegistro\s*(\(|$)/], ['semlanc', /^\s*financeiro\.semLancamentoAbrir\s*(\(|$)/],
+    ['conc', /^\s*financeiro\.conciliar\s*(\(|$)/], ['rel', /^\s*financeiro\.relatorios\s*(\(|$)/], ['caixa', /^\s*financeiro\.caixa\.abrir\s*(\(|$)/]];
+  const EXTRAS = ['financeiro'];
   const acaoDe = b => String((b && (b.getAttribute('data-soft-name-click') || b.getAttribute('onclick'))) || '');
   const ESSENCIAIS = ['novo', 'salvar', 'finalizar', 'limpar'];
   function papel(b, mod) {
@@ -102,11 +109,12 @@ window.barraEnxuta = (() => {
     if (/^btn-expandir-/.test(b.id || '')) return 'expandir';
     if (b.dataset && b.dataset.beProprio) return b.dataset.beProprio;
     const a = acaoDe(b);
+    if (mod === 'financeiro') { const f = FIN.find(x => x[1].test(a)); return f ? f[0] : null; }
     const m = new RegExp('^\\s*' + mod + '\\.(novo|nova|salvar|finalizar|limpar)\\s*(\\(|$)').exec(a);
     if (m) return m[1] === 'nova' ? 'novo' : m[1];
     return null;
   }
-  function ativo(mod) { return MODS.indexOf(mod) >= 0; }
+  function ativo(mod) { return MODS.indexOf(mod) >= 0 || EXTRAS.indexOf(mod) >= 0; }
   const _obs = {};
   function arrumar(mod) {
     const modulo = document.getElementById('module-' + mod);
@@ -126,7 +134,8 @@ window.barraEnxuta = (() => {
       oculto.className = 'be-mais'; oculto.hidden = true;
       bar.appendChild(oculto);
     }
-    if (!bar.querySelector(':scope > [data-be-proprio="imprimir"]')) {
+    const fin = mod === 'financeiro';
+    if (!fin && !bar.querySelector(':scope > [data-be-proprio="imprimir"]')) {
       const imp = document.createElement('button');
       imp.type = 'button'; imp.className = 'btn';
       imp.dataset.beProprio = 'imprimir';
@@ -141,7 +150,7 @@ window.barraEnxuta = (() => {
       mb.type = 'button'; mb.className = 'btn be-menu-btn';
       mb.dataset.beProprio = 'menu';
       mb.innerHTML = '☰';
-      mb.title = 'Mais opções: carregar, buscar, exportar, apagar…';
+      mb.title = fin ? 'Mais opções: importar, Unimed, juntar, extrato, relatório, buscar, imprimir, exportar…' : 'Mais opções: carregar, buscar, exportar, apagar…';
       mb.setAttribute('aria-label', 'Mais opções');
       mb.addEventListener('click', ev => { ev.preventDefault(); abrirMenu(mod); });
       bar.appendChild(mb);
@@ -157,7 +166,7 @@ window.barraEnxuta = (() => {
     });
     /* ordem pedida: Novo · Salvar · Finalizar · Limpar · Imprimir · Recolher/Expandir · ☰
        — só mexe se estiver fora de ordem */
-    const ordem = ['novo', 'salvar', 'finalizar', 'limpar', 'imprimir', 'expandir', 'menu'];
+    const ordem = fin ? ['novo', 'semlanc', 'conc', 'rel', 'caixa', 'expandir', 'menu'] : ['novo', 'salvar', 'finalizar', 'limpar', 'imprimir', 'expandir', 'menu'];
     const desejado = ordem.map(p => Array.from(bar.children).find(x => x !== oculto && papel(x, mod) === p)).filter(Boolean).concat([oculto]);
     const atual = Array.from(bar.children);
     if (desejado.length !== atual.length || desejado.some((el, i) => atual[i] !== el)) {
@@ -193,9 +202,10 @@ window.barraEnxuta = (() => {
     const corpo = '<div class="be-menu-lista">' +
       itens.map((b, i) => '<button type="button" class="btn be-menu-item" data-be-i="' + i + '" title="' + utils.escapeAttr(b.title || '') + '">' +
         b.innerHTML + '</button>').join('') +
-      '<button type="button" class="btn be-menu-item" data-be-acao="carregar"><span class="icon">📂</span> Carregar / Buscar</button>' +
-      (document.querySelector('#form-' + mod + ' .form-toolbar') ? '<button type="button" class="btn be-menu-item" data-be-acao="reaproveitar"><span class="icon">♻️</span> Mostrar / ocultar "Reaproveitar"</button>' : '') +
-      '<button type="button" class="btn btn-danger be-menu-item" data-be-acao="apagar"><span class="icon">🗑️</span> Apagar documento</button>' +
+      (mod === 'financeiro' ? '' :
+        '<button type="button" class="btn be-menu-item" data-be-acao="carregar"><span class="icon">📂</span> Carregar / Buscar</button>' +
+        (document.querySelector('#form-' + mod + ' .form-toolbar') ? '<button type="button" class="btn be-menu-item" data-be-acao="reaproveitar"><span class="icon">♻️</span> Mostrar / ocultar "Reaproveitar"</button>' : '') +
+        '<button type="button" class="btn btn-danger be-menu-item" data-be-acao="apagar"><span class="icon">🗑️</span> Apagar documento</button>') +
       '</div>';
     modal.open('☰ Mais opções — ' + e(ROT[mod] || mod), corpo, '<button type="button" class="btn" data-be-acao="fechar">Fechar</button>');
     const raiz = document.getElementById('modal') || document;
@@ -254,7 +264,7 @@ window.barraEnxuta = (() => {
     return true;
   }
   function instalar() {
-    MODS.forEach(mod => {
+    MODS.concat(EXTRAS).forEach(mod => {
       const bar = document.querySelector('#module-' + mod + ' .action-bar');
       if (!bar || bar._beLigado) return;
       bar._beLigado = true;

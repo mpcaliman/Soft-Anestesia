@@ -4,7 +4,7 @@
 // pessoa (com bloqueio por tentativas), a assinatura exige ter visto o mesmo
 // PDF, e as rotas da equipe exigem login e clínica.
 import assert from 'node:assert/strict';
-import { createPortalHandler, cpfValido, gerarHorarios, validarPaciente, tipoDoArquivo } from '../supabase/functions/portal/handler.mjs';
+import { createPortalHandler, cpfValido, gerarHorarios, validarPaciente, tipoDoArquivo, ocupacaoDaAgenda } from '../supabase/functions/portal/handler.mjs';
 
 const ORG = '10000000-0000-4000-8000-000000000001', OUTRA = '20000000-0000-4000-8000-000000000002';
 const CPF = '52998224725', CPF2 = '11144477735', RESP = '39053344705';
@@ -214,6 +214,30 @@ assert.equal(tipoDoArquivo(PDF), 'application/pdf'); assert.equal(tipoDoArquivo(
   assert.equal(t.pedidos.length, 0);
   assert.equal((await call(h, 'liberar', { cpf: CPF2, nascimento: '1990-01-01' })).status, 200, 'quem não está bloqueado segue');
   ok('bloqueio da clínica: recado para a secretaria, sem horários e sem agendar');
+}
+{ /* compromisso da Agenda ocupa a hora da PAREDE (o app grava scheduled_at sem fuso) */
+  const o = ocupacaoDaAgenda({ scheduled_at: '2026-12-10T08:00:00+00:00', status: 'agendado', data: { data: '2026-12-10', hora: '08:00', duracao: 30 } });
+  assert.equal(Date.parse(o.inicio), Date.parse('2026-12-10T08:00:00-03:00'));
+  const so = ocupacaoDaAgenda({ scheduled_at: '2026-12-10T09:30:00+00:00', status: 'confirmado', data: {} });
+  assert.equal(Date.parse(so.inicio), Date.parse('2026-12-10T09:30:00-03:00'), 'sem data/hora: relê scheduled_at como hora da parede');
+  assert.equal(ocupacaoDaAgenda({ scheduled_at: '2026-12-10T08:00:00+00:00', status: 'cancelado', data: {} }), null);
+  const dias = gerarHorarios(cfgBase(), [o], AGORA, 'pre');
+  assert.ok(!dias.find(d => d.data === '2026-12-10').horarios.some(h => h.hora === '08:00'), 'consulta já marcada às 08:00 some do portal');
+  ok('consultas já marcadas na Agenda tiram o horário do portal (fuso certo)');
+}
+{ /* nome e logo da clínica aparecem mesmo pausado; logo inválido não passa */
+  const LOGO = 'data:image/png;base64,iVBORw0KGgo=';
+  let r = await call(montar({ cfg: Object.assign(cfgBase(), { ativo: false, logo: LOGO }) }).h, 'config', {});
+  assert.equal(r.d.ativo, false); assert.equal(r.d.clinica, 'Clínica Teste'); assert.equal(r.d.logo, LOGO);
+  r = await call(montar({ cfg: Object.assign(cfgBase(), { logo: 'javascript:alert(1)' }) }).h, 'config', {});
+  assert.equal(r.d.ativo, true); assert.equal(r.d.logo, '');
+  ok('portal mostra nome e logo da clínica (também pausado); logo só imagem');
+}
+{ /* horário bloqueado pela equipe (dia + hora) some do portal; o resto do dia segue */
+  const cfg = Object.assign(cfgBase(), { bloqueios: ['2026-12-09', '2026-12-10 08:30'] });
+  const d10 = gerarHorarios(cfg, [], AGORA, 'pre').find(d => d.data === '2026-12-10').horarios.map(h => h.hora);
+  assert.ok(!d10.includes('08:30') && d10.includes('08:00') && d10.includes('09:00'));
+  ok('bloqueio de um horário só (Agenda online) tira só ele do portal');
 }
 assert.ok(validarPaciente(paciente(), AGORA).celular === '73999990000');
 console.log('\n' + n + ' verificações da função do portal passaram.');

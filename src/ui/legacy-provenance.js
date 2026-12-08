@@ -35,7 +35,7 @@
     a.organization === b.organization && a.scope === b.scope;
 
   function createWorkflow(deps) {
-    let revision = 0, busy = false, preview = null, binding = null;
+    let revision = 0, busy = false, preview = null, binding = null, linhas = null;
     const reset = () => { revision++; preview = null; binding = null; };
     const current = operation => {
       if (revision !== operation.revision || !deps.isCurrent(operation.auth)) {
@@ -74,7 +74,7 @@
     async function selected(ids, picked, statuses, requireOrganization, rpc) {
       const keys = [...new Set((Array.isArray(ids) ? ids : []).map(id => uuid(id, 'linha do inventário')))];
       if (!keys.length || keys.length > 250) fail('Selecione entre 1 e 250 linhas visíveis do inventário.');
-      const visible = deps.rows();
+      const visible = linhas || deps.rows();
       keys.forEach(id => {
         const row = visible.find(item => item.registry_id === id);
         if (!row || row.source_user_id !== picked.sourceUser) fail('Todas as linhas precisam pertencer à conta de origem conferida e estar visíveis.');
@@ -183,6 +183,88 @@
           return counts;
         });
       },
+      /* destino divergente: vale a última edição (servidor decide e audita) */
+      async resolverRecentes(value, ids) {
+        return run(async (operation, rpc) => {
+          const keys = await selected(ids, approved(value, operation), ['target_conflict'], true, rpc);
+          const result = await rpc('prog_legacy_resolver_recentes', { p_registry_ids: keys });
+          return { sobrescritos: counter(result, 'sobrescritos'), mantidos: counter(result, 'mantidos'), ignorados: counter(result, 'ignorados') };
+        });
+      },
+      /* MIGRAR TUDO EM UM CLIQUE. Faz, para a conta e a clínica escolhidas, o
+         que antes eram cinco botões e três campos: confere o lote, registra a
+         declaração do proprietário (o clique é a declaração), classifica,
+         copia, resolve divergências pela última edição e valida — em lotes de
+         25, para nenhuma chamada passar do tempo do servidor. Cada etapa
+         continua auditada pelo servidor, linha a linha. */
+      async migrarTudo(value, opts) {
+        opts = opts || {};
+        const avisar = typeof opts.progresso === 'function' ? opts.progresso : () => {};
+        const src = uuid(value.sourceUser, 'conta de origem');
+        const org = uuid(value.organization, 'clínica confirmada');
+        const LOTE = 25;
+        const total = { classificados: 0, copiados: 0, sobrescritos: 0, mantidos: 0, validados: 0, bloqueados: 0, falhas: 0, lotes: 0 };
+        const listar = async () => {
+          const todas = [];
+          for (let off = 0; off < 20000; off += 100) {
+            const r = await deps.rpc('prog_list_legacy_documents', { p_source_user: src, p_source_module: null, p_status: null, p_limit: 100, p_offset: off });
+            const arr = Array.isArray(r) ? r : (r ? [r] : []);
+            todas.push(...arr);
+            if (arr.length < 100) break;
+          }
+          return todas;
+        };
+        const emLotes = async (ids, rotulo, fn) => {
+          for (let i = 0; i < ids.length; i += LOTE) {
+            avisar(rotulo + ' ' + Math.min(i + LOTE, ids.length) + ' de ' + ids.length + '…');
+            await fn(ids.slice(i, i + LOTE));
+            total.lotes++;
+          }
+        };
+        try {
+          for (const scope of ['unstamped_only', 'matching_stamp_only']) {
+            const sel = { sourceUser: src, organization: org, scope };
+            const doEscopo = r => {
+              const m = String(r.source_module || '');
+              return scope === 'matching_stamp_only' ? (m.includes('@') && m.split('@')[1].toLowerCase() === org) : !m.includes('@');
+            };
+            avisar('Conferindo o acervo ' + (scope === 'unstamped_only' ? 'sem carimbo' : 'com o carimbo desta clínica') + '…');
+            const pv = await this.preview(sel);
+            if (!pv || pv.count < 1) continue;
+            await this.bind(sel, {
+              statement: 'Declaração do proprietário: o acervo desta conta pertence a esta clínica (migração em um clique).',
+              reference: 'Migração em um clique ' + new Date().toISOString().slice(0, 16), reviewed: true
+            });
+            const ids = (rows, estados) => rows.filter(r => doEscopo(r) && r.target_table && estados.includes(r.status) &&
+              (!r.organization_id || r.organization_id === org)).map(r => r.registry_id);
+            linhas = await listar();
+            await emLotes(ids(linhas, ['quarantined']), 'Classificando', async lote => {
+              const r = await this.classify(sel, lote, 'Migração em um clique: acervo declarado desta clínica');
+              total.classificados += Number(r.classified) || 0;
+            });
+            linhas = await listar();
+            await emLotes(ids(linhas, ['classified', 'target_conflict']), 'Copiando', async lote => {
+              const r = await this.copy(sel, lote);
+              total.copiados += r.copied; total.falhas += r.failed;
+            });
+            linhas = await listar();
+            await emLotes(linhas.filter(r => doEscopo(r) && r.status === 'target_conflict' && r.last_error_code === 'target_hash_conflict' &&
+              r.organization_id === org).map(r => r.registry_id), 'Comparando com a nuvem (vale a última edição)', async lote => {
+              const r = await this.resolverRecentes(sel, lote);
+              total.sobrescritos += r.sobrescritos; total.mantidos += r.mantidos;
+            });
+            linhas = await listar();
+            await emLotes(ids(linhas, ['copied']), 'Validando', async lote => {
+              const r = await this.validate(sel, lote);
+              total.validados += r.validated; total.bloqueados += r.blocked;
+            });
+          }
+          const fim = await listar();
+          total.porEstado = fim.reduce((m, r) => { m[r.status] = (m[r.status] || 0) + 1; return m; }, {});
+          total.linhas = fim.length;
+          return total;
+        } finally { linhas = null; }
+      },
       async validate(value, ids) {
         return run(async (operation, rpc) => {
           const keys = await selected(ids, approved(value, operation), ['copied', 'validated'], true, rpc);
@@ -198,7 +280,8 @@
   let mounted = null, observingContext = false;
   function mount(deps) {
     const doc = deps.document || root.document;
-    const host = doc.getElementById('prog-legado-proveniencia');
+    const raizHost = doc.getElementById('prog-legado-proveniencia');
+    let host = raizHost;
     if (!host) return;
     if (mounted) mounted.workflow.reset();
     const admin = deps.programador;
@@ -228,6 +311,19 @@
       const wrap = node('label'); wrap.className = 'field'; wrap.appendChild(node('span', label)); wrap.appendChild(input); host.appendChild(wrap); return input;
     };
     host.replaceChildren();
+    /* ▶ UM BOTÃO: conta + clínica escolhidas acima, e o resto é automático */
+    const umClique = node('div'); umClique.className = 'prog-legado-umclique';
+    umClique.appendChild(node('b', '▶ Migrar em um clique'));
+    umClique.appendChild(node('p', 'Escolha acima a conta de origem e a clínica. O Soft confere, declara, classifica, copia e valida tudo dessa conta, em lotes pequenos. Quando o registro já existe na nuvem com conteúdo diferente, vale a última edição; registro finalizado na nuvem nunca é alterado.'));
+    const botaoUm = node('button', '▶ Migrar tudo desta conta para a clínica'); botaoUm.type = 'button'; botaoUm.className = 'btn btn-primary';
+    botaoUm.id = 'prog-legado-um-clique';
+    const progresso = node('p'); progresso.id = 'prog-legado-um-clique-estado'; progresso.setAttribute('aria-live', 'polite');
+    umClique.appendChild(botaoUm); umClique.appendChild(progresso);
+    host.appendChild(umClique);
+    const avancado = doc.createElement('details'); avancado.className = 'prog-legado-avancado';
+    avancado.appendChild(node('summary', '⚙️ Ferramentas avançadas (etapa por etapa)'));
+    host.appendChild(avancado);
+    host = avancado;
     host.appendChild(node('p', 'Primeiro selecione uma conta de origem e a clínica confirmada. A declaração e a referência serão auditadas pelo servidor. Autoria histórica permanece não verificada.'));
     const scope = node('select'); scope.id = 'prog-legado-scope';
     [['', '— escolha o escopo —'], ['unstamped_only', 'Somente registros sem carimbo'], ['matching_stamp_only', 'Somente carimbos desta clínica']].forEach(([value, label]) => {
@@ -316,6 +412,29 @@
       reviewed.checked = false; evidenceChanged();
     }));
     reviewed.addEventListener('change', evidenceChanged);
+    botaoUm.addEventListener('click', async () => {
+      if (workflow.state().busy) return;
+      const v = values();
+      if (!v.sourceUser) { progresso.textContent = 'Escolha a conta de origem.'; return; }
+      if (!v.organization) { progresso.textContent = 'Escolha a clínica confirmada.'; return; }
+      if (!deps.confirm('Migrar todo o acervo da conta escolhida para ' + admin._nomeOrg(v.organization) + '?\n\n' +
+        'Ao confirmar, você declara, como proprietário, que esse acervo pertence a esta clínica.\n' +
+        'Divergência com a nuvem: vale a última edição. Registro finalizado na nuvem não é alterado.')) return;
+      botaoUm.disabled = true; controls.forEach(b => { b.disabled = true; });
+      try {
+        const t = await workflow.migrarTudo(v, { progresso: m => { progresso.textContent = m; } });
+        const pe = t.porEstado || {};
+        const pendentes = (pe.target_conflict || 0) + (pe.source_changed || 0) + (pe.source_missing || 0) + (pe.quarantined || 0) + (pe.classified || 0);
+        progresso.textContent = '✅ Concluído: ' + (pe.validated || 0) + ' validado(s) na nuvem, ' + t.sobrescritos + ' atualizado(s) pela edição mais recente, ' +
+          t.mantidos + ' mantido(s) como estavam na nuvem (mais recentes ou finalizados)' + (pendentes ? ', ' + pendentes + ' pendente(s) para olhar em Ferramentas avançadas' : '') + '.';
+        admin._legacyResultado('Migração em um clique', t);
+      } catch (error) {
+        progresso.textContent = '❌ ' + String((error && error.message) || 'O servidor não confirmou.') + ' Nada foi perdido; clique de novo para continuar de onde parou.';
+      } finally {
+        botaoUm.disabled = false; controls.forEach(b => { b.disabled = false; });
+        try { await admin.carregarResumoLegado(true); await admin.carregarItensLegado(admin._legacyOffset); } catch (e) {}
+      }
+    });
     mounted = { workflow, act, invalidate };
     renderProof();
   }

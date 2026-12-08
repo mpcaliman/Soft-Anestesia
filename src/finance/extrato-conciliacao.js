@@ -768,11 +768,16 @@ const extratoConc = {
       ' · ' + ext.linhas.length + ' linha(s) paga(s) · total R$ ' + F(total) + (ext.arquivo ? ' · ' + E(ext.arquivo) : '') + '</div>';
     corpo += '<div class="field" style="margin-top:10px;max-width:260px"><label>Data do recebimento</label><input type="date" id="extrato-data" value="' +
       E(ext.dataPagamento || utils.hojeISO()) + '"></div>';
-    corpo += cab('✅ Pago e confere', res.confere.length, '#1e7a3c') + (res.confere.length ? tab(res.confere, 'confere', true) : '<p style="font-size:.8rem;color:var(--text-mute)">—</p>');
-    corpo += cab('⚠️ Pago com diferença', res.diferenca.length, '#a35b00') + (res.diferenca.length ? tab(res.diferenca, 'diferenca', true) : '<p style="font-size:.8rem;color:var(--text-mute)">—</p>');
+    /* marcar/desmarcar de uma vez: todos, ou só um grupo */
+    const botoesMarcar = g => '<span style="display:inline-flex;gap:6px;margin-left:8px;vertical-align:middle">' +
+      '<button type="button" class="btn btn-xs" data-ext-marcar="1" data-ext-grupo="' + g + '">☑ Marcar todos</button>' +
+      '<button type="button" class="btn btn-xs" data-ext-marcar="0" data-ext-grupo="' + g + '">☐ Desmarcar todos</button></span>';
+    corpo += '<div style="margin:8px 0 2px;font-size:.82rem">Seleção:' + botoesMarcar('todos') + '</div>';
+    corpo += cab('✅ Pago e confere', res.confere.length, '#1e7a3c') + (res.confere.length ? botoesMarcar('confere') + tab(res.confere, 'confere', true) : '<p style="font-size:.8rem;color:var(--text-mute)">—</p>');
+    corpo += cab('⚠️ Pago com diferença', res.diferenca.length, '#a35b00') + (res.diferenca.length ? botoesMarcar('diferenca') + tab(res.diferenca, 'diferenca', true) : '<p style="font-size:.8rem;color:var(--text-mute)">—</p>');
     corpo += cab('❓ No extrato, mas não lançado no Soft', res.semLancamento.length, '#1c64a9') + (res.semLancamento.length
       ? '<p style="font-size:.78rem;color:var(--text-soft);margin:2px 0 6px">Marcadas viram lançamentos <b>recebidos</b>. Linhas do <b>mesmo paciente, dia e hospital</b> entram num lançamento só, com todos os códigos. ' +
-        'Depois de aplicar, abre uma tabela para completar de uma vez o que o extrato não traz (anestesista, cirurgião, hospital).</p>' +
+        'Depois de aplicar, abre uma tabela para completar de uma vez o que o extrato não traz (anestesista, cirurgião, hospital).</p>' + botoesMarcar('lancar') +
         '<table class="fase4-tab" style="width:100%;font-size:.8rem"><thead><tr><th>Lançar</th><th>Paciente</th><th>Data</th><th>Código</th><th>Pago</th></tr></thead><tbody>' +
         res.semLancamento.map((s, i) => '<tr><td><input type="checkbox" class="extrato-lancar" data-i="' + i + '"></td><td>' + E(s.linha.paciente) +
           (glosaDe(s.linha).length ? '<br><small style="color:#a33">glosa: ' + E(glosaDe(s.linha).map(g => g.motivo).join('; ')) + '</small>' +
@@ -792,6 +797,24 @@ const extratoConc = {
       '<button class="btn" onclick="modal.close()">Cancelar</button>' +
       '<button class="btn" onclick="extratoConc.abrirValores()">📈 Valores pagos</button>' +
       '<button class="btn btn-primary" onclick="extratoConc.aplicar()">✅ Aplicar</button>');
+    /* revisão do extrato é trabalho: clique fora pergunta antes de fechar */
+    try { modal.confirmarAoFechar(); } catch (e) {}
+    const raiz = document.getElementById('modal-body') || document.getElementById('modal');
+    if (raiz && !raiz._extMarcar) {
+      raiz._extMarcar = true;
+      raiz.addEventListener('click', ev => {
+        const b = ev.target.closest('[data-ext-marcar]'); if (!b) return;
+        ev.preventDefault();
+        extratoConc.marcar(b.dataset.extGrupo, b.dataset.extMarcar === '1');
+      });
+    }
+  },
+  /* grupo: confere | diferenca | lancar | todos */
+  marcar(grupo, valor) {
+    const sel = grupo === 'lancar' ? '.extrato-lancar' : grupo === 'todos' ? '.extrato-aplicar, .extrato-lancar' : '.extrato-aplicar[data-g="' + grupo + '"]';
+    let n = 0;
+    document.querySelectorAll(sel).forEach(c => { if (!c.disabled) { c.checked = !!valor; n++; } });
+    return n;
   },
   aplicar() {
     const ext = extratoConc._ext, res = extratoConc._res;

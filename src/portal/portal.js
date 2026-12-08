@@ -81,6 +81,14 @@
     if (!OK_LINK) { tela(card('Link inválido', msg('pt-erro', 'Este link está incompleto. Peça à clínica um novo link.'))); return; }
     try { estado.cfg = await chamar('config'); } catch (e) { tela(card('Portal do paciente', msg('pt-erro', e.message), botao('Tentar de novo', iniciar))); return; }
     if (estado.cfg.clinica) { document.getElementById('pt-clinica').textContent = estado.cfg.clinica; document.title = estado.cfg.clinica; }
+    if (estado.cfg.logo && /^data:image\/(png|jpeg|webp);base64,/.test(estado.cfg.logo)) {
+      const topo = document.getElementById('pt-clinica');
+      if (topo && topo.parentNode && !document.getElementById('pt-logo')) {
+        const img = el('img', { id: 'pt-logo', class: 'pt-logo', alt: '' });
+        img.src = estado.cfg.logo;
+        topo.parentNode.insertBefore(img, topo);
+      }
+    }
     inicio();
   }
   function inicio() {

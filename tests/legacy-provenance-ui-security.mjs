@@ -231,4 +231,44 @@ function fixture() {
   changeContext({ userId: B, generation: 2 }, { userId: A, generation: 1 });
   assert.equal(fields.get('prog-legado-proveniencia').children.length, 0, 'administrative evidence leaves DOM on account change');
 }
+{
+  /* Migrar em um clique: tudo da conta, em lotes de 25, só o escopo/clínica certos,
+     divergência resolvida pela última edição pelo servidor */
+  const f = fixture();
+  f.rows.length = 0;
+  const id = n => 'f3300000-0000-4000-8000-' + String(100000000000 + n);
+  for (let i = 0; i < 60; i++) f.rows.push({ registry_id: id(i), source_user_id: OWNER, source_module: 'pre', source_hash: HASH, organization_id: null,
+    target_table: 'preanesthetic_assessments', status: 'quarantined' });
+  for (let i = 60; i < 63; i++) f.rows.push({ registry_id: id(i), source_user_id: OWNER, source_module: 'pre@' + OTHER, source_hash: HASH, organization_id: null,
+    target_table: 'preanesthetic_assessments', status: 'quarantined' });
+  const porId = Object.fromEntries(f.rows.map(r => [r.registry_id, r]));
+  const lotes = {};
+  const conta = (nome, ids) => { lotes[nome] = (lotes[nome] || []).concat([ids.length]); };
+  f.responses.set('prog_legacy_provenance_preview', args => ({ source_count: args.p_scope === 'unstamped_only' ? 60 : 0, source_manifest_hash: HASH, source_scope: args.p_scope }));
+  f.responses.set('prog_list_legacy_documents', args => f.rows.slice(args.p_offset, args.p_offset + args.p_limit).map(clone));
+  f.responses.set('prog_classify_legacy_documents', args => { conta('classify', args.p_registry_ids);
+    args.p_registry_ids.forEach(k => { porId[k].status = 'classified'; porId[k].organization_id = args.p_org; }); return { classified: args.p_registry_ids.length }; });
+  f.responses.set('prog_copy_legacy_documents', args => { conta('copy', args.p_registry_ids);
+    args.p_registry_ids.forEach((k, i) => { const r = porId[k]; if (Number(k.slice(-2)) % 10 === 0) { r.status = 'target_conflict'; r.last_error_code = 'target_hash_conflict'; } else r.status = 'copied'; });
+    const b = args.p_registry_ids.filter(k => porId[k].status === 'target_conflict').length;
+    return { copied: args.p_registry_ids.length - b, blocked: b, failed: 0 }; });
+  f.responses.set('prog_legacy_resolver_recentes', args => { conta('resolver', args.p_registry_ids);
+    let s = 0, m = 0; args.p_registry_ids.forEach(k => { const r = porId[k]; if (Number(k.slice(-2)) % 20 === 0) { r.status = 'copied'; r.last_error_code = null; s++; } else { r.last_error_code = 'kept_target_newer'; m++; } });
+    return { sobrescritos: s, mantidos: m, ignorados: 0 }; });
+  f.responses.set('prog_validate_legacy_documents', args => { conta('validate', args.p_registry_ids);
+    args.p_registry_ids.forEach(k => { porId[k].status = 'validated'; }); return { validated: args.p_registry_ids.length, blocked: 0 }; });
+  const passos = [];
+  const t = await f.workflow.migrarTudo({ sourceUser: OWNER, organization: ORG }, { progresso: m => passos.push(m) });
+  assert.deepEqual(lotes.classify, [25, 25, 10], 'classifica em lotes de 25');
+  assert.ok(lotes.copy.every(n => n <= 25) && lotes.validate.every(n => n <= 25), 'copia e valida em lotes de 25');
+  assert.equal(t.classificados, 60);
+  assert.equal(lotes.resolver.reduce((a, b) => a + b, 0), 6, 'só as divergências vão para a última edição');
+  assert.equal(t.sobrescritos + t.mantidos, 6);
+  assert.equal(t.porEstado.validated, 57, 'copiados + atualizados pela edição mais recente terminam validados');
+  assert.ok(f.rows.slice(60).every(r => r.status === 'quarantined'), 'carimbo de outra clínica não é tocado');
+  const bind = f.calls.filter(c => c.name === 'prog_bind_legacy_provenance');
+  assert.equal(bind.length, 1, 'declaração registrada uma vez, só no escopo com acervo');
+  assert.match(bind[0].args.p_owner_statement, /Declaração do proprietário/);
+  assert.ok(passos.some(p => /Classificando/.test(p)) && passos.some(p => /última edição/.test(p)));
+}
 console.log('✓ Legacy provenance UI: exact owner/clinic/scope, authenticated server permission, immutable evidence, explicit mapping, partial results and stale-context protection');

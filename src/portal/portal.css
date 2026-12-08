@@ -43,3 +43,4 @@ html, body { margin: 0; padding: 0; background: var(--fundo); color: var(--texto
 .pt-voltar { background: none; border: 0; color: var(--cor); font: inherit; font-weight: 600; padding: 0 0 12px; cursor: pointer; }
 
 .pt-destaque { background: #fff7e6; border: 1px solid #f0c890; border-radius: 10px; padding: 10px 12px; font-weight: 600; }
+.pt-logo { display: block; max-height: 64px; max-width: 220px; margin: 0 auto 6px; background: #fff; border-radius: 8px; padding: 4px 8px; }
