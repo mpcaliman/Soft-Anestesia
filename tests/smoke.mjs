@@ -27946,6 +27946,22 @@ await test('Agenda online: grade com livre, aguardando, marcado pelo portal, ocu
     out.estados = est('08:00') === 'agenda' && est('08:30') === 'aguardando' && est('09:00') === 'portal' && est('09:30') === 'bloqueado';
     out.diaBloqueado = !!g.dias.find(x => x.data === data2 && x.bloqueado && x.slots.every(s => s.estado === 'bloqueado'));
     out.resumo = g.resumo.aguardando >= 1 && g.resumo.portal >= 1 && g.resumo.agenda >= 1 && g.resumo.bloqueados >= 5;
+    /* horário bloqueado COM paciente: o toque abre opções e dá para liberar */
+    store.save('agenda', { data, hora: '09:30', paciente: 'Bloqueado Com Paciente', status: 'agendado' });
+    const cfgAtual = portalPaciente.cfg(); cfgAtual.editores = [''];
+    const rpcO = nuvemReq.rpc; let salvo = null; nuvemReq.rpc = async (n, b) => { salvo = b && b.p_cfg; return true; };
+    portalPaciente.acaoHorario(data, '09:30', '', 'bloqueado');
+    out.opcaoLiberar = !!document.querySelector('[data-on-op="liberar"]') && !document.querySelector('[data-on-op="bloquear"]');
+    document.querySelector('[data-on-op="liberar"]').click();
+    await new Promise(res => setTimeout(res, 150));
+    out.liberou = !!salvo && salvo.bloqueios.indexOf(data + ' 09:30') < 0 && salvo.bloqueios.indexOf(data2) >= 0;
+    out.listaBloqueios = /Bloqueios ativos/.test(document.getElementById('modal-body').textContent);
+    /* um toque num horário livre só abre as opções — não bloqueia sozinho */
+    salvo = null;
+    portalPaciente.acaoHorario(data, '08:00', '', 'livre');
+    out.toqueNaoBloqueia = salvo === null && !!document.querySelector('[data-on-op="bloquear"]');
+    nuvemReq.rpc = rpcO; modal.close();
+    out.equipeSabe = portalPaciente.bloqueadoNoPortal(data2, '08:00') === 'dia';
     store.setList('agenda', []); portalPaciente._set(null);
     return out;
   });

@@ -5105,7 +5105,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-08a</b><br>
+    v7.1 · build <b id="build-tag">2026-12-08b</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -56537,6 +56537,13 @@ const agenda = {
        origem. E mudar dia ou hora de um compromisso conta uma remarcação —
        é dela que sai a bola laranja na frente do nome. */
     const prevAg = data._id ? store.getById('agenda', data._id) : null;
+    /* horário bloqueado na 📅 Agenda online: a equipe pode marcar, mas sabendo */
+    try {
+      const mudouHora = !prevAg || prevAg.data !== data.data || prevAg.hora !== data.hora;
+      const bq = mudouHora && window.portalPaciente && portalPaciente.bloqueadoNoPortal(data.data, data.hora);
+      if (bq && !/cancel/i.test(String(data.status || '')) &&
+          !window.confirm((bq === 'dia' ? 'Este dia' : 'Este horário') + ' está bloqueado na agenda online.\n\nMarcar mesmo assim?')) return;
+    } catch (e) {}
     if (prevAg) {
       Object.keys(prevAg).forEach(k => { if (k.charAt(0) === '_' && data[k] === undefined) data[k] = prevAg[k]; });
       if ((prevAg.data && prevAg.data !== data.data) || (prevAg.hora && prevAg.hora !== data.hora))

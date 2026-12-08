@@ -143,11 +143,12 @@ window.portalPaciente = (() => {
         '<span>🟢 <b>' + r.livres + '</b> livres</span><span>🟡 <b>' + r.aguardando + '</b> aguardando aprovação</span><span>🔵 <b>' + r.portal + '</b> marcados pelo portal</span>' +
         '<span>⚪ <b>' + r.agenda + '</b> ocupados na Agenda</span><span>🚫 <b>' + r.bloqueados + '</b> bloqueados</span><span>📋 <b>' + r.espera + '</b> na lista de espera</span></div>' +
       (cfg.ativo ? '' : '<p class="ag-on-aviso">⚠️ O agendamento online está <b>desligado</b>: o paciente não vê estes horários. Ligue em 🗓️ Agendamento online.</p>') +
-      '<p style="font-size:.78rem;color:var(--text-mute);margin:4px 0 8px">Toque num horário livre para bloquear só ele (de novo, para liberar); toque no dia para bloquear o dia inteiro. Horários com paciente abrem o compromisso.</p>' +
+      '<p style="font-size:.78rem;color:var(--text-mute);margin:4px 0 8px">Toque num horário (ou no dia) para ver as opções: bloquear, liberar ou abrir o compromisso. Nada muda sem você confirmar.</p>' +
       (g.dias.length ? g.dias.map(d => '<div class="ag-on-dia" data-on-dia="' + d.data + '">' +
         '<button type="button" class="ag-on-dia-cab" data-on-dia-btn="' + d.data + '">' + DIAS[d.dow] + ' ' + d.data.slice(8, 10) + '/' + d.data.slice(5, 7) + (d.bloqueado ? ' · 🚫 dia bloqueado' : '') + '</button>' +
         '<div class="ag-on-slots">' + (d.slots.map(chip).join('') || '<small>—</small>') + '</div></div>').join('')
-        : '<p class="at-vazio">Nenhum horário configurado nos próximos 14 dias. Configure em 🗓️ Agendamento online.</p>');
+        : '<p class="at-vazio">Nenhum horário configurado nos próximos 14 dias. Configure em 🗓️ Agendamento online.</p>') +
+      listaBloqueiosHTML();
     modal.open('🗓️ Agenda online — próximos 14 dias', corpo,
       '<button type="button" class="btn" data-on-acao="config">⚙️ Horários e regras</button><button type="button" class="btn" data-on-acao="fechar">Fechar</button>');
     const raiz = document.getElementById('modal') || document;
@@ -157,10 +158,12 @@ window.portalPaciente = (() => {
       const d = ev.target.closest('[data-on-dia-btn]');
       if (s) {
         const dia = s.closest('[data-on-dia]').dataset.onDia, est = s.dataset.onEstado;
-        if (s.dataset.onAg) { modal.close(); try { ui.navegar('agenda'); agenda.editar(s.dataset.onAg); } catch (e) {} return; }
-        if (est === 'livre' || est === 'passado') alternarBloqueio(dia + ' ' + s.dataset.onSlot);
-        else if (est === 'bloqueado') alternarBloqueio(dia + ' ' + s.dataset.onSlot, dia);
-      } else if (d) alternarBloqueio(d.dataset.onDiaBtn);
+        acaoHorario(dia, s.dataset.onSlot, s.dataset.onAg || '', est);
+        return;
+      }
+      if (d) { acaoDia(d.dataset.onDiaBtn); return; }
+      const lb = ev.target.closest('[data-on-liberar]');
+      if (lb) definirBloqueio(lb.dataset.onLiberar, false);
     };
     const rod = document.getElementById('modal-footer');
     if (rod) rod.onclick = ev => {
@@ -169,6 +172,73 @@ window.portalPaciente = (() => {
       if (b.dataset.onAcao === 'config') editarHorarios();
     };
     return g;
+  }
+  const fmtChave = k => { const m = /^(\d{4})-(\d{2})-(\d{2})(?: (\d{2}:\d{2}))?$/.exec(String(k)); return m ? m[3] + '/' + m[2] + '/' + m[1] + (m[4] ? ' às ' + m[4] : ' (dia inteiro)') : String(k); };
+  /* todos os bloqueios ativos (também os além dos 14 dias), cada um com Liberar */
+  function listaBloqueiosHTML() {
+    const hoje = isoLocal(new Date());
+    const l = ((cfg && cfg.bloqueios) || []).map(String).filter(k => k.slice(0, 10) >= hoje).sort();
+    if (!l.length) return '';
+    return '<h4 style="margin:14px 0 6px;font-size:.9rem">🚫 Bloqueios ativos (' + l.length + ')</h4>' +
+      l.map(k => '<div style="display:flex;align-items:center;gap:8px;padding:4px 0;border-top:1px solid var(--border);font-size:.84rem">' +
+        '<span style="flex:1">' + esc(fmtChave(k)) + '</span><button type="button" class="btn btn-xs" data-on-liberar="' + esc(k) + '">🟢 Liberar</button></div>').join('');
+  }
+  /* AÇÕES PEDEM CONFIRMAÇÃO: um toque (ou um dedo que escorrega na tela) não
+     bloqueia nada sozinho — abre as opções daquele horário */
+  function acaoHorario(dia, hora, agId, estado) {
+    const chave = dia + ' ' + hora;
+    const bl = ((cfg && cfg.bloqueios) || []).map(String);
+    const diaBloq = bl.indexOf(dia) >= 0, horaBloq = bl.indexOf(chave) >= 0;
+    const ag = agId ? store.getById('agenda', agId) : null;
+    const corpo = '<p style="font-size:.9rem;margin:0 0 10px"><b>' + esc(fmtChave(chave)) + '</b>' + (ag ? ' — ' + esc(ag.paciente || '') : '') + '</p>' +
+      '<div class="pt-acoes" style="display:grid;gap:8px">' +
+        (horaBloq ? '<button type="button" class="btn btn-success" data-on-op="liberar">🟢 Liberar este horário</button>'
+          : (diaBloq ? '' : '<button type="button" class="btn btn-danger" data-on-op="bloquear">🚫 Bloquear este horário (ninguém marca pelo portal)</button>')) +
+        (diaBloq ? '<button type="button" class="btn btn-success" data-on-op="liberar-dia">🟢 Liberar o dia inteiro</button>' : '') +
+        (ag ? '<button type="button" class="btn" data-on-op="abrir">📂 Abrir o compromisso</button>' : '') +
+      '</div>';
+    modal.open('🗓️ Horário na agenda online', corpo, '<button type="button" class="btn" data-on-op="voltar">← Voltar</button>');
+    ligarOps({ bloquear: () => definirBloqueio(chave, true), liberar: () => definirBloqueio(chave, false),
+      'liberar-dia': () => definirBloqueio(dia, false), abrir: () => { modal.close(); try { ui.navegar('agenda'); agenda.editar(agId); } catch (e) {} } });
+  }
+  function acaoDia(dia) {
+    const bl = ((cfg && cfg.bloqueios) || []).map(String);
+    const bloq = bl.indexOf(dia) >= 0;
+    modal.open('🗓️ Dia na agenda online', '<p style="font-size:.9rem;margin:0 0 10px"><b>' + esc(fmtChave(dia).replace(' (dia inteiro)', '')) + '</b></p>' +
+      '<div style="display:grid;gap:8px">' + (bloq ? '<button type="button" class="btn btn-success" data-on-op="liberar">🟢 Liberar o dia inteiro</button>'
+        : '<button type="button" class="btn btn-danger" data-on-op="bloquear">🚫 Bloquear o dia inteiro (ninguém marca pelo portal)</button>') + '</div>',
+      '<button type="button" class="btn" data-on-op="voltar">← Voltar</button>');
+    ligarOps({ bloquear: () => definirBloqueio(dia, true), liberar: () => definirBloqueio(dia, false) });
+  }
+  function ligarOps(ops) {
+    const h = ev => {
+      const b = ev.target.closest('[data-on-op]'); if (!b) return;
+      const op = b.dataset.onOp;
+      if (op === 'voltar') { pintarGrade(); return; }
+      if (ops[op]) ops[op]();
+    };
+    const body = document.getElementById('modal-body'), foot = document.getElementById('modal-footer');
+    if (body) body.onclick = h;
+    if (foot) foot.onclick = h;
+  }
+  async function definirBloqueio(chave, bloquear) {
+    if (!podeEditar()) { toast('Só o gestor, ou quem ele autorizou em Ajustes, muda os horários.', 'warn'); return false; }
+    const lst = (cfg.bloqueios || []).map(String);
+    const tem = lst.indexOf(chave) >= 0;
+    if (bloquear === tem) { pintarGrade(); return true; }
+    const novo = bloquear ? lst.concat([chave]) : lst.filter(x => x !== chave);
+    try {
+      await salvarConfig(Object.assign({}, cfg, { bloqueios: novo.sort().slice(-500) }));
+      toast(bloquear ? '🚫 ' + fmtChave(chave) + ' bloqueado no portal' : '🟢 ' + fmtChave(chave) + ' liberado no portal', 'success');
+      pintarGrade();
+      return true;
+    } catch (e) { toast('Não consegui salvar: ' + e.message, 'error'); return false; }
+  }
+  /* bloqueio vale também para a equipe: marcar num horário bloqueado pergunta antes */
+  function bloqueadoNoPortal(data, hora) {
+    const bl = ((cfg && cfg.bloqueios) || []).map(String);
+    const h = String(hora || '').slice(0, 5);
+    return bl.indexOf(String(data)) >= 0 ? 'dia' : (h && bl.indexOf(data + ' ' + h) >= 0 ? 'hora' : '');
   }
   async function alternarBloqueio(chave, diaInteiro) {
     if (!podeEditar()) { toast('Só o gestor, ou quem ele autorizou em Ajustes, muda os horários.', 'warn'); return false; }
@@ -702,6 +772,6 @@ window.portalPaciente = (() => {
     Object.keys(mud || {}).forEach(k => { if (mud[k] === undefined) delete novo[k]; });
     store.save('pacientes', novo); return true;
   }
-  return { gradeOnline, abrirGrade, alternarBloqueio, enviarIdentidade, reduzirLogo, hashesRestritos, enviarRestritos, atualizarCadastro, carregarEspera, listaEspera, htmlEspera, ligarEspera, decidirEspera, TIPOS, link, carregarConfig, salvarConfig, editarHorarios, renderAjustes, podeEditar, sincronizar, aplicarPedido, alertas, htmlAlertas, ligarAlertas, pintarAlertas,
+  return { gradeOnline, abrirGrade, alternarBloqueio, definirBloqueio, acaoHorario, acaoDia, bloqueadoNoPortal, enviarIdentidade, reduzirLogo, hashesRestritos, enviarRestritos, atualizarCadastro, carregarEspera, listaEspera, htmlEspera, ligarEspera, decidirEspera, TIPOS, link, carregarConfig, salvarConfig, editarHorarios, renderAjustes, podeEditar, sincronizar, aplicarPedido, alertas, htmlAlertas, ligarAlertas, pintarAlertas,
     decidir, visto, whatsapp, waLink, enviarDaPrevia, enviarTermoParaAssinatura, baixarArquivo, baixarTermoAssinado, qrHTML, identidade, cfg: () => cfg, _set: c => { cfg = c; } };
 })();
