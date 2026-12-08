@@ -16515,7 +16515,7 @@ await test('Financeiro: um fato, um lugar — status manda no "pago" e no fluxo 
     const f = document.getElementById('form-financeiro');
     out.semCaixinhaDuplicada = !f.querySelector('input[type="checkbox"][name="pago"]');
     out.temALeitura = !!f.querySelector('[name="pago_rotulo"]')
-      && f.querySelector('[name="pago_rotulo"]').readOnly === true;
+      && (f.querySelector('[name="pago_rotulo"]').readOnly === true || f.querySelector('[name="pago_rotulo"]').type === 'hidden');
 
     /* 2) o status manda no "pago" */
     out.quitados = ['recebido', 'finalizado', 'cortesia'].every(s => financeiro.ehQuitado(s))
@@ -16623,6 +16623,11 @@ await test('Financeiro: tocar na linha abre o lançamento para editar', async ()
     card.style.display = 'none';
     linha.querySelector('[data-label="Procedimento"]').click();
     await new Promise(res => setTimeout(res, 200));
+    /* abre a janela de detalhe; dela, ✏️ Editar completo abre o formulário */
+    out.abriuDetalhe = /ALVO DA LINHA/.test(document.getElementById('modal-title').textContent)
+      && !!document.getElementById('fin-det-valor');
+    document.querySelector('[data-fin-det="editar"]').click();
+    await new Promise(res => setTimeout(res, 200));
     const f = document.getElementById('form-financeiro');
     out.abriuOCard = card.style.display === 'block';
     out.abriuOCerto = (f.querySelector('[name="id"]') || {}).value === a._id
@@ -16633,8 +16638,8 @@ await test('Financeiro: tocar na linha abre o lançamento para editar', async ()
     financeiro.editar(null);
     await new Promise(res => setTimeout(res, 150));
     let chamou = null;
-    const editarOriginal = financeiro.editar;
-    financeiro.editar = (id) => { chamou = id; };
+    const editarOriginal = financeiro.detalhe;
+    financeiro.detalhe = (id) => { chamou = id; };
     const btn = linha.querySelector('.actions-cell button');
     financeiro.abrirLinha({ target: btn }, a._id);
     out.botaoNaoVira = chamou === null;
@@ -16651,12 +16656,25 @@ await test('Financeiro: tocar na linha abre o lançamento para editar', async ()
     /* 4) sem seleção e fora de botão, abre */
     financeiro.abrirLinha({ target: linha.querySelector('[data-label="Convênio"]') }, a._id);
     out.abreQuandoDeve = chamou === a._id;
-    financeiro.editar = editarOriginal;
+    financeiro.detalhe = editarOriginal;
+    /* 5) conciliar pela janela: valor, data e forma gravam; status segue os valores */
+    financeiro.detalhe(a._id);
+    await new Promise(res => setTimeout(res, 150));
+    document.getElementById('fin-det-valor').value = '212.64';
+    document.getElementById('fin-det-data').value = hoje;
+    document.getElementById('fin-det-forma').value = 'Particular — PIX';
+    document.querySelector('[data-fin-det="conciliar"]').click();
+    await new Promise(res => setTimeout(res, 150));
+    const c = store.getById('financeiro', a._id);
+    out.conciliouPelaJanela = c.status === 'recebido' && c.pago === true && c.valor_pago === '212.64' && c.data_pagamento === hoje &&
+      c.data_recebimento === hoje && c.tipo_pagamento === 'Particular' && c.forma_pagamento === 'PIX';
     return out;
   });
 
   assert(r.linhaEhClicavel, 'a linha do Financeiro vira clicável');
-  assert(r.abriuOCard && r.abriuOCerto, 'e tocar nela abre AQUELE lançamento para editar');
+  assert(r.abriuDetalhe, 'tocar na linha abre a janela de detalhe daquele lançamento');
+  assert(r.abriuOCard && r.abriuOCerto, 'e ✏️ Editar completo abre AQUELE lançamento para editar');
+  assert(r.conciliouPelaJanela, 'conciliar pela janela grava valor, data e forma, e o status segue: ' + JSON.stringify(r));
   assert(r.botaoNaoVira, 'clique num botão da linha continua sendo do botão');
   assert(r.selecaoNaoVira, 'e selecionar texto para copiar não vira navegação');
   assert(r.abreQuandoDeve, 'fora disso, o toque abre');
@@ -27860,6 +27878,101 @@ await test('Portal na equipe: pedido vira Agenda + cadastro + alerta; lista de e
     out.hashes = hs.length === 2 && hs.every(h => /^[0-9a-f]{64}$/.test(h));
     store.setList('financeiro', []); store.setList('agenda', []); store.setList('pacientes', []);
     try { contabil.gravarCfg({}); } catch (e) {}
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Financeiro enxuto: à vista os mais usados, o resto no ☰; filtro Paciente; janelas arrastáveis que perguntam antes de fechar', async () => {
+  const page = await novaPagina();
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const r = await page.evaluate(async () => {
+    const out = {};
+    ui.navegar('financeiro'); await new Promise(res => setTimeout(res, 400));
+    try { modal.close(); } catch (e) {}
+    const bar = document.querySelector('#module-financeiro .action-bar');
+    const vis = Array.from(bar.children).filter(b => b.tagName === 'BUTTON').map(b => b.textContent.trim());
+    out.vis = vis.join('|'); out.visiveis = vis.length === 7 && /Novo registro/.test(vis[0]) && /Sem lançamento/.test(vis[1]) && /Conciliação/.test(vis[2]) &&
+      /Relatórios/.test(vis[3]) && /Fechar caixa/.test(vis[4]) && /Expandir/.test(vis[5]) && vis[6] === '☰';
+    barraEnxuta.abrirMenu('financeiro');
+    const menu = document.getElementById('modal-body').textContent;
+    out.menu = /Juntar atendimentos/.test(menu) && /Conciliar extrato/.test(menu) && /Importar planilha/.test(menu) && !/Apagar documento/.test(menu);
+    modal.close();
+    /* filtro Paciente */
+    store.setList('financeiro', []);
+    store.save('financeiro', { paciente: 'José Sintético Filtro', data_proc: utils.hojeISO(), valor_previsto: 10, status: 'pendente' });
+    store.save('financeiro', { paciente: 'Outra Pessoa Teste', data_proc: utils.hojeISO(), valor_previsto: 10, status: 'pendente' });
+    document.getElementById('fin-f-paciente').value = 'jose sint';
+    out.filtroPaciente = financeiro.filtrar().length === 1 && financeiro.filtrar()[0].paciente === 'José Sintético Filtro';
+    financeiro.limparFiltros();
+    out.limpa = document.getElementById('fin-f-paciente').value === '';
+    /* janela: clique fora com algo digitado pergunta; sem nada, fecha */
+    let perguntou = 0; const cf = window.confirm; window.confirm = () => { perguntou++; return false; };
+    modal.open('Teste', '<input id="t-campo">', '');
+    out.arrastavel = document.getElementById('modal').classList.contains('modal-arrastavel');
+    modal.dispensar();
+    out.fechaSemNada = !document.getElementById('modal-backdrop').classList.contains('show') && perguntou === 0;
+    modal.open('Teste', '<input id="t-campo">', '');
+    const c = document.getElementById('t-campo'); c.value = 'x'; c.dispatchEvent(new Event('input', { bubbles: true }));
+    modal.dispensar();
+    out.perguntaComAlgo = perguntou === 1 && document.getElementById('modal-backdrop').classList.contains('show');
+    modal.close(); window.confirm = cf;
+    store.setList('financeiro', []);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Agenda online: grade com livre, aguardando, marcado pelo portal, ocupado na Agenda e bloqueado', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    store.setList('agenda', []);
+    const d = new Date(); d.setDate(d.getDate() + 3); d.setHours(12, 0, 0, 0);
+    const data = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    const outro = new Date(d.getTime() + 864e5); const data2 = outro.getFullYear() + '-' + String(outro.getMonth() + 1).padStart(2, '0') + '-' + String(outro.getDate()).padStart(2, '0');
+    portalPaciente._set({ ativo: true, antecedencia_h: 1, tipos: [{ k: 'pre', duracao: 30 }], editores: [],
+      regras: [{ dias: [d.getDay(), outro.getDay()], inicio: '08:00', fim: '10:00', local: 'Consultório' }], bloqueios: [data + ' 09:30', data2] });
+    store.save('agenda', { data, hora: '08:00', paciente: 'Agenda Sintetica Teste', status: 'agendado', duracao: 30 });
+    store.save('agenda', { _id: 'portal_x1', data, hora: '08:30', paciente: 'Portal Aguardando Teste', status: 'agendado', _origemPortal: true, _portal: { status: 'aguardando' } });
+    store.save('agenda', { _id: 'portal_x2', data, hora: '09:00', paciente: 'Portal Confirmado Teste', status: 'confirmado', _origemPortal: true, _portal: { status: 'confirmado' } });
+    const g = portalPaciente.gradeOnline(7);
+    const dia = g.dias.find(x => x.data === data);
+    const est = h => (dia.slots.find(s => s.hora === h) || {}).estado;
+    out.estados = est('08:00') === 'agenda' && est('08:30') === 'aguardando' && est('09:00') === 'portal' && est('09:30') === 'bloqueado';
+    out.diaBloqueado = !!g.dias.find(x => x.data === data2 && x.bloqueado && x.slots.every(s => s.estado === 'bloqueado'));
+    out.resumo = g.resumo.aguardando >= 1 && g.resumo.portal >= 1 && g.resumo.agenda >= 1 && g.resumo.bloqueados >= 5;
+    store.setList('agenda', []); portalPaciente._set(null);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Agenda: ❌ Desmarcar deixa o compromisso Cancelado, com nota, e libera o horário', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    store.setList('agenda', []);
+    ui.navegar('agenda'); await new Promise(res => setTimeout(res, 300));
+    agenda.editar(null); await new Promise(res => setTimeout(res, 100));
+    out.novoSemBotao = document.getElementById('ag-desmarcar-btn').style.display === 'none';
+    agenda.cancelar();
+    const a = store.save('agenda', { data: '2026-12-10', hora: '17:15', paciente: 'Desmarcar Sintetico Teste', status: 'agendado' });
+    agenda.editar(a._id); await new Promise(res => setTimeout(res, 100));
+    out.editarComBotao = document.getElementById('ag-desmarcar-btn').style.display !== 'none';
+    const pr = window.prompt; window.prompt = () => 'paciente pediu';
+    await agenda.desmarcar();
+    window.prompt = pr;
+    const d = store.getById('agenda', a._id);
+    out.cancelado = d.status === 'cancelado' && /Desmarcado pela clínica/.test(d.observacoes) && /paciente pediu/.test(d.observacoes);
+    out.horarioLivre = !(store.list('agenda') || []).some(x => x.data === '2026-12-10' && x.hora === '17:15' && !/cancel/.test(x.status));
+    store.setList('agenda', []);
     return out;
   });
   const falhas = Object.keys(r).filter(k => !r[k]);

@@ -1,6 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { PDFDocument, StandardFonts, rgb } from "https://esm.sh/pdf-lib@1.17.1";
-import { createPortalHandler } from "./handler.mjs";
+import { createPortalHandler, ocupacaoDaAgenda } from "./handler.mjs";
 
 // Portal do paciente — ver handler.mjs e docs/conectado/PORTAL-PASSO-A-PASSO.md.
 //
@@ -79,16 +79,16 @@ Deno.serve(createPortalHandler({
     },
     // ocupado = compromisso da Agenda (não cancelado) + pedido do portal ativo
     ocupados: async (org: string, de: string, ate: string) => {
+      // um dia de folga nas pontas: scheduled_at guarda a hora da parede como UTC
+      const de1 = new Date(Date.parse(de) - 864e5).toISOString(), ate1 = new Date(Date.parse(ate) + 864e5).toISOString();
       const ag = await admin().from("appointments").select("scheduled_at, status, data")
-        .eq("organization_id", org).is("deleted_at", null).gte("scheduled_at", de).lte("scheduled_at", ate).limit(5000);
+        .eq("organization_id", org).is("deleted_at", null).gte("scheduled_at", de1).lte("scheduled_at", ate1).limit(5000);
       const pe = await admin().from("portal_pedidos").select("id, inicio, fim")
         .eq("organization_id", org).in("status", ATIVOS).gte("inicio", de).lte("inicio", ate).limit(5000);
       const out: Array<Record<string, string>> = [];
       for (const a of ag.data ?? []) {
-        if (!a.scheduled_at || /cancel/i.test(String(a.status || ""))) continue;
-        const ini = Date.parse(a.scheduled_at);
-        const dur = Number((a.data as Record<string, unknown>)?.duracao) || 30;
-        out.push({ inicio: new Date(ini).toISOString(), fim: new Date(ini + dur * 60e3).toISOString() });
+        const o = ocupacaoDaAgenda(a);
+        if (o) out.push(o);
       }
       for (const p of pe.data ?? []) out.push({ id: p.id, inicio: p.inicio, fim: p.fim });
       return out;

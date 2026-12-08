@@ -24,6 +24,10 @@ const modal = {
     document.getElementById('modal-footer').innerHTML = footerHTML;
     document.getElementById('modal-backdrop').classList.add('show');
     modal._soltarPosicao();
+    /* toda janela se arrasta pelo cabeçalho e muda de tamanho pelo canto */
+    modal._sujo = false; modal._confirmarSempre = false;
+    modal.arrastavel();
+    modal._vigiarEdicao();
     /* esconde FABs/barras flutuantes enquanto o modal está aberto */
     document.body.classList.add('tem-modal');
   },
@@ -32,7 +36,23 @@ const modal = {
      centro na próxima janela. */
   _soltarPosicao() {
     const box = document.getElementById('modal'); if (!box) return;
-    box.style.transform = ''; box.classList.remove('modal-arrastavel');
+    box.style.transform = ''; box.style.width = ''; box.style.height = '';
+    box.classList.remove('modal-arrastavel');
+  },
+  /* FECHAR SEM QUERER NÃO PODE APAGAR O TRABALHO. Um clique fora da janela
+     fechava tudo — e a conciliação marcada, os campos preenchidos, iam junto.
+     Agora, se algo foi digitado ou marcado (ou a janela é de trabalho, como a
+     revisão do extrato), o clique fora / Esc pergunta antes. Os botões da
+     própria janela (Cancelar, Aplicar, Fechar) continuam fechando direto. */
+  _sujo: false, _confirmarSempre: false,
+  confirmarAoFechar() { modal._confirmarSempre = true; },
+  _vigiarEdicao() {
+    const body = document.getElementById('modal-body');
+    if (!body || body._vigiaSujo || typeof body.addEventListener !== 'function') return;
+    body._vigiaSujo = true;
+    const marcar = () => { modal._sujo = true; };
+    body.addEventListener('input', marcar);
+    body.addEventListener('change', marcar);
   },
   arrastavel() {
     const box = document.getElementById('modal');
@@ -70,6 +90,8 @@ const modal = {
   dispensar() {
     const g = modal._guarda;
     if (g && typeof g.aoDispensar === 'function') { try { g.aoDispensar(); } catch (e) {} return; }
+    if ((modal._sujo || modal._confirmarSempre) &&
+        !window.confirm('Fechar a janela?\n\nO que foi marcado ou digitado aqui ainda não foi aplicado e será perdido.')) return;
     modal.close();
   }
 };

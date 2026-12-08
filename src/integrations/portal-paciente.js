@@ -81,6 +81,110 @@ window.portalPaciente = (() => {
     return true;
   }
 
+  /* ---------------- 🗓️ AGENDA ONLINE: o que está liberado, marcado, bloqueado ----------------
+     A mesma conta que o portal faz (regras, duração, bloqueios, antecedência),
+     agora vista pela equipe, com os nomes: livre · aguardando aprovação ·
+     confirmado pelo portal · ocupado na Agenda · bloqueado. Toque num horário
+     livre para bloquear só ele; no dia, para bloquear o dia inteiro. */
+  const minutos = h => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(h || '')); return m ? (+m[1]) * 60 + (+m[2]) : null; };
+  const hhmm = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+  const isoLocal = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  function gradeOnline(dias) {
+    const c = cfg || {};
+    const tiposAt = (c.tipos || []).filter(Boolean);
+    const dur = Math.max(10, Math.min(240, Math.min.apply(null, tiposAt.map(t => Number(t.duracao) || 30).concat([60]))));
+    const bloq = new Set((c.bloqueios || []).map(String));
+    const agora = Date.now(), ini = agora + (Number(c.antecedencia_h) || 0) * 3600e3;
+    const ag = (store.list('agenda') || []).filter(a => a && a.data && a.hora && !/cancel/i.test(String(a.status || '')));
+    const fila = listaEspera();
+    const out = [];
+    const d0 = new Date(); d0.setHours(12, 0, 0, 0);
+    for (let n = 0; n < (dias || 14); n++) {
+      const d = new Date(d0.getTime() + n * 864e5), data = isoLocal(d), dow = d.getDay();
+      const slots = [];
+      (c.regras || []).forEach(r => {
+        if (!r || !Array.isArray(r.dias) || r.dias.indexOf(dow) < 0) return;
+        const a = minutos(r.inicio), b = minutos(r.fim); if (a == null || b == null) return;
+        for (let m = a; m + dur <= b; m += dur) {
+          const hora = hhmm(m);
+          if (slots.some(s => s.hora === hora)) continue;
+          const t = new Date(data + 'T' + hora + ':00').getTime(), tf = t + dur * 60e3;
+          const quem = ag.find(x => x.data === data && (() => { const xi = new Date(x.data + 'T' + String(x.hora).slice(0, 5) + ':00').getTime(); const xf = xi + (Number(x.duracao) || 30) * 60e3; return t < xf && tf > xi; })());
+          let estado = 'livre';
+          if (bloq.has(data) || bloq.has(data + ' ' + hora)) estado = 'bloqueado';
+          else if (quem && quem._origemPortal) estado = (quem._portal && quem._portal.status === 'aguardando') ? 'aguardando' : 'portal';
+          else if (quem) estado = 'agenda';
+          else if (t < ini) estado = 'passado';
+          slots.push({ hora, local: r.local || '', estado, ag: quem ? quem._id : '', nome: quem ? (quem.paciente || '') : '' });
+        }
+      });
+      slots.sort((x, y) => x.hora.localeCompare(y.hora));
+      if (slots.length || bloq.has(data)) out.push({ data, dow, bloqueado: bloq.has(data), slots });
+    }
+    const conta = e => out.reduce((s, d) => s + d.slots.filter(x => x.estado === e).length, 0);
+    return { dias: out, resumo: { livres: conta('livre'), aguardando: conta('aguardando'), portal: conta('portal'), agenda: conta('agenda'), bloqueados: conta('bloqueado'), espera: fila.length } };
+  }
+  const COR = { livre: ['#e6f6ea', '#1e7a3c', '🟢'], aguardando: ['#fff4d6', '#8a5a00', '🟡'], portal: ['#e3edfa', '#1c4f8a', '🔵'],
+    agenda: ['#eef0f3', '#4b5563', '⚪'], bloqueado: ['#fde8e8', '#a33', '🚫'], passado: ['#f5f5f5', '#9aa3ad', '·'] };
+  async function abrirGrade() {
+    if (!disponivel()) { toast('Entre na nuvem da clínica para ver a agenda online.', 'warn'); return; }
+    if (!cfg) await carregarConfig();
+    if (!cfg) { toast('Não consegui ler a configuração do portal.', 'error'); return; }
+    try { await carregarEspera(); } catch (e) {}
+    pintarGrade();
+  }
+  function pintarGrade() {
+    const g = gradeOnline(14), r = g.resumo;
+    const DIAS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+    const chip = s => { const c = COR[s.estado] || COR.livre;
+      return '<button type="button" class="ag-on-chip" data-on-slot="' + esc(s.hora) + '" data-on-estado="' + s.estado + '" data-on-ag="' + esc(s.ag) + '"' +
+        ' style="background:' + c[0] + ';color:' + c[1] + '" title="' + esc(s.local) + '">' + c[2] + ' ' + esc(s.hora) + (s.nome ? ' · ' + esc(String(s.nome).split(' ')[0]) : '') + '</button>'; };
+    const corpo = '<div class="ag-on-resumo">' +
+        '<span>🟢 <b>' + r.livres + '</b> livres</span><span>🟡 <b>' + r.aguardando + '</b> aguardando aprovação</span><span>🔵 <b>' + r.portal + '</b> marcados pelo portal</span>' +
+        '<span>⚪ <b>' + r.agenda + '</b> ocupados na Agenda</span><span>🚫 <b>' + r.bloqueados + '</b> bloqueados</span><span>📋 <b>' + r.espera + '</b> na lista de espera</span></div>' +
+      (cfg.ativo ? '' : '<p class="ag-on-aviso">⚠️ O agendamento online está <b>desligado</b>: o paciente não vê estes horários. Ligue em 🗓️ Agendamento online.</p>') +
+      '<p style="font-size:.78rem;color:var(--text-mute);margin:4px 0 8px">Toque num horário livre para bloquear só ele (de novo, para liberar); toque no dia para bloquear o dia inteiro. Horários com paciente abrem o compromisso.</p>' +
+      (g.dias.length ? g.dias.map(d => '<div class="ag-on-dia" data-on-dia="' + d.data + '">' +
+        '<button type="button" class="ag-on-dia-cab" data-on-dia-btn="' + d.data + '">' + DIAS[d.dow] + ' ' + d.data.slice(8, 10) + '/' + d.data.slice(5, 7) + (d.bloqueado ? ' · 🚫 dia bloqueado' : '') + '</button>' +
+        '<div class="ag-on-slots">' + (d.slots.map(chip).join('') || '<small>—</small>') + '</div></div>').join('')
+        : '<p class="at-vazio">Nenhum horário configurado nos próximos 14 dias. Configure em 🗓️ Agendamento online.</p>');
+    modal.open('🗓️ Agenda online — próximos 14 dias', corpo,
+      '<button type="button" class="btn" data-on-acao="config">⚙️ Horários e regras</button><button type="button" class="btn" data-on-acao="fechar">Fechar</button>');
+    const raiz = document.getElementById('modal') || document;
+    const corpoEl = document.getElementById('modal-body');
+    if (corpoEl) corpoEl.onclick = ev => {
+      const s = ev.target.closest('[data-on-slot]');
+      const d = ev.target.closest('[data-on-dia-btn]');
+      if (s) {
+        const dia = s.closest('[data-on-dia]').dataset.onDia, est = s.dataset.onEstado;
+        if (s.dataset.onAg) { modal.close(); try { ui.navegar('agenda'); agenda.editar(s.dataset.onAg); } catch (e) {} return; }
+        if (est === 'livre' || est === 'passado') alternarBloqueio(dia + ' ' + s.dataset.onSlot);
+        else if (est === 'bloqueado') alternarBloqueio(dia + ' ' + s.dataset.onSlot, dia);
+      } else if (d) alternarBloqueio(d.dataset.onDiaBtn);
+    };
+    const rod = document.getElementById('modal-footer');
+    if (rod) rod.onclick = ev => {
+      const b = ev.target.closest('[data-on-acao]'); if (!b) return;
+      modal.close();
+      if (b.dataset.onAcao === 'config') editarHorarios();
+    };
+    return g;
+  }
+  async function alternarBloqueio(chave, diaInteiro) {
+    if (!podeEditar()) { toast('Só o gestor, ou quem ele autorizou em Ajustes, muda os horários.', 'warn'); return false; }
+    const lst = (cfg.bloqueios || []).map(String);
+    let novo;
+    if (diaInteiro && lst.indexOf(diaInteiro) >= 0) novo = lst.filter(x => x !== diaInteiro);       /* liberar o dia */
+    else if (lst.indexOf(chave) >= 0) novo = lst.filter(x => x !== chave);
+    else novo = lst.concat([chave]);
+    try {
+      await salvarConfig(Object.assign({}, cfg, { bloqueios: novo.sort().slice(-500) }));
+      toast(novo.length > lst.length ? '🚫 Bloqueado no portal' : '🟢 Liberado no portal', 'success');
+      pintarGrade();
+      return true;
+    } catch (e) { toast('Não consegui salvar: ' + e.message, 'error'); return false; }
+  }
+
   /* ---------------- horários e regras (Agenda) ---------------- */
   async function editarHorarios() {
     if (!disponivel()) { toast('Entre na nuvem da clínica para configurar o agendamento online.', 'warn'); return; }
@@ -108,7 +212,7 @@ window.portalPaciente = (() => {
         '<span style="font-size:.82rem">duração <input type="number" min="10" max="240" step="5" data-tipo-dur="' + t.k + '" value="' + t.duracao + '" style="width:70px"> min</span></div>').join('') + '</div>' +
       '<div class="field col-12"><label>Dias e horários de atendimento</label><div class="dyn-table-wrap"><table class="dash-detail-table" id="pp-regras"><thead><tr><th>Dias</th><th>Das</th><th>Até</th><th>Local</th><th>Tipos</th><th></th></tr></thead><tbody>' +
         (c.regras || []).map(linhaRegra).join('') + '</tbody></table></div><button type="button" class="btn btn-sm" id="pp-mais">+ Faixa de horário</button></div>' +
-      '<div class="field col-12"><label>Datas bloqueadas (férias, feriados) — uma por linha, dd/mm/aaaa</label><textarea id="pp-bloq" rows="3">' + esc((c.bloqueios || []).map(d => d.split('-').reverse().join('/')).join('\n')) + '</textarea></div>' +
+      '<div class="field col-12"><label>Datas bloqueadas (férias, feriados) — uma por linha, dd/mm/aaaa</label><textarea id="pp-bloq" rows="3">' + esc((c.bloqueios || []).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(String(d))).map(d => d.split('-').reverse().join('/')).join('\n')) + '</textarea></div>' +
       '<div class="field col-12"><label>Aviso de LGPD que o paciente aceita</label><textarea id="pp-lgpd" rows="5">' + esc(c.lgpd_texto || LGPD_PADRAO) + '</textarea></div>' +
       '</div>';
     modal.open('🗓️ Agendamento online — horários e regras', corpo,
@@ -129,7 +233,9 @@ window.portalPaciente = (() => {
         local: ((tr.querySelector('[data-local]') || {}).value || '').trim(),
         tipos: Array.from(tr.querySelectorAll('[data-tipo]')).filter(x => x.checked).map(x => x.dataset.tipo)
       })).filter(r => r.dias.length && /^\d{2}:\d{2}$/.test(r.inicio) && /^\d{2}:\d{2}$/.test(r.fim) && r.inicio < r.fim);
-      const bloqueios = v('pp-bloq').split(/\s*[\n,;]\s*/).map(s => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s.trim()); return m ? m[3] + '-' + m[2] + '-' + m[1] : ''; }).filter(Boolean);
+      const bloqueios = v('pp-bloq').split(/\s*[\n,;]\s*/).map(s => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s.trim()); return m ? m[3] + '-' + m[2] + '-' + m[1] : ''; }).filter(Boolean)
+        /* horários bloqueados na 🗓️ Agenda online não aparecem aqui e continuam valendo */
+        .concat((c.bloqueios || []).map(String).filter(x => / \d{2}:\d{2}$/.test(x)));
       const novo = { ativo: !!(raiz.querySelector('#pp-ativo') || {}).checked, nome_exibicao: v('pp-nome').trim(), confirmacao: v('pp-conf') === 'auto' ? 'auto' : 'aprovacao',
         antecedencia_h: Math.max(0, Number(v('pp-antec')) || 0), janela_dias: Math.max(1, Number(v('pp-janela')) || 60), prazo_alteracao_h: Math.max(0, Number(v('pp-prazo')) || 0),
         tipos, regras, bloqueios, lgpd_texto: v('pp-lgpd').trim() };
@@ -248,6 +354,7 @@ window.portalPaciente = (() => {
         }
         await carregarEspera();
         await enviarRestritos();
+        await enviarIdentidade();
       } catch (e) { /* migração 0039 ainda não aplicada: fica quieto */ }
       if (novos && !opts.silencioso) { try { toast('📲 ' + novos + ' novidade(s) do portal do paciente — veja na Agenda', 'info'); } catch (e) {} }
       if (n) { pintarAlertas(); try { if (state.currentModule === 'agenda') agenda.render(); } catch (e) {} try { if (state.currentModule === 'trabalho') areaTrabalho.render(); } catch (e) {} }
@@ -275,6 +382,47 @@ window.portalPaciente = (() => {
       if (p.nome && /^\d{4}-\d{2}-\d{2}$/.test(nasc)) out.add(await sha256hex(o + ':n:' + nomeNorm(p.nome) + '|' + nasc));
     }
     return Array.from(out).sort();
+  }
+  /* ---------------- identidade da clínica no portal ----------------
+     O mesmo nome e logo das impressões deste ambiente vão para o topo do
+     portal deste ambiente. O logo é reduzido aqui (≤ 320×120, WEBP/PNG) para
+     caber no limite da nuvem. */
+  function reduzirLogo(src) {
+    return new Promise(resolve => {
+      if (!src || !/^data:image\//.test(src)) { resolve(''); return; }
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const k = Math.min(1, 320 / (img.naturalWidth || 1), 120 / (img.naturalHeight || 1));
+          const c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round((img.naturalWidth || 1) * k)); c.height = Math.max(1, Math.round((img.naturalHeight || 1) * k));
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          let d = c.toDataURL('image/webp', 0.85);
+          if (!/^data:image\/webp/.test(d)) d = c.toDataURL('image/png');
+          resolve(d.length <= 200000 ? d : '');
+        } catch (e) { resolve(''); }
+      };
+      img.onerror = () => resolve('');
+      img.src = src;
+    });
+  }
+  let identidadeEnviada = null;
+  async function enviarIdentidade() {
+    try {
+      let nome = '', bruto = '';
+      try { nome = clinicaIdentidade.nome(); } catch (e) {}
+      try { bruto = logoUsuario.daClinica(); } catch (e) {}
+      const sigBruta = nome + '|' + bruto.length + '|' + bruto.slice(-64);
+      if (sigBruta === identidadeEnviada) return false;
+      const logo = await reduzirLogo(bruto);
+      /* o nome digitado em "Nome que o paciente vê" manda; sem ele, vale o da identidade */
+      const nomeEnviar = (cfg && cfg.nome_exibicao) ? null : (nome || null);
+      if (cfg && (cfg.logo || '') === logo && (nomeEnviar === null || cfg.nome_exibicao === nomeEnviar)) { identidadeEnviada = sigBruta; return false; }
+      await nuvemReq.rpc('app_portal_identidade', { p_org: org(), p_nome: nomeEnviar, p_logo: logo || null });
+      identidadeEnviada = sigBruta;
+      if (cfg) { cfg.nome_exibicao = cfg.nome_exibicao || nome; cfg.logo = logo; }
+      return true;
+    } catch (e) { return false; }
   }
   let restritosEnviados = null;
   async function enviarRestritos() {
@@ -554,6 +702,6 @@ window.portalPaciente = (() => {
     Object.keys(mud || {}).forEach(k => { if (mud[k] === undefined) delete novo[k]; });
     store.save('pacientes', novo); return true;
   }
-  return { hashesRestritos, enviarRestritos, atualizarCadastro, carregarEspera, listaEspera, htmlEspera, ligarEspera, decidirEspera, TIPOS, link, carregarConfig, salvarConfig, editarHorarios, renderAjustes, podeEditar, sincronizar, aplicarPedido, alertas, htmlAlertas, ligarAlertas, pintarAlertas,
+  return { gradeOnline, abrirGrade, alternarBloqueio, enviarIdentidade, reduzirLogo, hashesRestritos, enviarRestritos, atualizarCadastro, carregarEspera, listaEspera, htmlEspera, ligarEspera, decidirEspera, TIPOS, link, carregarConfig, salvarConfig, editarHorarios, renderAjustes, podeEditar, sincronizar, aplicarPedido, alertas, htmlAlertas, ligarAlertas, pintarAlertas,
     decidir, visto, whatsapp, waLink, enviarDaPrevia, enviarTermoParaAssinatura, baixarArquivo, baixarTermoAssinado, qrHTML, identidade, cfg: () => cfg, _set: c => { cfg = c; } };
 })();

@@ -92,6 +92,27 @@ const hhmm = (min) => String(Math.floor(min / 60)).padStart(2, '0') + ':' + Stri
 
 /* HORÁRIOS LIVRES: das regras da clínica, menos bloqueios, menos ocupados,
    respeitando a antecedência mínima e a janela de dias. */
+/* COMPROMISSO DA AGENDA → INTERVALO OCUPADO.
+   O app grava `scheduled_at` com a hora da parede e sem fuso ("08:00"), que o
+   banco guarda como 08:00 UTC — três horas antes da consulta real. Lido como
+   instante, o compromisso das 08:00 ocupava as 05:00 e o horário continuava
+   livre no portal. A hora certa é a da própria Agenda (data + hora em
+   `data`), sempre no fuso da clínica; `scheduled_at` só entra sem elas,
+   relido como hora da parede. */
+export function ocupacaoDaAgenda(row) {
+  if (!row) return null;
+  if (/cancel/i.test(String(row.status || ''))) return null;
+  const d = (row.data && typeof row.data === 'object') ? row.data : {};
+  const s = String(row.scheduled_at || '');
+  const dia = /^\d{4}-\d{2}-\d{2}$/.test(String(d.data || '')) ? String(d.data) : s.slice(0, 10);
+  const mh = /^(\d{1,2}):(\d{2})/.exec(String(d.hora || '')) || /^(\d{2}):(\d{2})/.exec(s.slice(11, 16));
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia) || !mh) return null;
+  const ini = Date.parse(dia + 'T' + mh[1].padStart(2, '0') + ':' + mh[2] + ':00' + TZ);
+  if (!Number.isFinite(ini)) return null;
+  const dur = Math.max(5, Math.min(24 * 60, Number(d.duracao) || 30));
+  return { inicio: new Date(ini).toISOString(), fim: new Date(ini + dur * 60e3).toISOString() };
+}
+
 export function gerarHorarios(cfg, ocupados, agoraMs, tipoK) {
   const tipos = Array.isArray(cfg && cfg.tipos) ? cfg.tipos : [];
   const tipo = tipos.find(t => t && t.k === tipoK);
@@ -114,6 +135,7 @@ export function gerarHorarios(cfg, ocupados, agoraMs, tipoK) {
         const a = minutos(r.inicio), b = minutos(r.fim);
         if (a == null || b == null) continue;
         for (let m = a; m + dur <= b; m += dur) {
+          if (bloqueios.has(d + ' ' + hhmm(m))) continue;      /* horário bloqueado pela equipe */
           const t = instante(d, hhmm(m));
           if (t < ini || t > fimJanela) continue;
           const tf = t + dur * MIN;
@@ -227,9 +249,12 @@ export function createPortalHandler({ env, getUser, db, storage, pdf, agora = ()
 
   const PUBLICAS = {
     async config(c) {
-      const cfg = await configAtiva(c.org);
-      if (!cfg) return json({ ativo: false });
-      return json({ ativo: true, clinica: texto(cfg.nome_exibicao, 120) || 'Agendamento', tipos: (cfg.tipos || []).map(t => ({ k: t.k, rot: texto(t.rot, 60), duracao: Number(t.duracao) || 30 })),
+      const bruta = await db.config(c.org);
+      /* nome e logo da clínica aparecem mesmo com o agendamento pausado */
+      const logo = bruta && typeof bruta.logo === 'string' && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(bruta.logo) && bruta.logo.length <= 200000 ? bruta.logo : '';
+      const cfg = bruta && bruta.ativo ? bruta : null;
+      if (!cfg) return json({ ativo: false, clinica: texto(bruta && bruta.nome_exibicao, 120) || '', logo });
+      return json({ ativo: true, logo, clinica: texto(cfg.nome_exibicao, 120) || 'Agendamento', tipos: (cfg.tipos || []).map(t => ({ k: t.k, rot: texto(t.rot, 60), duracao: Number(t.duracao) || 30 })),
         lgpd: texto(cfg.lgpd_texto, 6000), prazoAlteracaoH: Number(cfg.prazo_alteracao_h) || 0 });
     },
     /* primeiro passo do agendamento: CPF + nascimento antes de qualquer horário */

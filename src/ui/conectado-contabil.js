@@ -220,6 +220,7 @@ window.pacienteConectado = (() => {
           '<input type="text" readonly value="' + esc(lk) + '" id="cx-link" style="width:100%;font-size:.78rem">' +
           '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px"><button type="button" class="btn btn-sm" data-cx-copiar>📋 Copiar link</button>' +
           '<button type="button" class="btn btn-sm" data-cx-wa-link>💬 Enviar link pelo WhatsApp</button>' +
+          '<button type="button" class="btn btn-sm" data-cx-grade>📅 Agenda online</button>' +
           '<button type="button" class="btn btn-sm" data-cx-horarios>🗓️ Horários e regras</button>' +
           '<button type="button" class="btn btn-sm" data-cx-sync>🔄 Buscar novidades</button>' +
           '<button type="button" class="btn btn-sm" data-cx-msgs>✏️ Mensagens prontas</button></div></div></div>'
@@ -245,6 +246,7 @@ window.pacienteConectado = (() => {
         const mp = ev.target.closest('[data-cx-msg]'); if (mp) { msgProntas.escolher(mp.dataset.cxMsg); return; }
         if (ev.target.closest('[data-cx-msgs]')) { msgProntas.editar(); return; }
         if (ev.target.closest('[data-cx-horarios]')) { portalPaciente.editarHorarios(); return; }
+        if (ev.target.closest('[data-cx-grade]')) { portalPaciente.abrirGrade(); return; }
         if (ev.target.closest('[data-cx-sync]')) { portalPaciente.sincronizar().then(() => render()); return; }
         if (ev.target.closest('[data-cx-copiar]')) { const i = document.getElementById('cx-link'); try { navigator.clipboard.writeText(i.value); toast('📋 Link copiado', 'success'); } catch (e) { i.select(); } return; }
         if (ev.target.closest('[data-cx-wa-link]')) { window.open('https://wa.me/?text=' + encodeURIComponent(msgProntas.preencher('Olá! Pelo link abaixo você agenda sua consulta, remarca ou desmarca e assina o termo de consentimento (entre com CPF e data de nascimento): {link}', {})), '_blank', 'noopener'); }
