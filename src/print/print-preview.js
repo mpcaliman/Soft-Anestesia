@@ -3340,6 +3340,11 @@ ${TAG_CLOSE_HTML}`;
   },
 
   _buildAgenda() {
+    /* relatórios com modelo (🖨️ Relatórios / Imprimir da Agenda) */
+    if (typeof agendaView !== 'undefined' && agendaView._htmlRelatorio) {
+      const r = agendaView._htmlRelatorio();
+      return printPreview._header('AGENDA', r.meta) + r.corpo + printPreview._footer('Agenda');
+    }
     const list = agenda.filtrar();
     const meta = `<strong>Agenda</strong><br>${new Date().toLocaleDateString('pt-BR')}<br>${list.length} compromisso(s)`;
     let html = printPreview._header('AGENDA', meta);
