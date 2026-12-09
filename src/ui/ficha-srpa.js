@@ -249,6 +249,32 @@ window.fichaSrpa = (() => {
     try { recuperacao.preencherPadrao(); } finally { ctxFicha(); }
     sujo = true;
   }
-  return { abrir, fechar, automatica, preencherPadrao, aoSalvarFicha, aoCarregarFicha, aoZerarFicha, aoNavegar, antesDeImprimir, salvarSeSujo, temSrpaLigada,
+  /* ⚡ com a ficha ainda aberta: a SRPA automática entra NA SEÇÃO (entrada,
+     alta, vitais padrão, Aldrete/PADSS, textos, quem assina) e fica gravada,
+     sem finalizar — o Finalizar da ficha finaliza as duas e abre a cobrança */
+  function preencherAutomatica(o) {
+    o = o || {};
+    if (!abrir({ silencioso: true })) return false;
+    const f = formSrpa(); if (!f) return false;
+    const set = (n, v) => { const el = f.querySelector('[name="' + n + '"]'); if (el && v != null && v !== '') el.value = v; };
+    set('entrada', o.entrada); set('alta', o.alta); set('procedencia', 'Centro cirúrgico');
+    ctxSrpa();
+    try { recuperacao.gerarPadraoNormal({ entrada: o.entrada, alta: o.alta, silent: true, base: o.base || {} }); } catch (e) {}
+    finally { ctxFicha(); }
+    if (o.responsavel) {
+      set('responsavel', o.responsavel);
+      try { assinatura.aplicarCarimboPorNome('sig-recuperacao', o.responsavel, 'form-recuperacao'); } catch (e) {}
+    }
+    if (o.crm) set('registro', o.crm);
+    try {
+      const dEl = f.querySelector('[name="assinatura_dataurl"]');
+      if (dEl && !dEl.value && o.assinaturaDataurl) assinatura._aplicarCarimbo('sig-recuperacao', o.assinaturaDataurl, 'form-recuperacao');
+    } catch (e) {}
+    sujo = true;
+    salvarSeSujo();
+    pintar();
+    return true;
+  }
+  return { abrir, fechar, automatica, preencherPadrao, preencherAutomatica, aoSalvarFicha, aoCarregarFicha, aoZerarFicha, aoNavegar, antesDeImprimir, salvarSeSujo, temSrpaLigada,
     ativo: () => ativo, pintar, ctxFicha };
 })();

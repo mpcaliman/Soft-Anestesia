@@ -27996,6 +27996,48 @@ await test('Agenda: ❌ Desmarcar deixa o compromisso Cancelado, com nota, e lib
   await page.close();
 });
 
+await test('Ficha aberta + ⚡ SRPA automática: fica na ficha, Finalizar finaliza ficha e SRPA e abre o 💰 Gerar financeiro', async () => {
+  const page = await novaPagina();
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const W = ms => new Promise(res => setTimeout(res, ms));
+    window.confirm = () => true;
+    ['anestesia', 'recuperacao', 'financeiro'].forEach(m => store.setList(m, []));
+    ui.navegar('anestesia'); await W(500); try { modal.close(); } catch (e) {} await W(200);
+    const f = document.getElementById('form-anestesia');
+    const set = (n, v) => { const el = f.querySelector('[name="' + n + '"]'); if (el) { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); } };
+    set('paciente_nome', 'Ficha Srpa Auto Teste'); set('data_anestesia', utils.hojeISO());
+    set('procedimento', 'Colecistectomia'); set('hora_sala_saida', '12:00'); set('anestesiologista', 'Dr Sintetico');
+    try { anestesia.vitais.add(false, { hora: '11:50', pas: '120', pad: '80', fc: '72', spo2: '98' }); } catch (e) {}
+    document.getElementById('ficha-srpa-auto').click(); await W(300);
+    document.querySelector('#modal-footer .btn-primary').click(); await W(900);
+    const ficha = store.list('anestesia')[0];
+    out.ficouNaFicha = state.currentModule === 'anestesia' && f.querySelector('[name="paciente_nome"]').value === 'Ficha Srpa Auto Teste';
+    out.fichaAberta = !!ficha && !ficha._finalizado;
+    out.srpaPreenchida = !!fichaSrpa.ativo() && !!document.querySelector('#form-recuperacao [name="alta"]').value;
+    const fin = Array.from(document.querySelectorAll('#module-anestesia .action-bar button')).find(b => b.getAttribute('data-soft-name-click') === 'anestesia.finalizar' || /anestesia\.finalizar/.test(b.getAttribute('onclick') || ''));
+    fin.click();
+    let viuCobranca = false;
+    for (let i = 0; i < 10; i++) {
+      await W(500);
+      const t = (document.getElementById('modal-title') || {}).textContent || '';
+      if (/Conferir/.test(t)) { const b = Array.from(document.querySelectorAll('#modal button')).find(x => /mesmo assim/i.test(x.textContent)); if (b) b.click(); }
+      if (/financeiro/i.test(t) && document.getElementById('modal-backdrop').classList.contains('show')) { viuCobranca = true; break; }
+    }
+    out.abriuCobranca = viuCobranca;
+    const fx = store.list('anestesia')[0];
+    out.fichaFinalizada = !!fx && !!fx._finalizado;
+    out.srpaFinalizada = store.list('recuperacao').length === 1 && !!store.list('recuperacao')[0]._finalizado;
+    try { modal.close(); } catch (e) {}
+    ['anestesia', 'recuperacao', 'financeiro'].forEach(m => store.setList(m, []));
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
 await test('SRPA na ficha não mexe no rascunho de OUTRO paciente do módulo SRPA; barra enxuta sem laço de atualização', async () => {
   const page = await novaPagina();
   await page.setViewportSize({ width: 1400, height: 900 });
