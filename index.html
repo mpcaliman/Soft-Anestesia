@@ -5105,7 +5105,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-08b</b><br>
+    v7.1 · build <b id="build-tag">2026-12-09a</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -15226,7 +15226,7 @@ const conexao = {
     try { n += persistenciaCloudFirst.pendentesConhecidos(); } catch (e) {}
     try {
       Object.keys(arquivo.PRAZOS || {}).forEach(mod => {
-        (store.list(mod) || []).forEach(it => { if (it && it._id && !it._relUpdatedAt) n++; });
+        ((store.listaLeitura ? store.listaLeitura(mod) : store.list(mod)) || []).forEach(it => { if (it && it._id && !it._relUpdatedAt) n++; });
       });
     } catch (e) {}
     return n;
@@ -17751,8 +17751,15 @@ const escritaContinua = {
     });
   },
 
+  /* a cada tecla só o barato (tem _id e há o que gravar); a conferência
+     completa (registro existe e não está finalizado) fica no gravar */
   agendar(mod, espera) {
-    if (!escritaContinua.podeGravar(mod)) return;
+    try {
+      const f = document.getElementById('form-' + mod);
+      const idEl = f && f.querySelector('[name="_id"]');
+      if (!idEl || !idEl.value) return;
+      if (typeof state !== 'undefined' && !state.dirty) return;
+    } catch (e) { return; }
     clearTimeout(escritaContinua._timers[mod]);
     escritaContinua._timers[mod] = setTimeout(() => escritaContinua.gravar(mod), espera);
   },
@@ -29532,18 +29539,26 @@ const histAutocomplete = {
   _MODULOS: ['pre', 'consulta', 'anestesia', 'recuperacao', 'termo', 'prescricao', 'risco', 'financeiro', 'orcamento', 'agenda', 'pacientes'],
 
   /* Reúne valores únicos já usados naquele campo, em todos os registros salvos */
+  /* SUGESTÕES SEM PESAR NA DIGITAÇÃO. Varria 11 módulos copiados inteiros a
+     cada tecla dos campos com sugestão. Agora lê sem copiar e guarda o
+     resultado por 20 s por campo — sugestão de 20 s atrás serve igual. */
+  _cache: {},
   _coletar(name) {
+    const c = histAutocomplete._cache[name];
+    if (c && Date.now() - c.t < 20000) return c.v.slice();
     /* cada uso conta: entre "Unimed" e "UNIMED", sugere-se a grafia mais usada */
     const todos = [];
     histAutocomplete._MODULOS.forEach(m => {
       try {
-        store.list(m).forEach(reg => {
+        (store.listaLeitura ? store.listaLeitura(m) : store.list(m)).forEach(reg => {
           const v = reg[name];
           if (typeof v === 'string' && v.trim()) todos.push(v);
         });
       } catch (e) {}
     });
-    return utils.grafiasUnicas(todos).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    const v = utils.grafiasUnicas(todos).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    histAutocomplete._cache[name] = { t: Date.now(), v };
+    return v.slice();
   },
 
   /* Liga o autocomplete genérico a um input, usando o histórico do campo */
@@ -44680,6 +44695,19 @@ const anestesia = {
     const asA = (docA.assinatura && typeof docA.assinatura === 'object') ? docA.assinatura : {};
     let nomeProf = asA.anestesiologista || (docA.equipe && docA.equipe.anestesiologista) || '';
     if (!nomeProf) { try { nomeProf = financeiro.anestesistaCampo.padrao() || ''; } catch (e) {} }
+    /* FICHA AINDA ABERTA (botão ⚡ da seção SRPA). Este caminho foi escrito
+       para depois da ficha finalizada: ia para a SRPA, finalizava só ela e,
+       ao fechar a impressão, ZERAVA a ficha — que ficava sem finalizar e sem
+       a janela da cobrança. Com a ficha aberta, a SRPA automática entra na
+       seção e é finalizada junto, no Finalizar da ficha (que abre o
+       💰 Gerar financeiro). */
+    if (!docA._finalizado && window.fichaSrpa && typeof fichaSrpa.preencherAutomatica === 'function' &&
+        typeof state !== 'undefined' && state.currentModule === 'anestesia') {
+      const ok = fichaSrpa.preencherAutomatica({ entrada, alta, responsavel: nomeProf, crm: asA.crm || '', assinaturaDataurl: asA.dataurl || '',
+        base: { pas: vq('pas'), pad: vq('pad'), fc: vq('fc') } });
+      if (ok) toast('⚡ SRPA sem intercorrências preenchida na ficha — revise e use ✅ Finalizar: ficha e SRPA saem juntas e a cobrança abre.', 'success');
+      return;
+    }
     window.location.hash = 'recuperacao';
     setTimeout(() => {
       recuperacao.novo();
@@ -44726,7 +44754,8 @@ const anestesia = {
         } catch (e) {}
         /* Ao FECHAR o preview, os formulários são ZERADOS — o caso é
            finalizado e nada dele pode sobrar para o próximo paciente. */
-        printPreview._zerarFichaAoFechar = true;
+        /* só zera ao fechar se a ficha já estiver finalizada — nunca um caso aberto */
+        try { const fz = store.getById('anestesia', anestesiaId); printPreview._zerarFichaAoFechar = !!(fz && fz._finalizado); } catch (e) {}
         setTimeout(() => printPreview.abrirConjunto(), 500);
       }
     }, 350);
@@ -44973,13 +45002,15 @@ function autoSaveAnestesia() {
   /* registro FINALIZADO reaberto (ver/imprimir) não gera auto-save nem rascunho */
   try { if (rascunhos._formEhFinalizado('anestesia')) return; } catch (e) {}
   try {
-    const data = anestesia.coletarEstruturado();
-    data._meta = { salvoEm: new Date().toISOString() };
     /* A recuperação canônica é o rascunho por clínica logo abaixo. A chave
        antiga só continua no modo demonstração/legado; no ambiente conectado
-       ela não pode criar uma segunda cópia clínica em claro. */
-    if (!store.cloudOnlyAtivo()) localStorage.setItem(STORAGE.autosave, JSON.stringify(data));
-    else localStorage.removeItem(STORAGE.autosave);
+       ela não pode criar uma segunda cópia clínica em claro — e lá a ficha
+       não é montada duas vezes (o rascunho já monta a sua). */
+    if (!store.cloudOnlyAtivo()) {
+      const data = anestesia.coletarEstruturado();
+      data._meta = { salvoEm: new Date().toISOString() };
+      localStorage.setItem(STORAGE.autosave, JSON.stringify(data));
+    } else localStorage.removeItem(STORAGE.autosave);
     /* Atualiza também o rascunho ativo (múltiplas fichas simultâneas) */
     try { rascunhos.salvarAtual('anestesia'); rascunhos.renderAbas('anestesia'); } catch (e) {}
     setSavedStatus('Rascunho atualizado · enviando…');

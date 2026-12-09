@@ -389,11 +389,17 @@ const store = {
     } catch { return []; }
   },
   list(modKey) {
+    try { return store._clone(store._listaBruta(modKey)); }
+    catch { return []; }
+  },
+  /* a lista "de verdade" (memória ou disco), SEM cópia: só para leitura
+     interna — quem altera usa list() */
+  _listaBruta(modKey) {
     try {
       store._garantirContexto();
       /* Cadastros também recebem escritas diretas de clinicaSync. Só os
          prontuários cloud-only usam a memória como fonte da lista. */
-      if (store._semPersistenciaClinica(modKey) && store._memoria.has(modKey)) return store._clone(store._memoria.get(modKey));
+      if (store._semPersistenciaClinica(modKey) && store._memoria.has(modKey)) return store._memoria.get(modKey) || [];
       const arr = JSON.parse(localStorage.getItem(STORAGE[modKey]) || '[]');
       if (!Array.isArray(arr) || !arr.length) {
         store._lembrar(modKey, Array.isArray(arr) ? arr : []);
@@ -403,7 +409,7 @@ const store = {
       const b = store._blobs();
       if (Object.keys(b).length) arr.forEach(it => store._hidratar(it, b));
       store._lembrar(modKey, arr);
-      return store._clone(arr);
+      return arr;
     }
     catch { return []; }
   },
@@ -802,9 +808,18 @@ const store = {
     }
     return true;
   },
+  /* UM REGISTRO, NÃO A LISTA INTEIRA. getById copiava a lista do módulo
+     inteira para devolver um item — e é chamado a cada tecla da ficha. Com
+     centenas de fichas, cada tecla custava dezenas de milissegundos. Quando a
+     lista já está na memória, procura nela e copia só o item achado (quem
+     chama continua recebendo uma cópia que pode alterar). */
   getById(modKey, id) {
-    return store.list(modKey).find(x => x._id === id);
+    const it = store._listaBruta(modKey).find(x => x && x._id === id);
+    return it ? store._clone(it) : undefined;
   },
+  /* SÓ LEITURA, SEM CÓPIA: para contar e sugerir. Quem usa não pode alterar
+     os objetos devolvidos. */
+  listaLeitura(modKey) { return store._listaBruta(modKey); },
   last(modKey) {
     return store.list(modKey)[0];
   }

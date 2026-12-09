@@ -21,7 +21,7 @@
     var mod = (location.hash||'').replace('#','').split('/')[0];
     /* sem paciente na ficha, a faixa fica vazia — escondida não basta: o
        nome do anterior continuava ali e voltava à tela */
-    if (!nome) { b.classList.remove('on'); b.innerHTML = ''; return; }
+    if (!nome) { b.classList.remove('on'); if (b._ultimoHtml !== '') { b.innerHTML = ''; b._ultimoHtml = ''; } return; }
     if (mod !== 'anestesia') { b.classList.remove('on'); return; }
     var idade = v('paciente_idade'), peso = v('paciente_peso'), imc = v('paciente_imc');
     var asa = v('pre_asa') || v('asa'), alerg = v('pre_alergias');
@@ -32,7 +32,8 @@
     if (alerg) html += nega
       ? '<span class="ft-badge ft-alergia-nega">ALERGIAS: NEGA</span>'
       : '<span class="ft-badge ft-alergia">⚠ ALERGIA: '+esc(alerg.toUpperCase().slice(0,40))+'</span>';
-    b.innerHTML = html;
+    /* só reescreve se mudou: a faixa é refeita a cada tecla e a cada 3 s */
+    if (b._ultimoHtml !== html) { b.innerHTML = html; b._ultimoHtml = html; }
     b.classList.add('on');
   }
   function syncMod(){
