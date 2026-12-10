@@ -320,6 +320,7 @@ const agendaView = {
           ${btnConfirmar}
           ${(!x.status || x.status === 'agendado') ? `<button class="btn btn-xs" data-wa-enviar="${utils.escapeAttr(x._id)}" onclick="whatsappConf.enviar(${utils.jsArg(x._id)})" title="Enviar a confirmação da consulta pelo WhatsApp (Confirmar / Remarcar / Cancelar)">📲</button>` : ''}
           <button class="btn btn-xs" onclick="msgProntas.escolher(${utils.jsArg(x._id)})" title="Mensagem pelo WhatsApp: confirmação, lembrete, remarcar, desmarcação">💬</button>
+          ${x.status === 'faltou' ? `<button class="btn btn-xs" onclick="agenda.faltou(${utils.jsArg(x._id)}, true)" title="Desfazer a falta">↩ Falta</button>` : (x.status !== 'cancelado' && x.status !== 'realizado' ? `<button class="btn btn-xs btn-warning" onclick="agenda.faltou(${utils.jsArg(x._id)})" title="O paciente não veio">🚫 Faltou</button>` : '')}
           <button class="btn btn-xs btn-success" onclick="agenda.atender(${utils.jsArg(x._id)})" title="Iniciar atendimento (Consulta/Pré/Anestesia conforme o tipo)">▶ Atender</button>
           <button class="btn btn-xs" onclick="agenda.editar(${utils.jsArg(x._id)})">Editar</button>
           <button class="btn btn-xs btn-danger" onclick="agenda.excluir(${utils.jsArg(x._id)})">Excluir</button>

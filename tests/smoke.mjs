@@ -704,7 +704,7 @@ await test('Meu dia: casos de hoje cruzados por paciente com estados de cada eta
       temIniciar: html.includes('▶ Iniciar'),                  // Bruno
       temFichaOk: html.includes('Ficha ✓'),                    // Ana
       temFichaRasc: html.includes('Ficha…'),                   // Carla
-      temFinPend: html.includes('Fin…'),                       // Ana (pendente)
+      temFinPend: html.includes('A receber'),                       // Ana (pendente)
       resumoTemCasos: resumo.includes('Casos hoje')
     };
   });
@@ -14962,7 +14962,7 @@ await test('Meu dia diz POR QUE não há financeiro quando o documento está em 
       const d = document.createElement('div'); d.innerHTML = meuDia._chipFin(c);
       return d.textContent;
     };
-    out.finalizadaTemFin = /Fin/.test(txt('ARTHUR'));
+    out.finalizadaTemFin = /A receber|Recebido/.test(txt('ARTHUR'));
     out.preRascunhoExplica = /falta finalizar/.test(txt('SILMARIA'));
     out.consultaRascunhoExplica = /falta finalizar/.test(txt('JOTENILDO'));
     /* quem não tem documento nenhum não pode ser acusado de "falta finalizar" */
@@ -21182,7 +21182,7 @@ await test('Documento finalizado sem lançamento: o Meu dia oferece gerar, em ve
 
     /* ---- já tendo lançamento, nada muda ---- */
     const comFin = meuDia._chipFin({ pre: { _id: 'p4', _finalizado: true }, fin: { _id: 'x', status: 'recebido' } });
-    out.comFinNaoOferece = !/gerar financeiro/.test(comFin) && /Fin ✓/.test(comFin);
+    out.comFinNaoOferece = !/gerar financeiro/.test(comFin) && /Recebido ✓/.test(comFin);
 
     /* ---- o botão abre a janela da cobrança para aquele documento ---- */
     const doc = { _id: 'p5', _finalizado: true, paciente_nome: 'Sabrina Coelho' };
@@ -24828,7 +24828,7 @@ await test('Cobrança ao finalizar: clique fora/Esc não somem com a janela, out
     store.save('financeiro', { paciente: 'Paciente Data', data_proc: '', _origemId: f2._id, _origemTipo: 'anestesia', _origemLinhaId: '', status: 'pendente' });
     const c2 = meuDia.coletar().find(c => c.ficha && c.ficha._id === f2._id);
     out.achouPorOrigem = !!(c2 && c2.fin);
-    out.chipData = c2 && /Fin…/.test(meuDia._chipFin(c2)) && /⚠ data/.test(meuDia._chipFin(c2));
+    out.chipData = c2 && /A receber/.test(meuDia._chipFin(c2)) && /⚠ outra data/.test(meuDia._chipFin(c2));
     /* decidido "não gerar": não acusa falta */
     const f3 = store.save('anestesia', { paciente: { nome: 'Paciente Nao' }, procedimento: { data: hoje, descricao: 'X' }, _finalizado: true });
     fin.finalizacao.registrarDecisao('anestesia', f3._id, false);
@@ -27819,6 +27819,7 @@ await test('Portal na equipe: pedido vira Agenda + cadastro + alerta; lista de e
     const cad = (store.list('pacientes') || []).find(p => p.nome === 'Portal Sintetico Teste');
     out.agenda = !!ag && ag._id === 'portal_ped-1' && ag.hora === '10:00' && ag._portalAlerta === 'novo' && ag.status === 'agendado';
     out.cadastroNovo = !!cad && cad._conferir && cad._origemPortal && ag._patientRef === cad._id;
+    out.cadastroFormatado = cad.cpf === '529.982.247-25' && cad.telefone === '(73) 99999-0000';
     out.alerta = portalPaciente.alertas().some(a => a.tipo === 'novo' && a.nome === 'Portal Sintetico Teste');
     /* remarcou pelo portal: alerta e contagem */
     const ag2 = portalPaciente.aplicarPedido(Object.assign({}, ped, { inicio: amanha + 'T10:30:00-03:00', fim: amanha + 'T11:00:00-03:00', alteracoes: [{ acao: 'remarcou' }] }));
@@ -28247,6 +28248,100 @@ await test('Paciente conectado: abas Novidades, Contatos (com o que foi enviado)
   await page.close();
 });
 
+await test('Portal: o sistema manda a cópia mínima do cadastro (CPF só em hash), só o que mudou, sem nada legível no aparelho', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const ant = store.list('pacientes');
+    store.setList('pacientes', []);
+    const p1 = store.save('pacientes', { nome: 'Envio Cadastro Teste', cpf: '529.982.247-25', nascimento: '1980-05-01', telefone: '(73) 99999-1234', plano: 'Unimed', carteirinha: '0286 1234' });
+    store.save('pacientes', { nome: 'Sem Cpf Teste', nascimento: '1990-01-01' });
+    store.save('pacientes', { nome: 'Particular Teste', cpf: '111.444.777-35', nascimento: '1970-01-01', telefone: '73988880000', plano: 'Particular' });
+    const rpcO = nuvemReq.rpc, dispO = cloudRel.disponivel, idO = ambiente.id;
+    const lotes = []; nuvemReq.rpc = async (n, b) => { if (n === 'app_portal_cadastros') lotes.push(b); return 1; };
+    cloudRel.disponivel = () => true; ambiente.id = () => 'org-cad-teste';
+    try { localStorage.removeItem('medsys.v7.portal_cad:org-cad-teste'); } catch (e) {}
+    await portalPaciente.enviarCadastros();
+    const up = (lotes[0] || {}).p_upsert || [];
+    const dados = JSON.stringify(up);
+    out.soComCpf = up.length === 2 && /^[0-9a-f]{64}$/.test(up[0].h) && !/529|98224725|111\.444/.test(dados);
+    const u = up.find(x => x.d.nome === 'Envio Cadastro Teste');
+    out.minimo = !!u && u.d.celular === '73999991234' && u.d.pagamento === 'plano' && u.d.plano === 'Unimed' && u.d.carteirinha === '0286 1234' && Object.keys(u.d).length === 5;
+    out.particular = up.some(x => x.d.nome === 'Particular Teste' && x.d.pagamento === 'particular' && x.d.carteirinha === '');
+    lotes.length = 0; await portalPaciente.enviarCadastros();
+    out.naoReenvia = lotes.length === 0;
+    const e1 = store.getById('pacientes', p1._id); e1.carteirinha = '0286 9999'; store.save('pacientes', e1);
+    await portalPaciente.enviarCadastros();
+    out.soMudou = lotes.length === 1 && lotes[0].p_upsert.length === 1 && lotes[0].p_upsert[0].d.carteirinha === '0286 9999';
+    const guardado = localStorage.getItem('medsys.v7.portal_cad:org-cad-teste') || '';
+    out.aparelhoOpaco = !!guardado && !/1980|Envio|Unimed|0286/.test(guardado);
+    nuvemReq.rpc = rpcO; cloudRel.disponivel = dispO; ambiente.id = idO;
+    try { localStorage.removeItem('medsys.v7.portal_cad:org-cad-teste'); } catch (e) {}
+    store.setList('pacientes', ant);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Agenda: 🚫 Faltou no balão conta nas bolinhas (vermelha 1, roxa 2+) e dá para desfazer', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const W = ms => new Promise(res => setTimeout(res, ms));
+    window.confirm = () => true;
+    store.setList('agenda', []);
+    const hoje = utils.hojeISO();
+    const a1 = store.save('agenda', { data: hoje, hora: '09:00', paciente: 'Falta Sintetica Teste', status: 'confirmado', tipo: 'Consulta' });
+    const a2 = store.save('agenda', { data: hoje, hora: '10:00', paciente: 'Falta Sintetica Teste', status: 'agendado', tipo: 'Consulta' });
+    ui.navegar('agenda'); await W(300);
+    agTimeline.lista(true); agTimeline.irPara(hoje, 'dia'); await W(50);
+    const it = document.querySelector('[data-agv-id="' + a1._id + '"]');
+    it.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    if (document.getElementById('agv-pop').style.display === 'none') it.click();
+    await W(30);
+    const bt = Array.from(document.querySelectorAll('#agv-pop button')).find(b => /Faltou/.test(b.textContent));
+    out.botao = !!bt;
+    bt.click(); await W(100);
+    const f1 = store.getById('agenda', a1._id);
+    out.marcou = f1.status === 'faltou' && /Faltou/.test(f1.observacoes) && f1._statusAntesFalta === 'confirmado';
+    out.bolaVermelha = /falta1/.test(agendaView.marcas(store.getById('agenda', a2._id)));
+    agenda.faltou(a2._id); await W(50);
+    out.bolaRoxa = /falta2/.test(agendaView.marcas(store.getById('agenda', a2._id)));
+    agenda.faltou(a1._id, true); await W(50);
+    const d1 = store.getById('agenda', a1._id);
+    out.desfez = d1.status === 'confirmado' && !d1._statusAntesFalta && /falta1/.test(agendaView.marcas(d1));
+    store.setList('agenda', []);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Meu dia: compromisso da agenda + pré feita sem vínculo do mesmo paciente viram UMA linha; homônimos com chaves diferentes não', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const hoje = utils.hojeISO();
+    const ants = {}; ['agenda', 'pre', 'financeiro', 'pacientes'].forEach(m => { ants[m] = store.list(m); store.setList(m, []); });
+    store.save('agenda', { data: hoje, hora: '15:30', paciente: 'Nubia Sintetica Vasconcelos', status: 'confirmado', tipo: 'Consulta' });
+    store.save('pre', { paciente_nome: 'Nubia Sintetica Vasconcelos', data_avaliacao: hoje, cirurgia: 'Colecistectomia' });
+    let cs = meuDia.coletar().filter(c => /Nubia Sintetica/.test(c.nome));
+    out.umaLinha = cs.length === 1 && !!cs[0].agenda && !!cs[0].pre && cs[0].hora === '15:30';
+    /* dois compromissos com o mesmo nome no dia: não junta (ambíguo) */
+    store.save('agenda', { data: hoje, hora: '17:00', paciente: 'Nubia Sintetica Vasconcelos', status: 'agendado', tipo: 'Consulta' });
+    cs = meuDia.coletar().filter(c => /Nubia Sintetica/.test(c.nome));
+    out.ambiguoSeparado = cs.length === 3;
+    ['agenda', 'pre', 'financeiro', 'pacientes'].forEach(m => store.setList(m, ants[m]));
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
 await test('Agenda: ❌ Desmarcar deixa o compromisso Cancelado, com nota, e libera o horário', async () => {
   const page = await novaPagina();
   const r = await page.evaluate(async () => {
@@ -28456,6 +28551,8 @@ await test('Portal do paciente (portal.html): agenda só nos horários livres, e
     documentosDaPessoa: async (o, h, n) => t.docs.filter(d => d.cpf_hash === h && d.nascimento === n), documento: async (id) => t.docs.find(d => d.id === id) || null,
     inserirDocumento: async (r) => { t.docs.push({ ...r }); }, atualizarDocumento: async (id, patch) => { Object.assign(t.docs.find(d => d.id === id), patch); },
     cancelarDocumentosRef: async () => {},
+    cadastro: async (o, hh, n) => (hh === createHash('sha256').update(ORG + ':' + '39053344705').digest('hex') && n === '1975-03-03')
+      ? { dados: { nome: 'Joana Conhecida Teste', celular: '73988884321', pagamento: 'plano', plano: 'Unimed', carteirinha: '0286 9911 7788' }, updated_at: '2026-12-01T00:00:00Z' } : null,
   };
   const storage = { put: async (p, b) => { t.arquivos.set(p, Buffer.from(b)); }, get: async (p) => t.arquivos.get(p) || null };
   const pdf = { assinar: async (orig, info) => Buffer.concat([Buffer.from(orig), Buffer.from('\n%ASSINADO ' + info.codigo)]) };
@@ -28520,6 +28617,10 @@ await test('Portal do paciente (portal.html): agenda só nos horários livres, e
     await page.click('text=Continuar');
     const campos = await page.$$('.pt-campo input');
     out.cpfJaPreenchido = (await campos[1].inputValue()).replace(/\D/g, '') === '52998224725';
+    /* data DIGITADA com barras automáticas (sem o calendário do celular) */
+    out.dataJaPreenchida = (await campos[2].inputValue()) === '01/05/1980' && (await campos[2].getAttribute('inputmode')) === 'numeric';
+    await campos[2].fill(''); await campos[2].type('01051980');
+    out.dataDigitada = (await campos[2].inputValue()) === '01/05/1980';
     await campos[0].fill('Paciente Sintetico Portal');
     await campos[3].fill('73999990000');
     out.celFormatado = (await campos[3].inputValue()) === '(73) 99999-0000' && (await campos[1].inputValue()) === '529.982.247-25';
@@ -28527,6 +28628,9 @@ await test('Portal do paciente (portal.html): agenda só nos horários livres, e
     await page.selectOption('.pt-campo select', 'Unimed');
     const vis = async rot => page.evaluate(r => [...document.querySelectorAll('.pt-campo label')].some(l => l.textContent.startsWith(r) && l.offsetParent !== null), rot);
     out.unimedSoCarteirinha = (await vis('Número da carteirinha')) && !(await vis('Nome do plano'));
+    await page.fill('.pt-campo input[maxlength="40"]', '02862501001206004');
+    out.unimedFormatada = (await page.$eval('.pt-campo input[maxlength="40"]', e => e.value)) === '0286.250100120600-4';
+    await page.$eval('.pt-campo input[maxlength="40"]', e => { e.value = ''; });
     /* carteirinha por FOTO: lida no aparelho (worker do próprio site, sem serviço externo) e preenchida */
     const png = await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 1000; c.height = 600; const g = c.getContext('2d');
       g.fillStyle = '#0a7d4a'; g.fillRect(0, 0, 1000, 600); g.fillStyle = '#fff'; g.font = 'bold 64px Arial'; g.fillText('UNIMED', 60, 120);
@@ -28614,6 +28718,27 @@ await test('Portal do paciente (portal.html): agenda só nos horários livres, e
     await page.waitForSelector('text=Pronto! Você está na lista de espera');
     const pe = t.pedidos.find(p => p.status === 'espera');
     out.esperaGravou = !!pe && pe.inicio === null && pe.paciente.cirurgia_proxima_semana === true;
+    /* PACIENTE JÁ CONHECIDO (0042): CPF + nascimento do cadastro → nome e plano preenchidos,
+       celular e carteirinha parcialmente ocultos; ✏️ Corrigir libera; confirmar usa o inteiro */
+    await page.click('text=Voltar ao início');
+    await page.click('text=Agendar consulta');
+    await page.click('text=Pré-anestésico — vou fazer uma cirurgia');
+    const ic = await page.$$('.pt-campo input');
+    await ic[0].fill('39053344705'); await ic[1].fill('1975-03-03');
+    await page.click('button.pt-btn:has-text("Continuar")');
+    await page.waitForSelector('.pt-hora');
+    await page.click('.pt-hora >> nth=0');
+    await page.click('text=Continuar');
+    await page.waitForSelector('text=Que bom ver você de novo, Joana');
+    const cc = await page.$$('.pt-campo input');
+    out.conhecidoNome = (await cc[0].inputValue()) === 'Joana Conhecida Teste';
+    out.conhecidoMascara = (await cc[3].inputValue()) === '(73) •••••-4321' && await cc[3].evaluate(e => e.readOnly) &&
+      (await page.$eval('.pt-campo input[maxlength="40"]', e => e.value)) === '••••7788' && (await page.$eval('.pt-campo select', e => e.value)) === 'Unimed';
+    await page.check('text=Li e concordo com o envio');
+    await page.locator('button.pt-btn', { hasText: 'Agendar' }).click();
+    await page.waitForSelector('text=Tudo certo!');
+    const pc = t.pedidos.find(p => p.paciente && p.paciente.nome === 'Joana Conhecida Teste');
+    out.conhecidoCompletou = !!pc && pc.paciente.celular === '73988884321' && pc.paciente.carteirinha === '0286 9911 7788';
     out.semErros = erros.length === 0;
     const falhas = Object.keys(out).filter(k => !out[k]);
     assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(out) + ' ' + erros.join(' | '));

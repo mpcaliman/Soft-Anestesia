@@ -172,6 +172,33 @@ const meuDia = {
         }
       }
     });
+    /* AGENDA + ATENDIMENTO SEM VÍNCULO (pedido dele, 10/12): a pré/consulta/ficha
+       feita fora do ▶ Atender (ou migrada) não tem o caso da agenda, e o mesmo
+       paciente aparecia DUAS vezes — o compromisso vazio e o atendimento com
+       Pré ✓ e Fin. Junta só quando é seguro: hoje, mesmo nome, UM compromisso
+       só da agenda e UM atendimento sem agenda com esse nome, e as chaves
+       fortes (CPF/nascimento) não divergem. Homônimos no mesmo dia continuam
+       separados. */
+    const temDoc = c => !!(c.pre || c.consulta || c.ficha || c.srpa || c.fin);
+    const porNome = {};
+    Object.keys(casos).forEach(k => { const n = meuDia._norm(casos[k].nome); (porNome[n] = porNome[n] || []).push(k); });
+    Object.keys(porNome).forEach(n => {
+      const ks = porNome[n];
+      const soAgenda = ks.filter(k => casos[k].agenda && !temDoc(casos[k]));
+      const soDoc = ks.filter(k => !casos[k].agenda && temDoc(casos[k]));
+      if (soAgenda.length !== 1 || soDoc.length !== 1 || ks.length !== 2) return;
+      const A = casos[soAgenda[0]], D = casos[soDoc[0]];
+      const docPrinc = D.ficha || D.pre || D.consulta || D.srpa || D.fin;
+      let chA = '', chD = '';
+      try { chA = linker._chavePaciente(A.agenda) || ''; } catch (e) {}
+      try { chD = linker._chavePaciente(docPrinc) || ''; } catch (e) {}
+      if (chA && chD && chA !== chD && chA.slice(0, 4) === chD.slice(0, 4)) return;   /* mesmo tipo de chave, valores diferentes: outra pessoa */
+      ['ficha', 'pre', 'consulta', 'srpa', 'fin', 'finOutraData'].forEach(f => { if (D[f] && !A[f]) A[f] = D[f]; });
+      if (D.fins && D.fins.length && !(A.fins && A.fins.length)) A.fins = D.fins;
+      if (!A.procedimento) A.procedimento = D.procedimento;
+      A._juntadoPorNome = true;
+      delete casos[soDoc[0]];
+    });
     return Object.values(casos).sort((a, b) => (a.hora || '99:99').localeCompare(b.hora || '99:99'));
   },
 
@@ -332,7 +359,7 @@ const meuDia = {
     }
     const ok = !!c.fin.pago || c.fin.status === 'recebido' || c.fin.status === 'finalizado';
     const outra = c.finOutraData ? ' — lançado com data ' + (/^\d{4}-\d{2}-\d{2}/.test(c.finOutraData) ? c.finOutraData.slice(0, 10).split('-').reverse().join('/') : c.finOutraData) + '; confira a data do procedimento' : '';
-    return '<button type="button" class="md-chip ' + (ok ? 'md-ok' : 'md-meio') + '" onclick="dashboard._abrirFicha(\'financeiro\',' + utils.jsArg(c.fin._id) + ')" title="' + utils.escapeAttr((ok ? 'Financeiro ok — abrir' : 'Financeiro pendente — abrir') + outra) + '">💰 ' + (ok ? 'Fin ✓' : 'Fin…') + (c.finOutraData ? ' ⚠ data' : '') + '</button>';
+    return '<button type="button" class="md-chip ' + (ok ? 'md-ok' : 'md-meio') + '" onclick="dashboard._abrirFicha(\'financeiro\',' + utils.jsArg(c.fin._id) + ')" title="' + utils.escapeAttr((ok ? 'Financeiro recebido — abrir' : 'Financeiro lançado, ainda a receber — abrir') + outra) + '">💰 ' + (ok ? 'Recebido ✓' : 'A receber') + (c.finOutraData ? ' · ⚠ outra data' : '') + '</button>';
   },
 
   /* Abre a MESMA janela de finalização, depois do fato. O caminho normal é no

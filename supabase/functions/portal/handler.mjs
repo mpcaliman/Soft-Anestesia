@@ -235,6 +235,35 @@ export function createPortalHandler({ env, getUser, db, storage, pdf, agora = ()
     return false;
   }
   const recusaRestrito = () => json({ erro: MSG_RESTRITO, restrito: true }, 403);
+  /* PACIENTE JÁ CONHECIDO (0042): o mais recente entre o cadastro da clínica
+     e o último pedido feito no portal por este CPF + nascimento */
+  async function dadosConhecidos(org, cpf, nasc) {
+    if (!cpfValido(digitos(cpf)) || !dataValida(nasc)) return null;
+    const h = await cpfHash(org, cpf);
+    let cad = null, ped = null;
+    try { cad = db.cadastro ? await db.cadastro(org, h, nasc) : null; } catch (e) { cad = null; }
+    try { ped = (await db.pedidosDaPessoa(org, h, nasc)).filter(p => p && p.paciente).sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))[0] || null; } catch (e) { ped = null; }
+    const deCad = cad && cad.dados ? { nome: cad.dados.nome, celular: cad.dados.celular, pagamento: cad.dados.pagamento, plano: cad.dados.plano, carteirinha: cad.dados.carteirinha, em: cad.updated_at } : null;
+    const dePed = ped ? { nome: ped.paciente.nome, celular: ped.paciente.celular, pagamento: ped.paciente.pagamento, plano: ped.paciente.plano, carteirinha: ped.paciente.carteirinha, em: ped.created_at } : null;
+    const d = deCad && dePed ? (String(dePed.em || '') > String(deCad.em || '') ? dePed : deCad) : (deCad || dePed);
+    if (!d || !texto(d.nome, 120)) return null;
+    const pag = d.pagamento === 'plano' || (d.plano && !/particular/i.test(String(d.plano))) ? 'plano' : 'particular';
+    return { nome: texto(d.nome, 120), celular: digitos(d.celular).slice(0, 11), pagamento: pag, plano: pag === 'plano' ? texto(d.plano, 80) : '',
+      carteirinha: pag === 'plano' ? texto(d.carteirinha, 40) : '' };
+  }
+  /* ao paciente, só parcialmente: celular e carteirinha com os 4 últimos dígitos */
+  const mascaraCel = d => d.length >= 10 ? '(' + d.slice(0, 2) + ') •••••-' + d.slice(-4) : '';
+  const mascaraCart = c => { const d = String(c || '').replace(/\s+/g, ''); return d.length >= 5 ? '••••' + d.slice(-4) : ''; };
+  /* agendar/entrar na espera "com os dados de sempre": completa o que o paciente confirmou sem corrigir */
+  async function completarConhecidos(c) {
+    if (c.usar_celular_salvo !== true && c.usar_carteirinha_salva !== true) return c;
+    const d = await dadosConhecidos(c.org, c.cpf, texto(c.nascimento, 10));
+    if (!d) return c;
+    const out = Object.assign({}, c);
+    if (c.usar_celular_salvo === true && !digitos(c.celular)) out.celular = d.celular;
+    if (c.usar_carteirinha_salva === true && !texto(c.carteirinha, 40) && c.pagamento === 'plano') out.carteirinha = d.carteirinha;
+    return out;
+  }
   async function configAtiva(org) {
     const c = await db.config(org);
     return c && c.ativo ? c : null;
@@ -292,7 +321,13 @@ export function createPortalHandler({ env, getUser, db, storage, pdf, agora = ()
         return json({ erro: 'Confira o CPF e a data de nascimento.' }, 400);
       }
       if (await restrito(c.org, cfg, c.cpf)) { await db.registrarTentativa(c.org, kIp, false); return recusaRestrito(); }
-      return json({ ok: true });
+      /* quem testa muitos CPFs pelo mesmo aparelho para de receber dados (20/h) */
+      const kCon = await chave('lc', c.org, ipDe(req));
+      if ((await db.falhas(c.org, kCon, new Date(agora() - HORA).toISOString(), true)) >= 20) return json({ ok: true });
+      const d = await dadosConhecidos(c.org, c.cpf, texto(c.nascimento, 10));
+      if (!d) return json({ ok: true });
+      await db.registrarTentativa(c.org, kCon, false);
+      return json({ ok: true, cadastro: { nome: d.nome, pagamento: d.pagamento, plano: d.plano, celular: mascaraCel(d.celular), carteirinha: mascaraCart(d.carteirinha) } });
     },
     async horarios(c) {
       const cfg = await configAtiva(c.org);
@@ -314,6 +349,7 @@ export function createPortalHandler({ env, getUser, db, storage, pdf, agora = ()
       if (!cfg) return json({ erro: 'O agendamento online desta clínica não está ativo.' }, 404);
       const t = tipoDe(cfg, c.tipo);
       if (!t) return json({ erro: 'Tipo de consulta inválido.' }, 400);
+      c = await completarConhecidos(c);
       const v = validarPaciente(c, agora());
       if (v.erro) return json({ erro: v.erro }, 400);
       if (await restrito(c.org, cfg, v.cpf, v.nome, v.nascimento)) return recusaRestrito();
@@ -350,6 +386,7 @@ export function createPortalHandler({ env, getUser, db, storage, pdf, agora = ()
       if (!cfg) return json({ erro: 'O agendamento online desta clínica não está ativo.' }, 404);
       const t = tipoDe(cfg, c.tipo);
       if (!t) return json({ erro: 'Tipo de consulta inválido.' }, 400);
+      c = await completarConhecidos(c);
       const v = validarPaciente(c, agora());
       if (v.erro) return json({ erro: v.erro }, 400);
       if (await restrito(c.org, cfg, v.cpf, v.nome, v.nascimento)) return recusaRestrito();

@@ -50,12 +50,14 @@ for (const relativePath of publicAssets) {
    conferência de versão recusava montar o documento e a impressão falhava.
    Cada script do shell leva a impressão digital do próprio conteúdo na URL:
    versão nova é URL nova, e o cache antigo simplesmente não serve. */
-{
-  const shellPath = 'print-shell.html';
+/* O PORTAL DO PACIENTE TAMBÉM: o Safari do iPhone guardava o portal.js antigo
+   e o paciente via a versão anterior por horas depois de publicar. */
+for (const shellPath of ['print-shell.html', 'portal.html']) {
   const destination = resolve(distDir, shellPath);
   const original = await readFile(destination, 'utf8');
-  const versionado = original.replace(/(<script\b[^>]*\bsrc=")([^"?#]+)(")/gi, (all, a, src, b) =>
-    assets[src] ? a + src + '?v=' + assets[src].slice(0, 16) + b : all);
+  const versionado = original
+    .replace(/(<script\b[^>]*\bsrc=")([^"?#]+)(")/gi, (all, a, src, b) => assets[src] ? a + src + '?v=' + assets[src].slice(0, 16) + b : all)
+    .replace(/(<link\b[^>]*\bhref=")([^"?#]+)(")/gi, (all, a, src, b) => assets[src] ? a + src + '?v=' + assets[src].slice(0, 16) + b : all);
   if (versionado !== original) {
     await writeFile(destination, versionado, 'utf8');
     assets[shellPath] = createHash('sha256').update(Buffer.from(versionado, 'utf8')).digest('hex');

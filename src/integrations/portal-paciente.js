@@ -464,10 +464,10 @@ window.portalPaciente = (() => {
     let cad = acharPaciente(p);
     if (cad) {
       const sug = {};
-      if (digitos(p.celular) && digitos(p.celular) !== digitos(cad.telefone)) sug.telefone = p.celular;
+      if (digitos(p.celular) && digitos(p.celular) !== digitos(cad.telefone)) sug.telefone = fmtCel(p.celular);
       if (p.pagamento === 'plano' && p.plano && p.plano !== cad.plano) sug.plano = p.plano;
-      if (p.carteirinha && p.carteirinha !== cad.carteirinha) sug.carteirinha = p.carteirinha;
-      if (!cad.cpf && p.cpf) sug.cpf = p.cpf;
+      if (p.carteirinha && digitos(p.carteirinha) !== digitos(cad.carteirinha)) sug.carteirinha = fmtCart(p.carteirinha, p.plano);
+      if (!cad.cpf && p.cpf) sug.cpf = fmtCpf(p.cpf);
       const novo = Object.assign({}, cad);
       if (Object.keys(sug).length) novo._atualizacaoSugerida = Object.assign({}, cad._atualizacaoSugerida || {}, sug, { em: new Date().toISOString(), origem: 'portal' });
       const ja = new Set((cad._anexosPortal || []).map(a => a.path));
@@ -477,13 +477,18 @@ window.portalPaciente = (() => {
       if (p.pesquisa === true) novo._pesquisa = { autorizou: true, em: p.pesquisa_em || new Date().toISOString(), origem: 'portal', protocolo: ped.protocolo };
       cad = store.save('pacientes', novo);
     } else {
-      cad = store.save('pacientes', { nome: p.nome, cpf: p.cpf, nascimento: p.nascimento, telefone: p.celular, plano: p.pagamento === 'plano' ? p.plano : 'Particular',
-        carteirinha: p.carteirinha || '', responsavel: p.responsavel || null, _origemPortal: true, _conferir: true, _anexosPortal: anexos,
+      cad = store.save('pacientes', { nome: p.nome, cpf: fmtCpf(p.cpf), nascimento: p.nascimento, telefone: fmtCel(p.celular), plano: p.pagamento === 'plano' ? p.plano : 'Particular',
+        carteirinha: fmtCart(p.carteirinha, p.plano), responsavel: p.responsavel || null, _origemPortal: true, _conferir: true, _anexosPortal: anexos,
         _carteirinhaPorFoto: p.carteirinha_por_foto === true ? { em: new Date().toISOString(), protocolo: ped.protocolo } : undefined,
         _pesquisa: p.pesquisa === true ? { autorizou: true, em: p.pesquisa_em || new Date().toISOString(), origem: 'portal', protocolo: ped.protocolo } : undefined });
     }
     return { cad, convenio };
   }
+  /* o que vem do portal entra no cadastro já formatado (pontos e traços) */
+  const fmtCpf = v => { const d = digitos(v); return d.length === 11 ? d.slice(0, 3) + '.' + d.slice(3, 6) + '.' + d.slice(6, 9) + '-' + d.slice(9) : String(v || ''); };
+  const fmtCel = v => { const d = digitos(v); return d.length === 11 ? '(' + d.slice(0, 2) + ') ' + d.slice(2, 7) + '-' + d.slice(7) : d.length === 10 ? '(' + d.slice(0, 2) + ') ' + d.slice(2, 6) + '-' + d.slice(6) : String(v || ''); };
+  const fmtCart = (v, plano) => { const s = String(v || '').trim(); const d = digitos(s);
+    return /unimed/i.test(String(plano || '')) && d.length === 17 ? d.slice(0, 4) + '.' + d.slice(4, 16) + '-' + d.slice(16) : s; };
   const STATUS_AGENDA = { aguardando: 'agendado', confirmado: 'confirmado', recusado: 'cancelado', cancelado_paciente: 'cancelado', cancelado_clinica: 'cancelado' };
   function aplicarPedido(ped) {
     const id = 'portal_' + ped.id;
@@ -538,6 +543,7 @@ window.portalPaciente = (() => {
         await carregarEspera();
         await enviarRestritos();
         await enviarIdentidade();
+        await enviarCadastros();
       } catch (e) { /* migração 0039 ainda não aplicada: fica quieto */ }
       if (novos && !opts.silencioso) { try { toast('📲 ' + novos + ' novidade(s) do portal do paciente — veja na Agenda', 'info'); } catch (e) {} }
       if (n) { pintarAlertas(); try { if (state.currentModule === 'agenda') agenda.render(); } catch (e) {} try { if (state.currentModule === 'trabalho') areaTrabalho.render(); } catch (e) {} }
@@ -618,6 +624,52 @@ window.portalPaciente = (() => {
       restritosEnviados = sig;
       return true;
     } catch (e) { return false; }
+  }
+
+  /* ---------------- PACIENTE JÁ CONHECIDO NO PORTAL (0042) ----------------
+     Cópia mínima do cadastro (nome, celular, plano, carteirinha), com o CPF só
+     em hash, para o portal preencher quem digita CPF + nascimento conhecidos.
+     Na primeira vez vão todos; depois, só o que mudou. O controle do que já
+     foi fica neste aparelho só em códigos opacos, por clínica. */
+  const cpfOk = c => { const d = digitos(c); if (d.length !== 11 || /^(\d)\1{10}$/.test(d)) return false;
+    const dv = n => { let t = 0; for (let i = 0; i < n; i++) t += +d[i] * (n + 1 - i); const r = (t * 10) % 11; return r === 10 ? 0 : r; };
+    return dv(9) === +d[9] && dv(10) === +d[10]; };
+  let enviandoCad = false;
+  async function cadastrosParaPortal() {
+    const o = String(org() || '').toLowerCase();
+    const out = new Map();
+    for (const p of (store.listaLeitura ? store.listaLeitura('pacientes') : store.list('pacientes')) || []) {
+      if (!p || p._excluido) continue;
+      const cpf = digitos(p.cpf), nasc = String(p.nascimento || '').slice(0, 10);
+      if (!cpfOk(cpf) || !/^\d{4}-\d{2}-\d{2}$/.test(nasc) || !String(p.nome || '').trim()) continue;
+      const plano = String(p.plano || p.convenio || '').trim();
+      const ehPlano = !!plano && !/particular/i.test(plano);
+      const d = { nome: String(p.nome).trim().slice(0, 120), celular: digitos(p.celular || p.telefone || p.whatsapp).slice(0, 11),
+        pagamento: ehPlano ? 'plano' : 'particular', plano: ehPlano ? plano.slice(0, 80) : '', carteirinha: ehPlano ? String(p.carteirinha || '').trim().slice(0, 40) : '' };
+      const h = await sha256hex(o + ':' + cpf);
+      out.set(h + '|' + nasc, { h, n: nasc, d });
+    }
+    return out;
+  }
+  async function enviarCadastros() {
+    if (enviandoCad || !disponivel()) return 0;
+    enviandoCad = true;
+    try {
+      const chave = 'medsys.v7.portal_cad:' + String(org() || '').toLowerCase();
+      let antes = {}; try { antes = JSON.parse(localStorage.getItem(chave) || '{}') || {}; } catch (e) { antes = {}; }
+      const agora = await cadastrosParaPortal();
+      /* aqui só ficam códigos opacos (hash do hash + nascimento → hash do conteúdo):
+         nenhum dado legível do paciente fica no aparelho */
+      const sigs = {}, mudou = [];
+      for (const [k, it] of agora) { const ko = await sha256hex('k:' + k); sigs[ko] = (await sha256hex(JSON.stringify(it.d))).slice(0, 24); if (antes[ko] !== sigs[ko]) mudou.push(it); }
+      if (!mudou.length) return 0;
+      for (let i = 0; i < mudou.length; i += 200) {
+        await nuvemReq.rpc('app_portal_cadastros', { p_org: org(), p_upsert: mudou.slice(i, i + 200), p_remover: [] });
+      }
+      try { localStorage.setItem(chave, JSON.stringify(sigs)); } catch (e) {}
+      return mudou.length;
+    } catch (e) { return 0; }   /* sem a 0042: tenta de novo no próximo ciclo */
+    finally { enviandoCad = false; }
   }
 
   /* ---------------- lista de espera (lida da nuvem; nada fica no aparelho) ---------------- */
@@ -918,6 +970,6 @@ window.portalPaciente = (() => {
     Object.keys(mud || {}).forEach(k => { if (mud[k] === undefined) delete novo[k]; });
     store.save('pacientes', novo); return true;
   }
-  return { TEXTOS_PADRAO, textos, locais, salvarTextos, abrirEspera, pintarBotaoEspera, gradeOnline, slotsPeriodo, opcoesNaAgenda, abrirGrade, liberarExtra, removerExtra, formExtra, alternarBloqueio, definirBloqueio, acaoHorario, acaoDia, bloqueadoNoPortal, enviarIdentidade, reduzirLogo, hashesRestritos, enviarRestritos, atualizarCadastro, carregarEspera, listaEspera, htmlEspera, ligarEspera, decidirEspera, TIPOS, link, carregarConfig, salvarConfig, editarHorarios, renderAjustes, podeEditar, sincronizar, aplicarPedido, alertas, htmlAlertas, ligarAlertas, pintarAlertas,
+  return { enviarCadastros, cadastrosParaPortal, TEXTOS_PADRAO, textos, locais, salvarTextos, abrirEspera, pintarBotaoEspera, gradeOnline, slotsPeriodo, opcoesNaAgenda, abrirGrade, liberarExtra, removerExtra, formExtra, alternarBloqueio, definirBloqueio, acaoHorario, acaoDia, bloqueadoNoPortal, enviarIdentidade, reduzirLogo, hashesRestritos, enviarRestritos, atualizarCadastro, carregarEspera, listaEspera, htmlEspera, ligarEspera, decidirEspera, TIPOS, link, carregarConfig, salvarConfig, editarHorarios, renderAjustes, podeEditar, sincronizar, aplicarPedido, alertas, htmlAlertas, ligarAlertas, pintarAlertas,
     decidir, visto, whatsapp, waLink, enviarDaPrevia, enviarTermoParaAssinatura, baixarArquivo, baixarTermoAssinado, qrHTML, identidade, cfg: () => cfg, _set: c => { cfg = c; } };
 })();

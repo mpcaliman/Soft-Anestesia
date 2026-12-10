@@ -52,6 +52,12 @@ O `--no-verify-jwt` é necessário porque o paciente não tem login. Mesmo assim
    - grava a autorização **opcional** de pesquisa científica (só quando o paciente marca).
 3. No sistema: **Paciente conectado → ✏️ Textos** — preencha o endereço de cada local e o WhatsApp da equipe e ajuste as mensagens, se quiser (em branco = texto padrão).
 
+## 2d. Migração 0042 e nova versão da função (paciente já conhecido)
+
+1. No **SQL Editor**, rode `database/migrations/0042_portal_cadastros_preenchimento.sql`. Ela cria a cópia mínima do cadastro para o portal (nome, celular, plano e carteirinha, com o CPF só em hash). Só a função do portal lê; o app só grava. Rodar duas vezes não muda nada.
+2. Em **Edge Functions → portal → Code**, troque o `index.ts` pelo arquivo novo e clique em **Deploy** (Verify JWT desligado).
+3. Nada a fazer no sistema: com a nuvem conectada, ele envia sozinho os cadastros com CPF e data de nascimento (o primeiro envio leva alguns segundos; depois, só o que muda).
+
 ## 3. Horários (Agenda)
 
 Abra **Agenda** e clique em **🗓️ Agendamento online**. Ali você define:

@@ -5139,7 +5139,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-10h</b><br>
+    v7.1 · build <b id="build-tag">2026-12-10n</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -56570,6 +56570,30 @@ const agenda = {
     agenda._mostrarModalidade();
     { const bd = document.getElementById('ag-desmarcar-btn'); const it = id && store.getById('agenda', id);
       if (bd) bd.style.display = it && !/cancel/i.test(String(it.status || '')) ? '' : 'none'; }
+  },
+  /* FALTOU (pedido dele, 10/12): um toque marca a falta, com nota de quem e
+     quando; a falta conta nas bolinhas (vermelha 1, roxa 2+). Desfazer volta
+     ao status anterior, para quando foi marcado por engano. */
+  faltou(id, desfazer) {
+    const it = id && store.getById('agenda', id);
+    if (!it) return false;
+    let quem = ''; try { quem = (auth.usuarioAtual() || {}).usuario || ''; } catch (e) {}
+    const quando = utils.formatarData(utils.hojeISO());
+    let novo;
+    if (desfazer) {
+      if (!window.confirm('Desfazer a falta de ' + (it.paciente || '') + '?')) return false;
+      novo = Object.assign({}, it, { status: it._statusAntesFalta || 'confirmado', observacoes: [it.observacoes, '↩ Falta desfeita em ' + quando + (quem ? ' por ' + quem : '')].filter(Boolean).join('\n') });
+      delete novo._statusAntesFalta;
+    } else {
+      if (!window.confirm('Marcar que ' + (it.paciente || 'o paciente') + ' FALTOU em ' + utils.formatarData(it.data) + ' às ' + (it.hora || '') + '?\n\nA falta conta nas bolinhas da agenda (🔴 1 falta, 🟣 2 ou mais).')) return false;
+      novo = Object.assign({}, it, { status: 'faltou', _statusAntesFalta: it.status || 'agendado', observacoes: [it.observacoes, '🚫 Faltou — registrado em ' + quando + (quem ? ' por ' + quem : '')].filter(Boolean).join('\n') });
+    }
+    const salvo = store.save('agenda', novo);
+    try { store.notificarNuvem(salvo, desfazer ? 'Falta desfeita' : 'Paciente faltou'); } catch (e) {}
+    try { agendaView._histCache = null; } catch (e) {}
+    try { toast(desfazer ? '↩ Falta desfeita' : '🚫 Falta registrada', 'success'); } catch (e) {}
+    try { agenda.render(); } catch (e) {}
+    return true;
   },
   /* DESMARCAR. O compromisso não some: fica "Cancelado", com quem e quando no
      histórico, e entra no relatório ❌ Cancelados. O horário volta a ficar livre
