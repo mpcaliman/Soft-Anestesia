@@ -27774,6 +27774,7 @@ await test('Abre pela Área de trabalho (ícones de Ajustes, Paciente conectado 
     const ag = store.save('agenda', { data: amanha, hora: '10:00', paciente: 'Conectado Sintetico Teste', status: 'agendado' });
     ui.navegar('conectado'); await new Promise(res => setTimeout(res, 200));
     out.waNoModulo = document.getElementById('module-conectado').contains(document.getElementById('wa-ajustes')) && !!document.getElementById('em-ajustes');
+    pacienteConectado.aba('contatos'); await new Promise(res => setTimeout(res, 50));
     out.botoes = !!document.querySelector('[data-cx-wa="' + ag._id + '"]') && !!document.querySelector('[data-cx-em="' + ag._id + '"]');
     out.emailDoCadastro = emailConf.emailDe(ag) === 'conectado@exemplo.test';
     emailConf.salvarCfg({ ativo: true, horasAntes: 48 });
@@ -28198,6 +28199,54 @@ await test('Agenda: 📋 Lista de espera na própria Agenda, com contagem, urgen
   await page.close();
 });
 
+await test('Paciente conectado: abas Novidades, Contatos (com o que foi enviado), Textos do portal editáveis e Configurações', async () => {
+  const page = await novaPagina();
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const W = ms => new Promise(res => setTimeout(res, ms));
+    store.setList('agenda', []); store.setList('pacientes', []);
+    const amanha = (() => { const d = new Date(); d.setDate(d.getDate() + 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); })();
+    store.save('pacientes', { nome: 'Novo Pelo Link Teste', _conferir: true, _origemPortal: true });
+    const ag = store.save('agenda', { data: amanha, hora: '09:00', paciente: 'Contato Feito Teste', status: 'agendado', local: 'Consultório',
+      _wa: { enviadaEm: new Date().toISOString(), estado: 'respondida', resposta: 'Confirmar', respondidaEm: new Date().toISOString() } });
+    portalPaciente._set({ ativo: true, tipos: [{ k: 'pre', duracao: 30 }], regras: [{ dias: [1], inicio: '08:00', fim: '10:00', local: 'Hospital Sintético' }], bloqueios: [], editores: [''], lgpd_texto: 'LGPD sintética', textos: {} });
+    ui.navegar('conectado'); await W(200);
+    pacienteConectado.aba('novidades'); await W(50);
+    const nov = document.getElementById('cx-conteudo').textContent;
+    out.novidades = /Novo Pelo Link Teste/.test(nov) && /Contato Feito Teste/.test(nov) && /Confirmar/.test(nov);
+    out.contador = Number(document.getElementById('cx-n-novidades').textContent) >= 1;
+    /* mensagem pronta pelo aparelho fica registrada como contato */
+    const openO = window.open; window.open = () => null;
+    msgProntas.escolher(ag._id); await W(30);
+    document.querySelector('[data-mp]').click(); await W(50);
+    window.open = openO;
+    pacienteConectado.aba('contatos'); await W(50);
+    const ct = document.getElementById('cx-conteudo').textContent;
+    out.contatos = /WhatsApp do aparelho/.test(ct) && /WhatsApp da clínica/.test(ct) && /Resposta/.test(ct);
+    /* textos do portal: editar e salvar pela função app_portal_textos */
+    pacienteConectado.aba('textos'); await W(50);
+    const host = document.getElementById('cx-conteudo');
+    out.camposTextos = !!host.querySelector('[data-cx-t="aviso_whatsapp"]') && !!host.querySelector('[data-cx-end="Hospital Sintético"]') && !!host.querySelector('#cx-contato') && /LGPD sintética/.test(host.querySelector('#cx-lgpd').value);
+    const rpcO = nuvemReq.rpc; let enviado = null; nuvemReq.rpc = async (n, b) => { if (n === 'app_portal_textos') enviado = b.p_textos; return true; };
+    const dispO = cloudRel.disponivel; cloudRel.disponivel = () => true;
+    host.querySelector('[data-cx-t="aviso_whatsapp"]').value = 'Aviso editado teste';
+    host.querySelector('[data-cx-end="Hospital Sintético"]').value = 'Rua Sintética, 1';
+    host.querySelector('#cx-contato').value = '(73) 98888-0000';
+    host.querySelector('[data-cx-salvar-textos]').click(); await W(150);
+    out.salvouTextos = !!enviado && enviado.aviso_whatsapp === 'Aviso editado teste' && enviado.enderecos['Hospital Sintético'] === 'Rua Sintética, 1' && enviado.contato === '(73) 98888-0000' && !('boas_vindas' in enviado);
+    nuvemReq.rpc = rpcO; cloudRel.disponivel = dispO;
+    pacienteConectado.aba('config'); await W(50);
+    out.config = !document.getElementById('cx-pane-config').hidden && !!document.getElementById('wa-ajustes') && !!document.querySelector('[data-cx-horarios]') && !!document.querySelector('[data-cx-grade]');
+    pacienteConectado.aba('novidades');
+    store.setList('agenda', []); store.setList('pacientes', []); portalPaciente._set(null);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
 await test('Agenda: ❌ Desmarcar deixa o compromisso Cancelado, com nota, e libera o horário', async () => {
   const page = await novaPagina();
   const r = await page.evaluate(async () => {
@@ -28478,6 +28527,17 @@ await test('Portal do paciente (portal.html): agenda só nos horários livres, e
     await page.selectOption('.pt-campo select', 'Unimed');
     const vis = async rot => page.evaluate(r => [...document.querySelectorAll('.pt-campo label')].some(l => l.textContent.startsWith(r) && l.offsetParent !== null), rot);
     out.unimedSoCarteirinha = (await vis('Número da carteirinha')) && !(await vis('Nome do plano'));
+    /* carteirinha por FOTO: lida no aparelho (worker do próprio site, sem serviço externo) e preenchida */
+    const png = await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 1000; c.height = 600; const g = c.getContext('2d');
+      g.fillStyle = '#0a7d4a'; g.fillRect(0, 0, 1000, 600); g.fillStyle = '#fff'; g.font = 'bold 64px Arial'; g.fillText('UNIMED', 60, 120);
+      g.font = '40px Arial'; g.fillText('PACIENTE SINTETICO', 60, 300); g.font = 'bold 46px Courier New'; g.fillText('1 286 250100120600 4', 60, 400);
+      return c.toDataURL('image/png').split(',')[1]; });
+    const reqExternas = []; page.on('request', rq => { if (!/^http:\/\/127\.0\.0\.1|supabase\.co/.test(rq.url())) reqExternas.push(rq.url()); });
+    await page.setInputFiles('.pt-campo ~ input[type="file"][capture], input[type="file"][capture="environment"]', { name: 'cart.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+    await page.waitForSelector('text=Lemos:', { timeout: 60000 });
+    out.fotoLida = /250100120600/.test(await campos[4].inputValue().catch(() => '')) || /250100120600/.test(await page.$eval('.pt-campo input[maxlength="40"]', e => e.value));
+    out.fotoSemServicoExterno = reqExternas.length === 0;
+    await page.$eval('.pt-campo input[maxlength="40"]', e => { e.value = ''; });
     await page.selectOption('.pt-campo select', 'outro');
     out.outroPedeNome = (await vis('Número da carteirinha')) && (await vis('Nome do plano'));
     await page.selectOption('.pt-campo select', 'particular');
@@ -28490,13 +28550,17 @@ await test('Portal do paciente (portal.html): agenda só nos horários livres, e
     /* nascimento = hoje (o iPhone grava hoje ao tocar e fechar) conta como não preenchido */
     const hj = await page.evaluate(() => { const h = new Date(); return h.getFullYear() + '-' + String(h.getMonth() + 1).padStart(2, '0') + '-' + String(h.getDate()).padStart(2, '0'); });
     await campos[2].fill(hj);
+    out.mensagemAmigavel = /Ótima escolha/.test(await page.textContent('#pt-app')) && /pequeno cadastro/.test(await page.textContent('#pt-app'));
+    out.pesquisaOpcional = !!(await page.$('.pt-pesquisa input[type="checkbox"]')) && !(await page.$eval('.pt-pesquisa input[type="checkbox"]', e => e.checked)) && /ANÔNIMA/.test(await page.textContent('.pt-pesquisa'));
     await page.check('text=Li e concordo com o envio');
     out.nascHojeFalta = /Data de nascimento/.test(await page.textContent('.pt-erro')) && t.pedidos.length === 0;
     await campos[2].fill('1980-05-01');
     out.liberaComTudo = !(await btn.isDisabled()) && await page.$eval('.pt-erro', e => e.classList.contains('pt-oculto'));
     await btn.click();
-    await page.waitForSelector('text=Agendamento recebido');
-    out.gravou = t.pedidos.length === 1 && t.pedidos[0].paciente.nome === 'Paciente Sintetico Portal' && t.pedidos[0].status === 'aguardando';
+    await page.waitForSelector('text=Tudo certo! Recebemos o seu pedido');
+    const fim = await page.textContent('#pt-app');
+    out.infoDepois = /Mais informações serão dadas por nossa equipe pelo WhatsApp\. Fique atento!/.test(fim) && /Dificuldades e dúvidas/.test(fim) && /Local:/.test(fim);
+    out.gravou = t.pedidos.length === 1 && t.pedidos[0].paciente.nome === 'Paciente Sintetico Portal' && t.pedidos[0].status === 'aguardando' && t.pedidos[0].paciente.pesquisa === false;
     /* a equipe envia o TCLE (rota da equipe, com login) */
     const env = await (await h(new Request('https://x/functions/v1/portal?op=staff_documento', { method: 'POST', headers: { Authorization: 'Bearer jwt-ok' },
       body: JSON.stringify({ org: ORG, tipo: 'tcle', titulo: 'Termo de consentimento', nome: 'Paciente', cpf: '52998224725', nascimento: '1980-05-01', pdf: pdfMin.toString('base64') }) }))).json();
@@ -28547,7 +28611,7 @@ await test('Portal do paciente (portal.html): agenda só nos horários livres, e
     out.esperaTravadaSemLgpd = /Aceite da LGPD/.test(await page.textContent('.pt-erro')) && t.pedidos.length === antes;
     await page.check('text=Li e concordo com o envio');
     await be.click();
-    await page.waitForSelector('text=Você está na lista de espera');
+    await page.waitForSelector('text=Pronto! Você está na lista de espera');
     const pe = t.pedidos.find(p => p.status === 'espera');
     out.esperaGravou = !!pe && pe.inicio === null && pe.paciente.cirurgia_proxima_semana === true;
     out.semErros = erros.length === 0;

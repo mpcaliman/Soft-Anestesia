@@ -50,3 +50,14 @@ html, body { margin: 0; padding: 0; background: var(--fundo); color: var(--texto
 .pt-campo input.pt-falta, .pt-campo select.pt-falta { border: 2px solid var(--erro); background: #fff7f6; }
 label.pt-falta { outline: 2px solid var(--erro); outline-offset: 4px; border-radius: 8px; }
 button.pt-incompleto { opacity: .7; }
+/* pesquisa científica: opcional, separada do aceite da LGPD */
+.pt-pesquisa { margin-top: 12px; padding: 10px; border: 1px dashed var(--borda); border-radius: 10px; font-size: .86rem; }
+.pt-pesquisa b { display: block; margin-bottom: 4px; }
+
+/* informações depois de agendar */
+.pt-infos { margin: 10px 0 6px; display: grid; gap: 6px; }
+.pt-info { margin: 0; font-size: .92rem; line-height: 1.4; }
+.pt-link { font-weight: 600; }
+
+/* carteirinha por foto */
+.pt-foto { margin: 0 0 8px; }

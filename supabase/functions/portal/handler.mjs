@@ -113,6 +113,23 @@ export function ocupacaoDaAgenda(row) {
   return { inicio: new Date(ini).toISOString(), fim: new Date(ini + dur * 60e3).toISOString() };
 }
 
+/* TEXTOS DO PORTAL (0041): só as chaves conhecidas, só texto, tamanho limitado.
+   Vazio = o portal usa o texto padrão dele. */
+const CHAVES_TEXTO = ['boas_vindas_titulo', 'boas_vindas', 'escolha_titulo', 'cadastro_intro', 'espera_intro', 'final_obrigado',
+  'aviso_whatsapp', 'duvidas', 'pesquisa', 'contato'];
+export function textosDe(cfg) {
+  const t = (cfg && cfg.textos && typeof cfg.textos === 'object') ? cfg.textos : {};
+  const out = {};
+  CHAVES_TEXTO.forEach(k => { if (typeof t[k] === 'string' && t[k].trim()) out[k] = texto(t[k], k === 'pesquisa' ? 1500 : 600); });
+  const end = {};
+  if (t.enderecos && typeof t.enderecos === 'object') Object.keys(t.enderecos).slice(0, 30).forEach(l => {
+    if (typeof t.enderecos[l] === 'string' && t.enderecos[l].trim()) end[texto(l, 120).toLowerCase()] = texto(t.enderecos[l], 200);
+  });
+  out.enderecos = end;
+  return out;
+}
+const enderecoDo = (cfg, r) => texto(r && r.endereco, 200) || (textosDe(cfg).enderecos[texto(r && r.local, 120).toLowerCase()] || '');
+
 export function gerarHorarios(cfg, ocupados, agoraMs, tipoK) {
   const tipos = Array.isArray(cfg && cfg.tipos) ? cfg.tipos : [];
   const tipo = tipos.find(t => t && t.k === tipoK);
@@ -141,7 +158,7 @@ export function gerarHorarios(cfg, ocupados, agoraMs, tipoK) {
           if (t < ini || t > fimJanela) continue;
           const tf = t + dur * MIN;
           if (occ.some(([o1, o2]) => t < o2 && tf > o1)) continue;
-          if (!lista.some(x => x.hora === hhmm(m))) lista.push({ hora: hhmm(m), local: texto(r.local, 120) });
+          if (!lista.some(x => x.hora === hhmm(m))) lista.push({ hora: hhmm(m), local: texto(r.local, 120), endereco: enderecoDo(cfg, r) });
         }
       }
       lista.sort((x, y) => x.hora.localeCompare(y.hora));
@@ -171,14 +188,18 @@ export function validarPaciente(c, agoraMs) {
   if (!(celular.length === 10 || celular.length === 11)) faltam.push('celular com DDD');
   if (!pagamento) faltam.push('plano de saúde ou particular');
   if (pagamento === 'plano' && !plano) faltam.push('nome do plano');
-  if (pagamento === 'plano' && !carteirinha) faltam.push('número da carteirinha');
+  /* carteirinha por foto: o paciente pode mandar a foto (anexo) em vez de digitar */
+  const carteirinhaFoto = pagamento === 'plano' && !carteirinha && c.carteirinha_foto === true;
+  if (pagamento === 'plano' && !carteirinha && !carteirinhaFoto) faltam.push('número da carteirinha (ou a foto)');
   const precisaResp = especial || (idade != null && idade < 18);
   if (precisaResp && respNome.split(' ').filter(Boolean).length < 2) faltam.push('nome completo do responsável');
   if (precisaResp && !cpfValido(respCpf)) faltam.push('CPF válido do responsável');
   if (c.lgpd !== true) faltam.push('aceite da LGPD');
   if (faltam.length) return { erro: 'Faltam: ' + faltam.join(', ') + '.' };
   return { nome, cpf, nascimento, celular, pagamento, plano: pagamento === 'plano' ? plano : '', carteirinha: pagamento === 'plano' ? carteirinha : '',
-    especial, responsavel: precisaResp ? { nome: respNome, cpf: respCpf } : null, idade };
+    especial, responsavel: precisaResp ? { nome: respNome, cpf: respCpf } : null, idade,
+    /* autorização OPCIONAL para pesquisa científica anônima (separada da LGPD) */
+    pesquisa: c.pesquisa === true, carteirinhaFoto };
 }
 const primeiroNome = (n) => texto(String(n || '').split(' ')[0], 40);
 const cpfMascarado = (d) => (d = digitos(d)).length === 11 ? '***.' + d.slice(3, 6) + '.' + d.slice(6, 9) + '-**' : '';
@@ -256,7 +277,9 @@ export function createPortalHandler({ env, getUser, db, storage, pdf, agora = ()
       const cfg = bruta && bruta.ativo ? bruta : null;
       if (!cfg) return json({ ativo: false, clinica: texto(bruta && bruta.nome_exibicao, 120) || '', logo });
       return json({ ativo: true, logo, clinica: texto(cfg.nome_exibicao, 120) || 'Agendamento', tipos: (cfg.tipos || []).map(t => ({ k: t.k, rot: texto(t.rot, 60), duracao: Number(t.duracao) || 30 })),
-        lgpd: texto(cfg.lgpd_texto, 6000), prazoAlteracaoH: Number(cfg.prazo_alteracao_h) || 0 });
+        lgpd: texto(cfg.lgpd_texto, 6000), prazoAlteracaoH: Number(cfg.prazo_alteracao_h) || 0,
+        textos: (() => { const t = textosDe(cfg); delete t.enderecos; return t; })(),
+        contato: textosDe(cfg).contato || texto(((cfg.regras || []).find(r => r && r.contato) || {}).contato, 40) || '' });
     },
     /* primeiro passo do agendamento: CPF + nascimento antes de qualquer horário */
     async liberar(c, req) {
@@ -309,7 +332,7 @@ export function createPortalHandler({ env, getUser, db, storage, pdf, agora = ()
         local: slot.local || null, status: cfg.confirmacao === 'auto' ? 'confirmado' : 'aguardando',
         cpf_hash: await cpfHash(c.org, v.cpf), nascimento: v.nascimento,
         paciente: { nome: v.nome, cpf: v.cpf, nascimento: v.nascimento, celular: v.celular, pagamento: v.pagamento, plano: v.plano, carteirinha: v.carteirinha,
-          especial: v.especial, responsavel: v.responsavel },
+          especial: v.especial, responsavel: v.responsavel, pesquisa: v.pesquisa, pesquisa_em: v.pesquisa ? new Date(agora()).toISOString() : null, carteirinha_por_foto: v.carteirinhaFoto },
         lgpd_aceite_em: new Date(agora()).toISOString(), lgpd_texto_hash: cfg.lgpd_texto ? await sha256(String(cfg.lgpd_texto)) : null,
         anexo_token_hash: await sha256(anexoToken),
       };
@@ -317,7 +340,7 @@ export function createPortalHandler({ env, getUser, db, storage, pdf, agora = ()
       let r;
       try { r = await db.inserirPedido(linha); }
       catch (e) { if (e && e.code === '23505') return json({ erro: 'Este horário acabou de ser ocupado. Escolha outro.' }, 409); throw e; }
-      return json({ ok: true, id: r.id, protocolo: linha.protocolo, status: linha.status, anexoToken, data, hora, local: linha.local || '' });
+      return json({ ok: true, id: r.id, protocolo: linha.protocolo, status: linha.status, anexoToken, data, hora, local: linha.local || '', endereco: slot.endereco || '' });
     },
     /* LISTA DE ESPERA: sem horário livre, o paciente deixa os mesmos dados
        obrigatórios e diz se a cirurgia está prevista para a próxima semana */
@@ -342,7 +365,8 @@ export function createPortalHandler({ env, getUser, db, storage, pdf, agora = ()
         organization_id: c.org, protocolo: protocolo(), tipo: t.k, inicio: null, fim: null, local: null, status: 'espera',
         cpf_hash: ch, nascimento: v.nascimento,
         paciente: { nome: v.nome, cpf: v.cpf, nascimento: v.nascimento, celular: v.celular, pagamento: v.pagamento, plano: v.plano, carteirinha: v.carteirinha,
-          especial: v.especial, responsavel: v.responsavel, cirurgia_proxima_semana: c.cirurgia_proxima_semana === true },
+          especial: v.especial, responsavel: v.responsavel, cirurgia_proxima_semana: c.cirurgia_proxima_semana === true,
+          pesquisa: v.pesquisa, pesquisa_em: v.pesquisa ? new Date(agora()).toISOString() : null, carteirinha_por_foto: v.carteirinhaFoto },
         lgpd_aceite_em: new Date(agora()).toISOString(), lgpd_texto_hash: cfg.lgpd_texto ? await sha256(String(cfg.lgpd_texto)) : null,
         anexo_token_hash: await sha256(anexoToken),
       };

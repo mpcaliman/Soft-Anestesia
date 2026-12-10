@@ -37,7 +37,36 @@
   const dataBR = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ''); return m ? m[3] + '/' + m[2] + '/' + m[1] : iso; };
   const SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
   const diaSemana = iso => SEMANA[new Date(iso + 'T12:00:00Z').getUTCDay()];
+  /* depois de agendar (ou entrar na espera): onde é, que a equipe avisa pelo
+     WhatsApp e com quem falar em caso de dúvida */
+  function blocoInfo(local, endereco) {
+    const partes = [];
+    if (local || endereco) {
+      const mapa = endereco ? el('a', { href: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent((local ? local + ', ' : '') + endereco), target: '_blank', rel: 'noopener', class: 'pt-link' }, '🗺️ Ver no mapa') : null;
+      partes.push(el('p', { class: 'pt-info' }, el('b', { text: '📍 Local: ' }), (local || '') + (local && endereco ? ' — ' : '') + (endereco || ''), mapa ? ' ' : '', mapa));
+    }
+    partes.push(el('p', { class: 'pt-info', text: '📲 ' + T('aviso_whatsapp') }));
+    const ct = String(estado.cfg && estado.cfg.contato || '').trim();
+    let d = digitos(ct); if (d.length === 10 || d.length === 11) d = '55' + d;
+    partes.push(el('p', { class: 'pt-info' }, '💬 ' + T('duvidas').replace(/[.:]\s*$/, '') + (ct ? ': ' : '.'),
+      ct ? (d.length >= 12 ? el('a', { href: 'https://wa.me/' + d, target: '_blank', rel: 'noopener', class: 'pt-link' }, ct) : el('b', { text: ct })) : null));
+    return el('div', { class: 'pt-infos' }, ...partes);
+  }
   /* obrig = campo obrigatório: ganha um * vermelho no rótulo */
+  /* TEXTOS DO PORTAL: a clínica edita em Paciente conectado → ✏️ Textos (0041).
+     Vazio = estes padrões. (Os mesmos padrões estão em portal-paciente.js.) */
+  const PADRAO = {
+    boas_vindas_titulo: 'Que bom ter você aqui! 😊',
+    boas_vindas: 'Para mostrar os horários disponíveis, precisamos só do CPF e da data de nascimento do paciente.',
+    escolha_titulo: 'Escolha o melhor dia e horário para você',
+    cadastro_intro: 'Falta só um pequeno cadastro para garantirmos o seu horário — leva menos de 2 minutos. Precisamos dos seus dados para identificar você e, se for o caso, o seu plano de saúde.',
+    espera_intro: 'Deixe o seu cadastro: assim que abrir uma vaga, a clínica chama você pelo celular.',
+    final_obrigado: 'Obrigado pela confiança!',
+    aviso_whatsapp: 'Mais informações serão dadas por nossa equipe pelo WhatsApp. Fique atento!',
+    duvidas: 'Dificuldades e dúvidas? Entre em contato com a nossa equipe',
+    pesquisa: 'Autorizo, de forma opcional, que os meus dados de saúde deste atendimento sejam usados em pesquisas e publicações científicas da equipe, sempre de forma ANÔNIMA — sem nome, CPF, imagem ou qualquer dado que permita me identificar. Posso retirar esta autorização a qualquer momento, falando com a clínica. Não autorizar não muda em nada o meu atendimento.'
+  };
+  const T = k => { const t = (estado.cfg && estado.cfg.textos) || {}; return (typeof t[k] === 'string' && t[k].trim()) ? t[k] : PADRAO[k]; };
   function campo(rotulo, input, obrig) {
     const lab = el('label', { text: rotulo });
     if (obrig) lab.appendChild(el('span', { class: 'pt-obrig', text: ' *', 'aria-hidden': 'true' }));
@@ -59,6 +88,54 @@
     return i;
   }
   const PLANOS = ['Unimed', 'Bradesco Saúde', 'Saúde Caixa', 'Cassi', 'Postal Saúde', 'Amil'];
+  /* CARTEIRINHA POR FOTO (opção A, 10/12): a leitura acontece NO APARELHO do
+     paciente (Tesseract, servido pelo próprio site, dentro de um worker); a
+     imagem não vai a serviço nenhum de fora — só segue como anexo do pedido,
+     igual aos outros documentos, e a equipe confere. */
+  let ocrPromessa = null;
+  function carregarOcr() {
+    if (window.Tesseract) return Promise.resolve(window.Tesseract);
+    if (ocrPromessa) return ocrPromessa;
+    ocrPromessa = new Promise((ok, falha) => {
+      const sc = document.createElement('script');
+      sc.src = 'vendor/tesseract/tesseract.min.js';
+      sc.onload = () => window.Tesseract ? ok(window.Tesseract) : falha(new Error('leitor indisponível'));
+      sc.onerror = () => { ocrPromessa = null; falha(new Error('leitor indisponível')); };
+      document.head.appendChild(sc);
+    });
+    return ocrPromessa;
+  }
+  /* reduz a foto (celular tira 12 MP) para a leitura ficar rápida */
+  async function fotoReduzida(arq) {
+    try {
+      const bmp = await createImageBitmap(arq);
+      const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      return await new Promise(ok => c.toBlob(b => ok(b || arq), 'image/jpeg', 0.9));
+    } catch (e) { return arq; }
+  }
+  const OPERADORAS = [[/unimed/i, 'Unimed'], [/bradesco/i, 'Bradesco Saúde'], [/caixa|sa[uú]de\s*caixa/i, 'Saúde Caixa'], [/cassi/i, 'Cassi'],
+    [/postal/i, 'Postal Saúde'], [/amil/i, 'Amil'], [/sul\s*am[eé]rica/i, 'SulAmérica'], [/hapvida/i, 'Hapvida'], [/notre\s*dame|intermédica|intermedica/i, 'NotreDame Intermédica'],
+    [/geap/i, 'GEAP'], [/petrobras|saúde petrobras/i, 'Saúde Petrobras'], [/planserv/i, 'Planserv'], [/porto\s*seguro/i, 'Porto Saúde']];
+  /* do texto lido: o número mais longo (8 a 24 dígitos, com espaços/pontos/traços) e a operadora */
+  function extrairCarteirinha(texto) {
+    const t = String(texto || '');
+    let numero = '';
+    (t.match(/\d[\d .\-\/]{6,34}\d/g) || []).forEach(m => {
+      const d = m.replace(/\D/g, '');
+      if (d.length >= 8 && d.length <= 24 && d.length > numero.replace(/\D/g, '').length) numero = m.replace(/\s{2,}/g, ' ').trim();
+    });
+    const op = OPERADORAS.find(([re]) => re.test(t));
+    return { numero, operadora: op ? op[1] : '' };
+  }
+  async function lerCarteirinha(arq) {
+    const T = await carregarOcr();
+    const w = await T.createWorker('por', 1, { workerPath: 'vendor/tesseract/worker.min.js', corePath: 'vendor/tesseract/tesseract-core-lstm.wasm.js',
+      langPath: 'vendor/tesseract/lang', workerBlobURL: false, gzip: true, cacheMethod: 'none' });
+    try { const r = await w.recognize(await fotoReduzida(arq)); return extrairCarteirinha(r && r.data && r.data.text); }
+    finally { try { await w.terminate(); } catch (e) {} }
+  }
   /* celular: (73) 99999-9999 enquanto digita */
   function mascaraCel(input) {
     input.addEventListener('input', () => {
@@ -151,7 +228,7 @@
         erro.textContent = e.message; erro.classList.remove('pt-oculto'); pronto();
       }
     }
-    tela(voltar(agendarTipo), card('Para começar', el('p', { class: 'pt-meta', text: 'Informe o CPF e a data de nascimento do paciente.' }),
+    tela(voltar(agendarTipo), card(T('boas_vindas_titulo'), el('p', { class: 'pt-meta', text: T('boas_vindas') }),
       campo('CPF do paciente', cpf, true), campo('Data de nascimento', nasc, true), erro), btn);
   }
   function restrito(texto) {
@@ -179,10 +256,10 @@
       ag.dias.forEach(d => linhaDias.appendChild(el('button', { type: 'button', class: 'pt-dia' + (d.data === ag.data ? ' pt-sel' : ''), onclick: () => { ag.data = d.data; ag.hora = ''; continuar.disabled = true; pintar(); } },
         el('small', { text: diaSemana(d.data) }), dataBR(d.data).slice(0, 5))));
       (ag.dias.find(d => d.data === ag.data) || { horarios: [] }).horarios.forEach(h => grade.appendChild(el('button', { type: 'button', class: 'pt-hora' + (h.hora === ag.hora ? ' pt-sel' : ''),
-        onclick: () => { ag.hora = h.hora; ag.local = h.local || ''; continuar.disabled = false; pintar(); } }, h.hora)));
+        onclick: () => { ag.hora = h.hora; ag.local = h.local || ''; ag.endereco = h.endereco || ''; continuar.disabled = false; pintar(); } }, h.hora)));
     }
     pintar();
-    tela(voltar(identificar), card('Escolha o dia e o horário', linhaDias, grade), continuar,
+    tela(voltar(identificar), card(T('escolha_titulo'), linhaDias, grade), continuar,
       card('Nenhum horário serve?', el('p', { class: 'pt-meta', text: 'Entre na lista de espera com os seus dados — a clínica chama você se abrir uma vaga antes.' }), botaoEspera()));
   }
   function agendarDados() {
@@ -194,12 +271,14 @@
       pagamento: el('select', {}, el('option', { value: '', text: '— escolha —' }), el('option', { value: 'particular', text: 'Particular' }),
         ...PLANOS.map(p => el('option', { value: p, text: p })), el('option', { value: 'outro', text: 'Outro plano de saúde' })),
       plano: el('input', { type: 'text', maxlength: '80' }), carteirinha: el('input', { type: 'text', maxlength: '40' }),
+      fotoCart: el('input', { type: 'file', accept: 'image/*', capture: 'environment', class: 'pt-oculto' }),
       especial: el('input', { type: 'checkbox' }),
       respNome: el('input', { type: 'text', maxlength: '120' }),
       respCpf: mascaraCpf(el('input', { type: 'text', inputmode: 'numeric', maxlength: '14' })),
       lgpd: el('input', { type: 'checkbox' }),
       anexos: el('input', { type: 'file', accept: 'image/*,application/pdf', multiple: true }),
       cirurgia: el('input', { type: 'checkbox' }),
+      pesquisa: el('input', { type: 'checkbox' }),
       site: el('input', { type: 'text', tabindex: '-1', autocomplete: 'off', class: 'pt-oculto', 'aria-hidden': 'true' })
     };
     if (ag.cpf) f.cpf.value = ag.cpf;
@@ -208,7 +287,32 @@
     const ehPlano = () => !!f.pagamento.value && f.pagamento.value !== 'particular';
     const nomePlano = () => f.pagamento.value === 'outro' ? f.plano.value.trim() : (ehPlano() ? f.pagamento.value : '');
     const campoNomePlano = campo('Nome do plano', f.plano, true);
-    const blocoPlano = el('div', { class: 'pt-oculto' }, campoNomePlano, campo('Número da carteirinha', f.carteirinha, true));
+    /* carteirinha: digitar OU tirar foto (a leitura preenche; se não ler, a foto vai e a equipe confere) */
+    let fotoCarteirinha = null;
+    const estadoFoto = el('p', { class: 'pt-meta pt-oculto' });
+    const btnFoto = el('button', { type: 'button', class: 'pt-btn pt-sec pt-foto', onclick: () => f.fotoCart.click() }, '📷 Enviar foto da carteirinha (em vez de digitar)');
+    f.fotoCart.addEventListener('change', async () => {
+      const arq = f.fotoCart.files && f.fotoCart.files[0]; if (!arq) return;
+      if (arq.size > 15 * 1024 * 1024) { estadoFoto.textContent = 'Foto muito grande. Tente outra.'; estadoFoto.classList.remove('pt-oculto'); return; }
+      fotoCarteirinha = arq;
+      try { const red = await fotoReduzida(arq); fotoCarteirinha = red; fotoCarteirinha.name = 'Carteirinha do plano.jpg'; } catch (e) {}
+      btnFoto.textContent = '📷 Trocar a foto da carteirinha';
+      estadoFoto.textContent = '🔎 Lendo a carteirinha… (no seu aparelho; pode levar alguns segundos)'; estadoFoto.classList.remove('pt-oculto');
+      atualizar();
+      try {
+        const r = await lerCarteirinha(arq);
+        if (r.numero && !f.carteirinha.value.trim()) f.carteirinha.value = r.numero;
+        if (r.operadora && (!f.pagamento.value || f.pagamento.value === 'particular')) {
+          if (PLANOS.indexOf(r.operadora) >= 0) f.pagamento.value = r.operadora; else { f.pagamento.value = 'outro'; if (!f.plano.value.trim()) f.plano.value = r.operadora; }
+        }
+        estadoFoto.textContent = r.numero ? '✅ Lemos: ' + (r.operadora ? r.operadora + ' · ' : '') + 'nº ' + r.numero + '. Confira e corrija se precisar — a foto também vai para a equipe.'
+          : '📎 Não deu para ler o número, mas tudo bem: a foto vai junto e a nossa equipe confere. Se preferir, digite.';
+      } catch (e) {
+        estadoFoto.textContent = '📎 Foto recebida. A nossa equipe confere a carteirinha pela imagem. Se preferir, digite o número.';
+      }
+      atualizar();
+    });
+    const blocoPlano = el('div', { class: 'pt-oculto' }, campoNomePlano, campo('Número da carteirinha', f.carteirinha, true), btnFoto, f.fotoCart, estadoFoto);
     const blocoResp = el('div', { class: 'pt-oculto' }, msg('pt-aviso', 'Paciente menor de 18 anos ou que precisa de responsável: informe o responsável.'),
       campo('Nome completo do responsável', f.respNome, true), campo('CPF do responsável', f.respCpf, true));
     const erro = msg('pt-erro pt-oculto', '');
@@ -225,7 +329,7 @@
       if (cel.length !== 10 && cel.length !== 11) l.push([f.celular, 'Celular com DDD']);
       if (!f.pagamento.value) l.push([f.pagamento, 'Plano de saúde ou particular']);
       if (f.pagamento.value === 'outro' && !f.plano.value.trim()) l.push([f.plano, 'Nome do plano']);
-      if (ehPlano() && !f.carteirinha.value.trim()) l.push([f.carteirinha, 'Número da carteirinha']);
+      if (ehPlano() && !f.carteirinha.value.trim() && !fotoCarteirinha) l.push([f.carteirinha, 'Número da carteirinha (ou a foto)']);
       if (precisaResp() && f.respNome.value.trim().split(/\s+/).length < 2) l.push([f.respNome, 'Nome completo do responsável']);
       if (precisaResp() && !cpfValido(f.respCpf.value)) l.push([f.respCpf, 'CPF do responsável']);
       if (!f.lgpd.checked) l.push([f.lgpd, 'Aceite da LGPD (marque a caixa no final)']);
@@ -253,14 +357,16 @@
       btn.disabled = true; btn.textContent = ag.espera ? 'Enviando…' : 'Agendando…'; erro.classList.add('pt-oculto');
       try {
         const dados = { tipo: ag.tipo, nome: f.nome.value, cpf: f.cpf.value, nascimento: f.nascimento.value,
-          celular: f.celular.value, pagamento: ehPlano() ? 'plano' : 'particular', plano: nomePlano(), carteirinha: ehPlano() ? f.carteirinha.value : '', especial: f.especial.checked,
-          responsavel_nome: f.respNome.value, responsavel_cpf: f.respCpf.value, lgpd: f.lgpd.checked, site: f.site.value };
+          celular: f.celular.value, pagamento: ehPlano() ? 'plano' : 'particular', plano: nomePlano(), carteirinha: ehPlano() ? f.carteirinha.value : '',
+          carteirinha_foto: !!(ehPlano() && fotoCarteirinha), especial: f.especial.checked,
+          responsavel_nome: f.respNome.value, responsavel_cpf: f.respCpf.value, lgpd: f.lgpd.checked, pesquisa: f.pesquisa.checked, site: f.site.value };
         const r = ag.espera ? await chamar('espera', Object.assign(dados, { cirurgia_proxima_semana: f.cirurgia.checked }))
           : await chamar('agendar', Object.assign(dados, { data: ag.data, hora: ag.hora }));
-        const arquivos = Array.from(f.anexos.files || []).slice(0, 5);
-        const res = ag.espera ? card('Você está na lista de espera ✅',
-          msg('pt-ok', 'Recebemos os seus dados. A clínica vai chamar você pelo celular assim que abrir uma vaga' + (f.cirurgia.checked ? ' — avisamos que a sua cirurgia está prevista para a próxima semana.' : '.'))) : card('Agendamento recebido ✅',
-          msg('pt-ok', (r.status === 'confirmado' ? 'Consulta confirmada' : 'Pedido recebido — a clínica vai confirmar') + ': ' + dataBR(r.data) + ' às ' + r.hora + (r.local ? ', ' + r.local : '') + '.'),
+        const arquivos = (ehPlano() && fotoCarteirinha ? [fotoCarteirinha] : []).concat(Array.from(f.anexos.files || [])).slice(0, 5);
+        const res = ag.espera ? card('Pronto! Você está na lista de espera ✅',
+          msg('pt-ok', 'Recebemos o seu cadastro. Assim que abrir uma vaga, a clínica chama você pelo celular' + (f.cirurgia.checked ? ' — e já sabemos que a sua cirurgia está prevista para a próxima semana.' : '.')), blocoInfo('', '')) : card(r.status === 'confirmado' ? 'Tudo certo! Sua consulta está marcada ✅' : 'Tudo certo! Recebemos o seu pedido ✅',
+          msg('pt-ok', (r.status === 'confirmado' ? 'Sua consulta está confirmada' : 'O seu horário está reservado e a clínica vai confirmar em breve') + ': ' + dataBR(r.data) + ' às ' + r.hora + (r.local ? ', ' + r.local : '') + '. ' + T('final_obrigado')),
+          blocoInfo(r.local || ag.local || '', r.endereco || ag.endereco || ''),
           el('p', { class: 'pt-meta', text: 'Protocolo: ' + r.protocolo }),
           el('p', { class: 'pt-meta', text: 'Para remarcar, desmarcar ou assinar o termo, volte a este mesmo link e entre com CPF e data de nascimento.' }));
         const prog = el('p', { class: 'pt-meta' });
@@ -282,18 +388,22 @@
     }
     const tipoEsc = (estado.cfg.tipos || []).find(t => t.k === ag.tipo);
     const cabeca = ag.espera
-      ? [msg('pt-aviso', '📋 Lista de espera' + (tipoEsc ? ' — ' + rotuloDe(tipoEsc) : '') + '. Preencha os seus dados; a clínica chama você quando abrir uma vaga.'),
+      ? [msg('pt-aviso', '📋 Lista de espera' + (tipoEsc ? ' — ' + rotuloDe(tipoEsc) : '') + '. ' + T('espera_intro')),
         el('label', { class: 'pt-check pt-destaque' }, f.cirurgia, el('span', { text: '🗓️ Minha cirurgia está prevista para a próxima semana' }))]
-      : [msg('pt-aviso', (tipoEsc ? rotuloDe(tipoEsc) + ' · ' : '') + 'Horário escolhido: ' + dataBR(ag.data) + ' às ' + ag.hora + (ag.local ? ' — ' + ag.local : ''))];
+      : [msg('pt-ok', '🎉 Ótima escolha! ' + dataBR(ag.data) + ' às ' + ag.hora + (ag.local ? ', ' + ag.local : '') + (ag.endereco ? ' (' + ag.endereco + ')' : '') + (tipoEsc ? ' · ' + rotuloDe(tipoEsc) : '') + '.'),
+        el('p', { class: 'pt-meta', text: T('cadastro_intro') })];
     tela(voltar(ag.espera ? agendarTipo : agendarHorario),
-      card('Seus dados', ...cabeca,
+      card(ag.espera ? 'Seu cadastro' : 'Falta pouco! Seu cadastro', ...cabeca,
         el('p', { class: 'pt-meta', text: 'Campos com * são obrigatórios.' }),
         campo('Nome completo', f.nome, true), campo('CPF', f.cpf, true), campo('Data de nascimento', f.nascimento, true), campo('Celular (WhatsApp)', f.celular, true),
         campo('Plano de saúde ou particular', f.pagamento, true), blocoPlano,
         el('label', { class: 'pt-check' }, f.especial, el('span', { text: 'Paciente com necessidades especiais / precisa de responsável' })), blocoResp, f.site),
       card('Documentos (opcional)', el('p', { class: 'pt-meta', text: 'Foto ou PDF de CNH, RG e carteirinha do plano — até 5 arquivos de 5 MB.' }), f.anexos),
       card('Proteção de dados (LGPD)', el('div', { class: 'pt-lgpd', text: estado.cfg.lgpd || 'Seus dados (nome, CPF, nascimento, celular, plano e documentos enviados) serão usados exclusivamente pela clínica para agendar e realizar o seu atendimento, guardados com segurança e não compartilhados com terceiros, exceto quando exigido por lei ou pelo seu plano de saúde.' }),
-        el('label', { class: 'pt-check' }, f.lgpd, el('span', { text: 'Li e concordo com o envio e o tratamento dos meus dados conforme a LGPD.' }), el('span', { class: 'pt-obrig', text: ' *' }))),
+        el('label', { class: 'pt-check' }, f.lgpd, el('span', { text: 'Li e concordo com o envio e o tratamento dos meus dados conforme a LGPD.' }), el('span', { class: 'pt-obrig', text: ' *' })),
+        /* PESQUISA: separado, opcional e desmarcado — não é condição para agendar */
+        el('div', { class: 'pt-pesquisa' }, el('b', { text: '🔬 Pesquisa científica (opcional)' }),
+          el('label', { class: 'pt-check' }, f.pesquisa, el('span', { text: T('pesquisa') })))),
       erro, btn);
   }
 
