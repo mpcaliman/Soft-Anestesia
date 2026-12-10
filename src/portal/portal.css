@@ -61,3 +61,7 @@ button.pt-incompleto { opacity: .7; }
 
 /* carteirinha por foto */
 .pt-foto { margin: 0 0 8px; }
+
+/* paciente já conhecido: dado parcialmente oculto + corrigir */
+.pt-campo input[readonly] { background: var(--fundo); color: #44505c; }
+.pt-corrigir { margin-top: 6px; background: none; border: 1px solid var(--borda); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: .85rem; cursor: pointer; }

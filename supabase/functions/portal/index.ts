@@ -73,6 +73,12 @@ Deno.serve(createPortalHandler({
         .eq("user_id", userId).eq("organization_id", org).eq("ativo", true).limit(1);
       return !error && Array.isArray(data) && data.length > 0;
     },
+    // 0042: cópia mínima do cadastro da clínica (nome, celular, plano, carteirinha)
+    cadastro: async (org: string, cpfHash: string, nascimento: string) => {
+      const { data } = await admin().from("portal_cadastros").select("dados, updated_at")
+        .eq("organization_id", org).eq("cpf_hash", cpfHash).eq("nascimento", nascimento).maybeSingle();
+      return data ?? null;
+    },
     config: async (org: string) => {
       const { data } = await admin().from("portal_config").select("*").eq("organization_id", org).maybeSingle();
       return data ?? null;

@@ -16,10 +16,11 @@ const cfgBase = () => ({ organization_id: ORG, ativo: true, nome_exibicao: 'Clí
   prazo_alteracao_h: 24, tipos: [{ k: 'pre', rot: 'Consulta pré-anestésica', duracao: 30 }],
   regras: [{ dias: [1, 2, 3, 4, 5], inicio: '08:00', fim: '10:00', local: 'Consultório' }], bloqueios: ['2026-12-09'], lgpd_texto: 'Aviso LGPD' });
 
-function montar({ cfg = cfgBase(), membro = true, agenda = [] } = {}) {
+function montar({ cfg = cfgBase(), membro = true, agenda = [], cadastros = {} } = {}) {
   const t = { pedidos: [], docs: [], sessoes: [], tent: [], arquivos: new Map() };
   let seq = 0;
   const db = {
+    cadastro: async (org, h, n) => (org === ORG && cadastros[h + '|' + n]) || null,
     ehMembro: async (u, org) => membro && u === 'u-1' && org === ORG,
     config: async (org) => (cfg && org === ORG ? cfg : null),
     ocupados: async (org) => agenda.concat(t.pedidos.filter(p => p.organization_id === org && ['aguardando', 'confirmado'].includes(p.status)).map(p => ({ id: p.id, inicio: p.inicio, fim: p.fim }))),
@@ -131,6 +132,24 @@ assert.equal(tipoDoArquivo(PDF), 'application/pdf'); assert.equal(tipoDoArquivo(
   assert.equal((await call(h5, 'agendar', paciente({ pagamento: 'plano', plano: 'Unimed', carteirinha: '', carteirinha_foto: true }))).status, 200);
   assert.equal(t5.pedidos[0].paciente.carteirinha_por_foto, true);
   ok('carteirinha por foto dispensa digitar o número e fica marcada para a equipe conferir');
+  /* PACIENTE JÁ CONHECIDO (0042): devolve parcialmente oculto; usa o inteiro só se confirmado sem corrigir */
+  const { createHash } = await import('node:crypto');
+  const hCpf = createHash('sha256').update(ORG.toLowerCase() + ':' + CPF).digest('hex');
+  const cad = { [hCpf + '|1980-05-01']: { dados: { nome: 'Maria Conhecida Teste', celular: '73999991234', pagamento: 'plano', plano: 'Unimed', carteirinha: '0286250100120600' }, updated_at: '2026-12-01T00:00:00Z' } };
+  const { h: h6, t: t6 } = montar({ cadastros: cad });
+  const li = (await call(h6, 'liberar', { cpf: CPF, nascimento: '1980-05-01' })).d;
+  assert.equal(li.cadastro.nome, 'Maria Conhecida Teste'); assert.equal(li.cadastro.plano, 'Unimed');
+  assert.equal(li.cadastro.celular, '(73) •••••-1234'); assert.equal(li.cadastro.carteirinha, '••••0600');
+  assert.ok(!JSON.stringify(li).includes('73999991234') && !JSON.stringify(li).includes('0286250100120600'), 'nada inteiro sai');
+  assert.equal((await call(h6, 'liberar', { cpf: CPF, nascimento: '1980-05-02' })).d.cadastro, undefined, 'nascimento errado: nada');
+  const agC = await call(h6, 'agendar', paciente({ nome: 'Maria Conhecida Teste', celular: '', usar_celular_salvo: true, pagamento: 'plano', plano: 'Unimed', carteirinha: '', usar_carteirinha_salva: true }));
+  assert.equal(agC.status, 200);
+  assert.equal(t6.pedidos[0].paciente.celular, '73999991234'); assert.equal(t6.pedidos[0].paciente.carteirinha, '0286250100120600');
+  /* quem testa muitos CPFs pelo mesmo aparelho para de receber dados */
+  const { h: h7 } = montar({ cadastros: cad });
+  for (let i = 0; i < 20; i++) await call(h7, 'liberar', { cpf: CPF, nascimento: '1980-05-01' });
+  assert.equal((await call(h7, 'liberar', { cpf: CPF, nascimento: '1980-05-01' })).d.cadastro, undefined);
+  ok('paciente já conhecido: dados parcialmente ocultos, completados só ao confirmar, com limite por aparelho');
 }
 { const { h, t } = montar();
   const a = await call(h, 'agendar', paciente());

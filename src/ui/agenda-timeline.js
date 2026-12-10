@@ -220,6 +220,9 @@
       + '<button type="button" class="btn btn-xs" onclick="agenda.editar('+utils.jsArg(a._id||'')+')">✏️ Editar</button>'
       + (podeConf ? '<button type="button" class="btn btn-xs btn-primary" onclick="agenda.confirmar('+utils.jsArg(a._id||'')+')">✓ Confirmar</button>' : '')
       + '<button type="button" class="btn btn-xs" onclick="msgProntas.escolher('+utils.jsArg(a._id||'')+')" title="Confirmação, lembrete, remarcar, desmarcação ou mensagem pronta pelo WhatsApp">💬 Mensagem</button>'
+      + (st(a) === 'faltou'
+        ? '<button type="button" class="btn btn-xs" onclick="agenda.faltou('+utils.jsArg(a._id||'')+', true)" title="Marcou falta por engano? Volta ao status anterior">↩ Desfazer falta</button>'
+        : (st(a) !== 'cancelado' && st(a) !== 'realizado' ? '<button type="button" class="btn btn-xs btn-warning" onclick="agenda.faltou('+utils.jsArg(a._id||'')+')" title="O paciente não veio: conta nas bolinhas (vermelha 1, roxa 2+)">🚫 Faltou</button>' : ''))
       + '<button type="button" class="btn btn-xs btn-danger" onclick="agenda.excluir('+utils.jsArg(a._id||'')+')">🗑 Excluir</button>'
       + '</div>';
     pop.style.display = 'block';
