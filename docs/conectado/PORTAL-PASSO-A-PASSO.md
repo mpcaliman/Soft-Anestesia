@@ -44,6 +44,14 @@ O `--no-verify-jwt` é necessário porque o paciente não tem login. Mesmo assim
    - respeita os horários bloqueados na 📅 Agenda online;
    - mostra o nome e o logo da clínica.
 
+## 2c. Migração 0041 e nova versão da função (pacote de 10/12)
+
+1. No **SQL Editor**, rode `database/migrations/0041_portal_textos_editaveis.sql`. Ela acrescenta os **textos do portal editáveis** (mensagens que o paciente lê, endereço de cada local e WhatsApp da equipe) e a função que os grava (gestor ou quem ele autorizou). Rodar duas vezes não muda nada.
+2. Em **Edge Functions → portal → Code**, troque o `index.ts` pelo arquivo novo e clique em **Deploy** (Verify JWT desligado). Essa versão:
+   - entrega ao portal os textos editados, o endereço do local e o contato da equipe;
+   - grava a autorização **opcional** de pesquisa científica (só quando o paciente marca).
+3. No sistema: **Paciente conectado → ✏️ Textos** — preencha o endereço de cada local e o WhatsApp da equipe e ajuste as mensagens, se quiser (em branco = texto padrão).
+
 ## 3. Horários (Agenda)
 
 Abra **Agenda** e clique em **🗓️ Agendamento online**. Ali você define:

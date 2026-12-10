@@ -13,6 +13,11 @@ export const publicAssets = Object.freeze([
   'vendor/jspdf.umd.min.js',
   'vendor/pdfjs/pdf.min.mjs',
   'vendor/pdfjs/pdf.worker.min.mjs',
+  /* leitura da carteirinha por foto no aparelho do paciente (portal) */
+  'vendor/tesseract/tesseract.min.js',
+  'vendor/tesseract/worker.min.js',
+  'vendor/tesseract/tesseract-core-lstm.wasm.js',
+  'vendor/tesseract/lang/por.traineddata.gz',
   'src/domain/encounter-identity.js',
   'src/platform/network-privacy.js',
   'src/platform/session-vault.js',

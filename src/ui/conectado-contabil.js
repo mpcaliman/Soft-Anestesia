@@ -156,10 +156,23 @@ window.msgProntas = (() => {
       '<button type="button" class="btn" style="text-align:left;white-space:normal" data-mp="' + i + '"><b>' + esc(m.t) + '</b><br><small>' + esc(preencher(m.txt, ag)) + '</small></button>').join('') + '</div>',
       '<button type="button" class="btn" data-mp-ed>✏️ Editar mensagens</button><button type="button" class="btn" data-mp-x>Fechar</button>');
     const raiz = document.getElementById('modal') || document;
-    raiz.querySelectorAll('[data-mp]').forEach(b => b.addEventListener('click', () => { const m = todas[Number(b.dataset.mp)]; modal.close(); if (m) portalPaciente.whatsapp(agId, preencher(m.txt, ag)); }));
+    raiz.querySelectorAll('[data-mp]').forEach(b => b.addEventListener('click', () => {
+      const m = todas[Number(b.dataset.mp)]; modal.close(); if (!m) return;
+      portalPaciente.whatsapp(agId, preencher(m.txt, ag));
+      registrarContato(agId, 'whatsapp-aparelho', m.t);
+    }));
     raiz.querySelector('[data-mp-conf]').addEventListener('click', () => { modal.close(); try { whatsappConf.enviar(agId); } catch (e) {} });
     raiz.querySelector('[data-mp-ed]').addEventListener('click', () => { modal.close(); editar(); });
     raiz.querySelector('[data-mp-x]').addEventListener('click', () => modal.close());
+  }
+  /* o contato feito fica no compromisso (aparece em Paciente conectado → 📇 Contatos) */
+  function registrarContato(agId, canal, tipo) {
+    try {
+      const a = store.getById('agenda', agId); if (!a) return;
+      let por = ''; try { por = (auth.usuarioAtual() || {}).usuario || ''; } catch (e) {}
+      a._contatos = (Array.isArray(a._contatos) ? a._contatos : []).concat([{ em: new Date().toISOString(), canal, tipo: String(tipo || '').slice(0, 60), por }]).slice(-30);
+      store.save('agenda', a);
+    } catch (e) {}
   }
   function editar() {
     const esc = s => utils.escapeHTML(String(s == null ? '' : s));
@@ -176,7 +189,7 @@ window.msgProntas = (() => {
       salvar(l); modal.close(); toast('💬 Mensagens prontas salvas', 'success');
     });
   }
-  return { lista, preencher, escolher, editar };
+  return { lista, preencher, escolher, editar, registrarContato };
 })();
 
 window.pacienteConectado = (() => {
@@ -201,14 +214,61 @@ window.pacienteConectado = (() => {
     if (w.resposta) return '💬 ' + esc(w.resposta) + (w.pediuRemarcar ? ' ⚠️' : '');
     return WA[w.estado] || esc(w.estado || 'enviada');
   }
-  function render() {
-    const host = document.getElementById('cx-conteudo');
-    if (!host) return;
-    const box = document.getElementById('wa-ajustes');
-    const waHost = document.getElementById('cx-wa-host');
-    if (box && waHost && !waHost.contains(box)) waHost.appendChild(box);
-    try { whatsappConf.pintarAjustes(); } catch (e) {}
-    try { emailConf.pintarAjustes(); } catch (e) {}
+  /* ===== CENTRAL DA INTERAÇÃO COM O PACIENTE (pedido dele, 10/12) =====
+     🔔 Novidades — o espelho de tudo que chegou (portal, espera, cadastros,
+        termos, respostas do WhatsApp), cada um com a ação;
+     📇 Contatos — o que foi enviado a cada paciente e o que ele respondeu;
+     ✏️ Textos — o que o paciente lê no portal e as mensagens prontas;
+     ⚙️ Configurações — portal, WhatsApp, e-mail, agenda online. */
+  let abaAtual = 'novidades', busca = '';
+  const quando = iso => { const d = Date.parse(iso || ''); return d ? new Date(d).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''; };
+  const pp = () => window.portalPaciente || null;
+  function aba(nome) {
+    abaAtual = ['novidades', 'contatos', 'textos', 'config'].indexOf(nome) >= 0 ? nome : 'novidades';
+    render();
+  }
+  /* contatos feitos: WhatsApp da clínica, e-mail, mensagens pelo aparelho e as respostas */
+  function contatos(dias) {
+    const corte = new Date(Date.now() - (dias || 90) * 864e5).toISOString();
+    const ev = [];
+    (store.list('agenda') || []).forEach(a => {
+      if (!a) return;
+      const w = a._wa || {}, m = a._email || {};
+      if (w.enviadaEm) ev.push({ em: w.enviadaEm, a, canal: '📲 WhatsApp da clínica', txt: 'Confirmação com botões' + (w.estado ? ' · ' + (WA[w.estado] || w.estado) : '') });
+      if (w.resposta) ev.push({ em: w.respondidaEm || w.enviadaEm, a, canal: '💬 Resposta', txt: String(w.resposta) + (w.pediuRemarcar ? ' (pediu para remarcar)' : '') });
+      if (m.enviadaEm) ev.push({ em: m.enviadaEm, a, canal: '✉️ E-mail', txt: m.tipo === 'lembrete' ? 'Lembrete' : 'Confirmação' });
+      (Array.isArray(a._contatos) ? a._contatos : []).forEach(c => ev.push({ em: c.em, a, canal: c.canal === 'whatsapp-aparelho' ? '💬 WhatsApp do aparelho' : (c.canal || 'contato'), txt: (c.tipo || '') + (c.por ? ' · por ' + c.por : '') }));
+    });
+    return ev.filter(e => String(e.em || '') >= corte).sort((x, y) => String(y.em).localeCompare(String(x.em)));
+  }
+  function novidades() {
+    const out = [];
+    const P = pp();
+    try { if (P) out.push(P.htmlAlertas()); } catch (e) {}
+    try { if (P) out.push(P.htmlEspera()); } catch (e) {}
+    /* cadastros que chegaram pelo link ou com atualização sugerida */
+    const cad = (store.list('pacientes') || []).filter(p => p && (p._conferir || p._atualizacaoSugerida));
+    if (cad.length) out.push('<h3 class="at-tit">🆕 Cadastros para conferir (' + cad.length + ')</h3>' + cad.map(p => '<div class="cx-item"><span><b>' + esc(p.nome || '') + '</b> · ' +
+      (p._conferir ? 'novo pelo link' : 'atualização sugerida pelo paciente') + '</span><button type="button" class="btn btn-xs" data-cx-pac="' + esc(p._id) + '">Conferir</button></div>').join(''));
+    /* respostas do WhatsApp dos últimos 7 dias */
+    const corte = new Date(Date.now() - 7 * 864e5).toISOString();
+    const resp = (store.list('agenda') || []).filter(a => a && a._wa && a._wa.resposta && String(a._wa.respondidaEm || a._wa.enviadaEm || '') >= corte);
+    if (resp.length) out.push('<h3 class="at-tit">💬 Respostas do WhatsApp (7 dias)</h3>' + resp.map(a => '<div class="cx-item"><span><b>' + esc(a.paciente || '') + '</b> · ' + esc(dataBR(a.data)) + ' ' + esc(String(a.hora || '').slice(0, 5)) +
+      ' → ' + esc(a._wa.resposta) + (a._wa.pediuRemarcar ? ' <b style="color:#b26a00">pediu para remarcar</b>' : '') + '</span><button type="button" class="btn btn-xs" data-cx-ag="' + esc(a._id) + '">Abrir</button>' +
+      '<button type="button" class="btn btn-xs" data-cx-msg="' + esc(a._id) + '">💬</button></div>').join(''));
+    /* termos enviados que ainda não voltaram assinados */
+    const pend = (store.list('termo') || []).filter(t => t && t._portal && t._portal.status === 'pendente');
+    if (pend.length) out.push('<h3 class="at-tit">📝 Termos aguardando assinatura (' + pend.length + ')</h3>' + pend.map(t => '<div class="cx-item"><span><b>' + esc(t.nome || t.paciente_nome || '') + '</b> · enviado ' + esc(quando(t._portal.enviadoEm)) + '</span></div>').join(''));
+    const html = out.filter(Boolean).join('');
+    return html || '<p class="at-vazio">Nada novo. Quando o paciente agendar, remarcar, desmarcar, entrar na lista de espera, assinar o termo ou responder o WhatsApp, aparece aqui.</p>';
+  }
+  function contarNovidades() {
+    let n = 0;
+    try { n += (pp() && pp().alertas().length) || 0; } catch (e) {}
+    try { n += (store.list('pacientes') || []).filter(p => p && (p._conferir || p._atualizacaoSugerida)).length; } catch (e) {}
+    return n;
+  }
+  function htmlContatos() {
     const prox = proximos(7);
     const temWa = a => { try { return !!whatsappConf.telefoneDe(a); } catch (e) { return false; } };
     const temEm = a => { try { return !!emailConf.emailDe(a); } catch (e) { return false; } };
@@ -218,59 +278,138 @@ window.pacienteConectado = (() => {
       (temEm(a) ? '<button type="button" class="btn btn-xs" data-cx-em="' + esc(a._id) + '" title="Confirmação por e-mail">✉️</button>' : '<small title="Sem e-mail no cadastro">sem e-mail</small>') +
       ' <button type="button" class="btn btn-xs" data-cx-msg="' + esc(a._id) + '" title="Mensagem pronta pelo WhatsApp deste aparelho">💬</button>' +
       '</td></tr>').join('');
-    const hist = historico(60).slice(0, 80).map(a => '<tr><td>' + esc(dataBR(a.data)) + '</td><td>' + esc(a.paciente || '') + '</td><td>' + waTxt(a) + '</td><td>' +
-      ((a._email && a._email.enviadaEm) ? '✉️ enviado' : '—') + '</td></tr>').join('');
-    const lk = (window.portalPaciente && portalPaciente.link()) || '';
+    const q = utils.semAcento(busca || '').toLowerCase().trim();
+    const ev = contatos(90).filter(e => !q || utils.semAcento(String(e.a.paciente || '')).toLowerCase().indexOf(q) >= 0);
+    const linhasEv = ev.slice(0, 200).map(e => '<tr><td>' + esc(quando(e.em)) + '</td><td>' + esc(e.a.paciente || '') + '<br><small>consulta ' + esc(dataBR(e.a.data)) + ' ' + esc(String(e.a.hora || '').slice(0, 5)) + '</small></td><td>' + esc(e.canal) + '</td><td>' + esc(e.txt) + '</td></tr>').join('');
+    return '<section class="card no-collapse"><div class="card-body">' +
+      '<h3 class="at-tit" style="margin-top:0">📅 Próximos 7 dias — enviar</h3>' +
+      (linhasProx ? '<div class="dyn-table-wrap"><table class="dash-detail-table"><thead><tr><th>Quando</th><th>Paciente</th><th>WhatsApp</th><th>E-mail</th><th>Enviar</th></tr></thead><tbody>' + linhasProx + '</tbody></table></div>'
+        : '<p class="at-vazio">Nada na agenda dos próximos 7 dias.</p>') +
+      '<h3 class="at-tit">🕒 Contatos feitos (90 dias)</h3>' +
+      '<input type="search" id="cx-busca" placeholder="Buscar paciente…" value="' + esc(busca) + '" style="width:100%;max-width:340px;margin:0 0 8px">' +
+      (linhasEv ? '<div class="dyn-table-wrap"><table class="dash-detail-table"><thead><tr><th>Quando</th><th>Paciente</th><th>Canal</th><th>O quê</th></tr></thead><tbody>' + linhasEv + '</tbody></table></div>'
+        : '<p class="at-vazio">' + (q ? 'Nenhum contato com esse nome.' : 'Nenhum contato registrado ainda.') + '</p>') +
+      '</div></section>';
+  }
+  const ROT_TEXTOS = [
+    ['boas_vindas_titulo', 'Título da primeira tela (CPF e nascimento)'],
+    ['boas_vindas', 'Texto da primeira tela'],
+    ['escolha_titulo', 'Título da escolha do dia e horário'],
+    ['cadastro_intro', 'Depois de escolher o horário (antes do cadastro)'],
+    ['espera_intro', 'Lista de espera (antes do cadastro)'],
+    ['final_obrigado', 'Final do agendamento (agradecimento)'],
+    ['aviso_whatsapp', 'Aviso depois de agendar (WhatsApp)'],
+    ['duvidas', 'Dúvidas e contato'],
+    ['pesquisa', 'Autorização para pesquisa científica (opcional para o paciente)']
+  ];
+  function htmlTextos() {
+    const P = pp();
+    if (!P || !P.cfg()) return '<p class="at-vazio">Entre na nuvem da clínica para editar os textos do portal.</p>';
+    const t = P.textos(), pad = P.TEXTOS_PADRAO, cfgP = P.cfg() || {};
+    const loc = P.locais(), end = (t.enderecos && typeof t.enderecos === 'object') ? t.enderecos : {};
+    const valEnd = l => end[l] || end[String(l).toLowerCase()] || '';
+    const msgs = (window.msgProntas ? msgProntas.lista() : []);
+    return '<section class="card no-collapse"><div class="card-body cx-txt">' +
+      '<h3 class="at-tit" style="margin-top:0">📍 Locais e contato da equipe</h3>' +
+      (loc.length ? loc.map((l, i) => '<div class="field"><label>Endereço — ' + esc(l) + '</label><input type="text" data-cx-end="' + esc(l) + '" value="' + esc(valEnd(l)) + '" placeholder="Rua, nº, bairro, cidade" maxlength="200"></div>').join('')
+        : '<p class="at-vazio">Cadastre os locais em ⚙️ Configurar agenda online (coluna Local) e o endereço de cada um aparece aqui.</p>') +
+      '<div class="field"><label>WhatsApp / telefone da equipe (o paciente vê depois de agendar)</label><input type="tel" id="cx-contato" value="' + esc(t.contato || '') + '" placeholder="(73) 99999-9999" maxlength="40"></div>' +
+      '<h3 class="at-tit">🖥️ O que o paciente lê no portal</h3><p style="font-size:.8rem;color:var(--text-mute);margin:0 0 8px">Em branco = o texto padrão (aparece em cinza dentro do campo).</p>' +
+      ROT_TEXTOS.map(([k, r]) => '<div class="field"><label>' + esc(r) + '</label><textarea data-cx-t="' + k + '" rows="' + (k === 'pesquisa' ? 4 : 2) + '" placeholder="' + esc(pad[k]) + '">' + esc(t[k] || '') + '</textarea></div>').join('') +
+      '<div class="field"><label>Aviso de LGPD que o paciente aceita</label><textarea id="cx-lgpd" rows="5">' + esc(cfgP.lgpd_texto || '') + '</textarea></div>' +
+      '<button type="button" class="btn btn-primary" data-cx-salvar-textos>💾 Salvar textos do portal</button>' +
+      '<h3 class="at-tit">💬 Mensagens prontas do WhatsApp</h3>' +
+      '<p style="font-size:.8rem;color:var(--text-mute);margin:0 0 6px">Campos automáticos: {nome} {data} {hora} {local} {link}</p>' +
+      msgs.map(m => '<div class="cx-item"><span><b>' + esc(m.t) + '</b><br><small>' + esc(m.txt) + '</small></span></div>').join('') +
+      '<button type="button" class="btn btn-sm" data-cx-msgs>✏️ Editar mensagens prontas</button>' +
+      '</div></section>';
+  }
+  async function salvarTextos(host) {
+    const P = pp(); if (!P) return;
+    const novos = {};
+    host.querySelectorAll('[data-cx-t]').forEach(x => { const v = x.value.trim(); if (v) novos[x.dataset.cxT] = v.slice(0, x.dataset.cxT === 'pesquisa' ? 1500 : 600); });
+    const ct = ((host.querySelector('#cx-contato') || {}).value || '').trim(); if (ct) novos.contato = ct.slice(0, 40);
+    const end = {}; host.querySelectorAll('[data-cx-end]').forEach(x => { const v = x.value.trim(); if (v) end[x.dataset.cxEnd] = v.slice(0, 200); });
+    novos.enderecos = end;
+    try {
+      await P.salvarTextos(novos);
+      const lg = host.querySelector('#cx-lgpd');
+      const cfgP = P.cfg() || {};
+      if (lg && lg.value.trim() !== String(cfgP.lgpd_texto || '').trim()) await P.salvarConfig(Object.assign({}, cfgP, { lgpd_texto: lg.value.trim() }));
+      toast('💾 Textos do portal salvos — o paciente já vê', 'success');
+    } catch (e) { toast('Não consegui salvar: ' + (e.message || e), 'error'); }
+  }
+  function htmlConfigPortal() {
+    const P = pp();
+    const lk = (P && P.link()) || '';
     let qr = '';
     try { if (lk && window.SoftQR) qr = window.SoftQR.svg(lk, { px: 120, ecl: 'M' }); } catch (e) {}
-    const cfgP = (window.portalPaciente && portalPaciente.cfg()) || null;
-    host.innerHTML =
-      '<section class="card no-collapse"><div class="card-body">' +
-        '<h3 class="at-tit" style="margin-top:0">🔗 Portal do paciente</h3>' +
-        (lk ? '<div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start">' + (qr ? '<div>' + qr + '</div>' : '') +
-          '<div style="flex:1;min-width:240px"><p style="font-size:.82rem;margin:0 0 6px">Link geral da clínica — o paciente agenda nos horários liberados, remarca, desmarca e assina o termo (CPF + data de nascimento). ' +
-          (cfgP ? (cfgP.ativo ? '<b style="color:#2e7d52">Agendamento online ligado.</b>' : '<b style="color:#b26a00">Agendamento online desligado</b> (o termo continua funcionando).') : '') + '</p>' +
-          '<input type="text" readonly value="' + esc(lk) + '" id="cx-link" style="width:100%;font-size:.78rem">' +
-          '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px"><button type="button" class="btn btn-sm" data-cx-copiar>📋 Copiar link</button>' +
-          '<button type="button" class="btn btn-sm" data-cx-wa-link>💬 Enviar link pelo WhatsApp</button>' +
-          '<button type="button" class="btn btn-sm" data-cx-grade>📅 Agenda online</button>' +
-          '<button type="button" class="btn btn-sm" data-cx-horarios>🗓️ Horários e regras</button>' +
-          '<button type="button" class="btn btn-sm" data-cx-sync>🔄 Buscar novidades</button>' +
-          '<button type="button" class="btn btn-sm" data-cx-msgs>✏️ Mensagens prontas</button></div></div></div>'
-          : '<p class="at-vazio">Entre na nuvem da clínica para ter o link do portal.</p>') +
-        '<div id="cx-alertas">' + ((window.portalPaciente && portalPaciente.htmlAlertas()) || '') + '</div>' +
-        '<div id="cx-espera">' + ((window.portalPaciente && portalPaciente.htmlEspera()) || '') + '</div>' +
-        '<h3 class="at-tit">📅 Próximos 7 dias</h3>' +
-        (linhasProx ? '<div class="dyn-table-wrap"><table class="dash-detail-table"><thead><tr><th>Quando</th><th>Paciente</th><th>WhatsApp</th><th>E-mail</th><th>Enviar</th></tr></thead><tbody>' + linhasProx + '</tbody></table></div>'
-          : '<p class="at-vazio">Nada na agenda dos próximos 7 dias.</p>') +
-        '<h3 class="at-tit">🕒 Envios e respostas (60 dias)</h3>' +
-        (hist ? '<div class="dyn-table-wrap"><table class="dash-detail-table"><thead><tr><th>Data</th><th>Paciente</th><th>WhatsApp</th><th>E-mail</th></tr></thead><tbody>' + hist + '</tbody></table></div>'
-          : '<p class="at-vazio">Nenhum envio ainda.</p>') +
+    const cfgP = (P && P.cfg()) || null;
+    return '<section class="card no-collapse"><div class="card-body">' +
+      '<h3 class="at-tit" style="margin-top:0">🔗 Portal do paciente</h3>' +
+      (lk ? '<div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start">' + (qr ? '<div>' + qr + '</div>' : '') +
+        '<div style="flex:1;min-width:240px"><p style="font-size:.82rem;margin:0 0 6px">Link geral da clínica — o paciente agenda nos horários liberados, remarca, desmarca e assina o termo (CPF + data de nascimento). ' +
+        (cfgP ? (cfgP.ativo ? '<b style="color:#2e7d52">Agendamento online ligado.</b>' : '<b style="color:#b26a00">Agendamento online desligado</b> (o termo continua funcionando).') : '') + '</p>' +
+        '<input type="text" readonly value="' + esc(lk) + '" id="cx-link" style="width:100%;font-size:.78rem">' +
+        '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px"><button type="button" class="btn btn-sm" data-cx-copiar>📋 Copiar link</button>' +
+        '<button type="button" class="btn btn-sm" data-cx-wa-link>💬 Enviar link pelo WhatsApp</button></div></div></div>'
+        : '<p class="at-vazio">Entre na nuvem da clínica para ter o link do portal.</p>') +
+      '<h3 class="at-tit">🗓️ Agenda online</h3><div style="display:flex;flex-wrap:wrap;gap:6px">' +
+      '<button type="button" class="btn btn-sm" data-cx-horarios>⚙️ Horários, regras, tipos e confirmação</button>' +
+      '<button type="button" class="btn btn-sm" data-cx-grade>📅 Ver a agenda online (livres, marcados, bloqueados)</button>' +
+      '<button type="button" class="btn btn-sm" data-cx-espera>📋 Lista de espera</button>' +
+      '<button type="button" class="btn btn-sm" data-cx-sync>🔄 Buscar novidades do portal agora</button></div>' +
+      '<p style="font-size:.78rem;color:var(--text-mute);margin:8px 0 0">Quem pode mudar horários e textos: Ajustes → Agendamento online (quem edita). Endereços, contato e textos: aba ✏️ Textos.</p>' +
       '</div></section>';
-    try { const al = document.getElementById('cx-alertas'); if (al) portalPaciente.ligarAlertas(al); } catch (e) {}
-    try { const es = document.getElementById('cx-espera'); if (es) portalPaciente.ligarEspera(es); } catch (e) {}
-    try { if (window.portalPaciente && !render._esperaLida) { render._esperaLida = true; portalPaciente.carregarEspera().then(l => { if (l && l.length) render(); }); } } catch (e) {}
-    try { if (window.portalPaciente && !portalPaciente.cfg()) portalPaciente.carregarConfig().then(c => { if (c) render(); }); } catch (e) {}
-    if (!host._cxLigado) {
-      host._cxLigado = true;
-      host.addEventListener('click', ev => {
-        const w = ev.target.closest('[data-cx-wa]'); if (w) { whatsappConf.enviar(w.dataset.cxWa).then(() => render()); return; }
-        const m = ev.target.closest('[data-cx-em]'); if (m) { emailConf.enviar(m.dataset.cxEm).then(() => render()); return; }
-        const mp = ev.target.closest('[data-cx-msg]'); if (mp) { msgProntas.escolher(mp.dataset.cxMsg); return; }
-        if (ev.target.closest('[data-cx-msgs]')) { msgProntas.editar(); return; }
-        if (ev.target.closest('[data-cx-horarios]')) { portalPaciente.editarHorarios(); return; }
-        if (ev.target.closest('[data-cx-grade]')) { portalPaciente.abrirGrade(); return; }
-        if (ev.target.closest('[data-cx-sync]')) { portalPaciente.sincronizar().then(() => render()); return; }
-        if (ev.target.closest('[data-cx-copiar]')) { const i = document.getElementById('cx-link'); try { navigator.clipboard.writeText(i.value); toast('📋 Link copiado', 'success'); } catch (e) { i.select(); } return; }
-        if (ev.target.closest('[data-cx-wa-link]')) { window.open('https://wa.me/?text=' + encodeURIComponent(msgProntas.preencher('Olá! Pelo link abaixo você agenda sua consulta, remarca ou desmarca e assina o termo de consentimento (entre com CPF e data de nascimento): {link}', {})), '_blank', 'noopener'); }
-      });
+  }
+  function render() {
+    const host = document.getElementById('cx-conteudo');
+    if (!host) return;
+    try { whatsappConf.pintarAjustes(); } catch (e) {}
+    try { emailConf.pintarAjustes(); } catch (e) {}
+    document.querySelectorAll('[data-cx-aba]').forEach(b => b.classList.toggle('btn-primary', b.dataset.cxAba === abaAtual));
+    const n = document.getElementById('cx-n-novidades'); if (n) { const k = contarNovidades(); n.textContent = k ? String(k) : ''; }
+    const paneCfg = document.getElementById('cx-pane-config');
+    if (paneCfg) paneCfg.hidden = abaAtual !== 'config';
+    if (abaAtual === 'config') {
+      host.innerHTML = '';
+      const cp = document.getElementById('cx-config-portal'); if (cp) { cp.innerHTML = htmlConfigPortal(); ligar(cp); }
+    } else {
+      host.innerHTML = abaAtual === 'contatos' ? htmlContatos() : abaAtual === 'textos' ? htmlTextos()
+        : '<section class="card no-collapse"><div class="card-body"><div id="cx-alertas-host">' + novidades() + '</div></div></section>';
+      ligar(host);
+      try { const P = pp(); if (P && abaAtual === 'novidades') { P.ligarAlertas(host); P.ligarEspera(host); } } catch (e) {}
     }
+    try { if (pp() && !render._esperaLida) { render._esperaLida = true; pp().carregarEspera().then(l => { if (l && l.length) render(); }); } } catch (e) {}
+    try { if (pp() && !pp().cfg() && !render._cfgPedida) { render._cfgPedida = true; pp().carregarConfig().then(c => { if (c) render(); }); } } catch (e) {}
+  }
+  function ligar(host) {
+    if (host._cxLigado) return;
+    host._cxLigado = true;
+    host.addEventListener('input', ev => {
+      if (ev.target && ev.target.id === 'cx-busca') { busca = ev.target.value; clearTimeout(ligar._t); ligar._t = setTimeout(() => { render(); const b = document.getElementById('cx-busca'); if (b) { b.focus(); b.setSelectionRange(b.value.length, b.value.length); } }, 250); }
+    });
+    host.addEventListener('click', ev => {
+      const w = ev.target.closest('[data-cx-wa]'); if (w) { whatsappConf.enviar(w.dataset.cxWa).then(() => render()); return; }
+      const m = ev.target.closest('[data-cx-em]'); if (m) { emailConf.enviar(m.dataset.cxEm).then(() => render()); return; }
+      const mp = ev.target.closest('[data-cx-msg]'); if (mp) { msgProntas.escolher(mp.dataset.cxMsg); return; }
+      const pc = ev.target.closest('[data-cx-pac]'); if (pc) { try { ui.navegar('pacientes'); pacientes.editar(pc.dataset.cxPac); } catch (e) {} return; }
+      const ag = ev.target.closest('[data-cx-ag]'); if (ag) { try { ui.navegar('agenda'); agenda.editar(ag.dataset.cxAg); } catch (e) {} return; }
+      if (ev.target.closest('[data-cx-salvar-textos]')) { salvarTextos(host).then(() => render()); return; }
+      if (ev.target.closest('[data-cx-msgs]')) { msgProntas.editar(); return; }
+      if (ev.target.closest('[data-cx-horarios]')) { portalPaciente.editarHorarios(); return; }
+      if (ev.target.closest('[data-cx-grade]')) { portalPaciente.abrirGrade(); return; }
+      if (ev.target.closest('[data-cx-espera]')) { portalPaciente.abrirEspera(); return; }
+      if (ev.target.closest('[data-cx-sync]')) { portalPaciente.sincronizar().then(() => render()); return; }
+      if (ev.target.closest('[data-cx-copiar]')) { const i = document.getElementById('cx-link'); try { navigator.clipboard.writeText(i.value); toast('📋 Link copiado', 'success'); } catch (e) { i.select(); } return; }
+      if (ev.target.closest('[data-cx-wa-link]')) { window.open('https://wa.me/?text=' + encodeURIComponent(msgProntas.preencher('Olá! Pelo link abaixo você agenda sua consulta, remarca ou desmarca e assina o termo de consentimento (entre com CPF e data de nascimento): {link}', {})), '_blank', 'noopener'); }
+    });
   }
   async function atualizarRespostas() {
     try { await whatsappConf.verificarRespostas(); } catch (e) {}
     render();
   }
-  return { render, proximos, historico, atualizarRespostas };
+  return { render, aba, contatos, novidades, contarNovidades, proximos, historico, atualizarRespostas };
 })();
 
 window.contabil = (() => {

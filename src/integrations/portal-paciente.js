@@ -75,6 +75,27 @@ window.portalPaciente = (() => {
     } catch (e) { cfg = null; }
     return cfg;
   }
+  /* TEXTOS DO PORTAL (0041) — os mesmos padrões de src/portal/portal.js */
+  const TEXTOS_PADRAO = {
+    boas_vindas_titulo: 'Que bom ter você aqui! 😊',
+    boas_vindas: 'Para mostrar os horários disponíveis, precisamos só do CPF e da data de nascimento do paciente.',
+    escolha_titulo: 'Escolha o melhor dia e horário para você',
+    cadastro_intro: 'Falta só um pequeno cadastro para garantirmos o seu horário — leva menos de 2 minutos. Precisamos dos seus dados para identificar você e, se for o caso, o seu plano de saúde.',
+    espera_intro: 'Deixe o seu cadastro: assim que abrir uma vaga, a clínica chama você pelo celular.',
+    final_obrigado: 'Obrigado pela confiança!',
+    aviso_whatsapp: 'Mais informações serão dadas por nossa equipe pelo WhatsApp. Fique atento!',
+    duvidas: 'Dificuldades e dúvidas? Entre em contato com a nossa equipe',
+    pesquisa: 'Autorizo, de forma opcional, que os meus dados de saúde deste atendimento sejam usados em pesquisas e publicações científicas da equipe, sempre de forma ANÔNIMA — sem nome, CPF, imagem ou qualquer dado que permita me identificar. Posso retirar esta autorização a qualquer momento, falando com a clínica. Não autorizar não muda em nada o meu atendimento.'
+  };
+  const textos = () => Object.assign({}, (cfg && cfg.textos && typeof cfg.textos === 'object') ? cfg.textos : {});
+  /* os locais das faixas de horário (para o endereço de cada um) */
+  const locais = () => Array.from(new Set(((cfg && cfg.regras) || []).map(r => String((r && r.local) || '').trim()).filter(Boolean)));
+  async function salvarTextos(novos) {
+    if (!podeEditar()) throw new Error('Só o gestor, ou quem ele autorizou em Ajustes, muda os textos do portal.');
+    await nuvemReq.rpc('app_portal_textos', { p_org: org(), p_textos: novos });
+    cfg = Object.assign({}, cfg || {}, { textos: novos });
+    return true;
+  }
   async function salvarConfig(novo) {
     await nuvemReq.rpc('app_portal_salvar_config', { p_org: org(), p_cfg: novo });
     cfg = Object.assign({}, cfg || {}, novo);
@@ -367,6 +388,7 @@ window.portalPaciente = (() => {
         '<span style="font-size:.82rem">duração <input type="number" min="10" max="240" step="5" data-tipo-dur="' + t.k + '" value="' + t.duracao + '" style="width:70px"> min</span></div>').join('') + '</div>' +
       '<div class="field col-12"><label>Dias e horários de atendimento</label><div class="dyn-table-wrap"><table class="dash-detail-table" id="pp-regras"><thead><tr><th>Dias</th><th>Das</th><th>Até</th><th>Local</th><th>Tipos</th><th></th></tr></thead><tbody>' +
         (c.regras || []).filter(r => !ehExtra(r)).map(linhaRegra).join('') + '</tbody></table></div><button type="button" class="btn btn-sm" id="pp-mais">+ Faixa de horário</button></div>' +
+      '<p class="field col-12" style="font-size:.8rem;color:var(--text-mute);margin:0">📍 Endereço de cada local, WhatsApp da equipe e as mensagens que o paciente lê: <b>Paciente conectado → ✏️ Textos</b>.</p>' +
       '<div class="field col-12"><label>Datas bloqueadas (férias, feriados) — uma por linha, dd/mm/aaaa</label><textarea id="pp-bloq" rows="3">' + esc((c.bloqueios || []).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(String(d))).map(d => d.split('-').reverse().join('/')).join('\n')) + '</textarea></div>' +
       '<div class="field col-12"><label>Aviso de LGPD que o paciente aceita</label><textarea id="pp-lgpd" rows="5">' + esc(c.lgpd_texto || LGPD_PADRAO) + '</textarea></div>' +
       '</div>';
@@ -451,10 +473,14 @@ window.portalPaciente = (() => {
       const ja = new Set((cad._anexosPortal || []).map(a => a.path));
       novo._anexosPortal = (cad._anexosPortal || []).concat(anexos.filter(a => !ja.has(a.path)));
       if (p.responsavel) novo.responsavel = p.responsavel;
+      if (p.carteirinha_por_foto === true) novo._carteirinhaPorFoto = { em: new Date().toISOString(), protocolo: ped.protocolo };
+      if (p.pesquisa === true) novo._pesquisa = { autorizou: true, em: p.pesquisa_em || new Date().toISOString(), origem: 'portal', protocolo: ped.protocolo };
       cad = store.save('pacientes', novo);
     } else {
       cad = store.save('pacientes', { nome: p.nome, cpf: p.cpf, nascimento: p.nascimento, telefone: p.celular, plano: p.pagamento === 'plano' ? p.plano : 'Particular',
-        carteirinha: p.carteirinha || '', responsavel: p.responsavel || null, _origemPortal: true, _conferir: true, _anexosPortal: anexos });
+        carteirinha: p.carteirinha || '', responsavel: p.responsavel || null, _origemPortal: true, _conferir: true, _anexosPortal: anexos,
+        _carteirinhaPorFoto: p.carteirinha_por_foto === true ? { em: new Date().toISOString(), protocolo: ped.protocolo } : undefined,
+        _pesquisa: p.pesquisa === true ? { autorizou: true, em: p.pesquisa_em || new Date().toISOString(), origem: 'portal', protocolo: ped.protocolo } : undefined });
     }
     return { cad, convenio };
   }
@@ -892,6 +918,6 @@ window.portalPaciente = (() => {
     Object.keys(mud || {}).forEach(k => { if (mud[k] === undefined) delete novo[k]; });
     store.save('pacientes', novo); return true;
   }
-  return { abrirEspera, pintarBotaoEspera, gradeOnline, slotsPeriodo, opcoesNaAgenda, abrirGrade, liberarExtra, removerExtra, formExtra, alternarBloqueio, definirBloqueio, acaoHorario, acaoDia, bloqueadoNoPortal, enviarIdentidade, reduzirLogo, hashesRestritos, enviarRestritos, atualizarCadastro, carregarEspera, listaEspera, htmlEspera, ligarEspera, decidirEspera, TIPOS, link, carregarConfig, salvarConfig, editarHorarios, renderAjustes, podeEditar, sincronizar, aplicarPedido, alertas, htmlAlertas, ligarAlertas, pintarAlertas,
+  return { TEXTOS_PADRAO, textos, locais, salvarTextos, abrirEspera, pintarBotaoEspera, gradeOnline, slotsPeriodo, opcoesNaAgenda, abrirGrade, liberarExtra, removerExtra, formExtra, alternarBloqueio, definirBloqueio, acaoHorario, acaoDia, bloqueadoNoPortal, enviarIdentidade, reduzirLogo, hashesRestritos, enviarRestritos, atualizarCadastro, carregarEspera, listaEspera, htmlEspera, ligarEspera, decidirEspera, TIPOS, link, carregarConfig, salvarConfig, editarHorarios, renderAjustes, podeEditar, sincronizar, aplicarPedido, alertas, htmlAlertas, ligarAlertas, pintarAlertas,
     decidir, visto, whatsapp, waLink, enviarDaPrevia, enviarTermoParaAssinatura, baixarArquivo, baixarTermoAssinado, qrHTML, identidade, cfg: () => cfg, _set: c => { cfg = c; } };
 })();

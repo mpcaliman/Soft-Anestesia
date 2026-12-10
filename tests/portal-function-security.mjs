@@ -97,6 +97,41 @@ assert.equal(tipoDoArquivo(PDF), 'application/pdf'); assert.equal(tipoDoArquivo(
   assert.equal((await call(h, 'agendar', paciente({ nascimento: '2015-01-01', responsavel_nome: 'João Responsável', responsavel_cpf: RESP }))).status, 200);
   ok('obrigatórios: LGPD, CPF, plano + carteirinha, responsável de menor/necessidades especiais');
 }
+{ /* pesquisa científica: opcional, só grava quando o paciente marca (true de verdade) */
+  const { h, t } = montar();
+  assert.equal((await call(h, 'agendar', paciente())).status, 200);
+  assert.equal(t.pedidos[0].paciente.pesquisa, false); assert.equal(t.pedidos[0].paciente.pesquisa_em, null);
+  assert.equal((await call(h, 'agendar', paciente({ cpf: CPF2, nome: 'Outra Pessoa Teste', hora: '09:00', pesquisa: 'true' }))).status, 200);
+  assert.equal(t.pedidos[1].paciente.pesquisa, false, 'só o booleano true vale');
+  const { h: h2, t: t2 } = montar();
+  assert.equal((await call(h2, 'agendar', paciente({ pesquisa: true }))).status, 200);
+  assert.equal(t2.pedidos[0].paciente.pesquisa, true); assert.ok(t2.pedidos[0].paciente.pesquisa_em);
+  ok('autorização de pesquisa é opcional, separada da LGPD e gravada com data só quando marcada');
+  /* endereço do local e contato da equipe chegam ao paciente */
+  const c3 = cfgBase(); c3.regras = c3.regras.map(r => Object.assign({}, r, { endereco: 'Rua Sintética, 100 — Centro', contato: '(73) 99999-0000' }));
+  const { h: h3 } = montar({ cfg: c3 });
+  assert.equal((await call(h3, 'config', {})).d.contato, '(73) 99999-0000');
+  const ag3 = await call(h3, 'agendar', paciente());
+  assert.equal(ag3.d.endereco, 'Rua Sintética, 100 — Centro');
+  assert.ok((await call(h3, 'horarios', { tipo: 'pre', cpf: CPF2, nascimento: '1990-01-01' })).d.dias[0].horarios[0].endereco === 'Rua Sintética, 100 — Centro');
+  ok('endereço do local e contato da equipe vão para o paciente');
+  /* textos editáveis (0041): só as chaves conhecidas, só texto; endereço por local */
+  const c4 = cfgBase(); c4.textos = { aviso_whatsapp: 'Aviso da clínica', duvidas: 'Fale conosco', contato: '(73) 98888-0000', hack: '<script>', pesquisa: 123,
+    enderecos: { 'Consultório': 'Av. Sintética, 50' } };
+  const { h: h4 } = montar({ cfg: c4 });
+  const cf4 = (await call(h4, 'config', {})).d;
+  assert.equal(cf4.textos.aviso_whatsapp, 'Aviso da clínica'); assert.equal(cf4.contato, '(73) 98888-0000');
+  assert.ok(!('hack' in cf4.textos) && !('pesquisa' in cf4.textos) && !('enderecos' in cf4.textos), 'só chaves conhecidas e só texto');
+  assert.equal((await call(h4, 'agendar', paciente())).d.endereco, 'Av. Sintética, 50');
+  ok('textos do portal editáveis: só chaves conhecidas; endereço pelo nome do local');
+  /* carteirinha por foto: dispensa o número só quando o paciente manda a foto (true de verdade) */
+  const { h: h5, t: t5 } = montar();
+  assert.match((await call(h5, 'agendar', paciente({ pagamento: 'plano', plano: 'Unimed', carteirinha: '' }))).d.erro, /carteirinha/);
+  assert.match((await call(h5, 'agendar', paciente({ pagamento: 'plano', plano: 'Unimed', carteirinha: '', carteirinha_foto: 'true' }))).d.erro, /carteirinha/);
+  assert.equal((await call(h5, 'agendar', paciente({ pagamento: 'plano', plano: 'Unimed', carteirinha: '', carteirinha_foto: true }))).status, 200);
+  assert.equal(t5.pedidos[0].paciente.carteirinha_por_foto, true);
+  ok('carteirinha por foto dispensa digitar o número e fica marcada para a equipe conferir');
+}
 { const { h, t } = montar();
   const a = await call(h, 'agendar', paciente());
   assert.equal(a.status, 200); assert.equal(a.d.status, 'aguardando'); assert.match(a.d.protocolo, /^[A-Z0-9]{8}$/);

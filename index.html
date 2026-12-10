@@ -4815,6 +4815,12 @@ body[data-mod="anestesia"] .dose-quickbar { display: flex; }
 .agv-li-linha { font-size: .84rem; color: var(--text-mute); line-height: 1.35; }
 .agv-li-falta { font-style: italic; opacity: .7; }
 .agv-li.agv-li-slot { border-style: dashed; border-left-width: 1px; padding: 6px 12px; }
+.cx-abas { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+.cx-n:empty { display: none; } .cx-n { background: #c0392b; color: #fff; border-radius: 10px; padding: 0 6px; font-size: .72rem; margin-left: 4px; }
+.cx-item { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 0; border-top: 1px solid var(--border); }
+.cx-item > span { flex: 1; min-width: 220px; }
+.cx-txt label { font-weight: 600; font-size: .84rem; }
+.cx-txt textarea { width: 100%; min-height: 56px; }
 .agv-online-dia { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin: 0 0 8px; color: var(--text-mute); }
 .agv-livres { color: #1e6b38; }
 .agv-pop-cab { display: flex; justify-content: space-between; gap: 6px; align-items: center; margin-bottom: 4px; }
@@ -5133,7 +5139,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-10e</b><br>
+    v7.1 · build <b id="build-tag">2026-12-10h</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -10017,8 +10023,18 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
 =========================================================================== -->
 <div class="module" id="module-conectado" data-module="conectado">
   <div class="container">
-    <div class="page-title"><h1>Paciente conectado</h1><span class="subtitle">WhatsApp e e-mail: configuração, envios dos próximos dias e as respostas dos pacientes</span></div>
+    <div class="page-title"><h1>Paciente conectado</h1><span class="subtitle">Tudo da interação com o paciente: o que chegou, os contatos feitos, os textos que ele lê e as configurações</span></div>
+    <div class="cx-abas" role="tablist">
+      <button type="button" class="btn btn-sm" data-cx-aba="novidades" onclick="pacienteConectado.aba('novidades')">🔔 Novidades <span class="cx-n" id="cx-n-novidades"></span></button>
+      <button type="button" class="btn btn-sm" data-cx-aba="contatos" onclick="pacienteConectado.aba('contatos')">📇 Contatos</button>
+      <button type="button" class="btn btn-sm" data-cx-aba="textos" onclick="pacienteConectado.aba('textos')">✏️ Textos</button>
+      <button type="button" class="btn btn-sm" data-cx-aba="config" onclick="pacienteConectado.aba('config')">⚙️ Configurações</button>
+    </div>
+    <div id="cx-conteudo"></div>
+    <div class="cx-pane" id="cx-pane-config" hidden>
+    <div id="cx-config-portal"></div>
     <section class="card no-collapse"><div class="card-body">
+      <h3 class="at-tit" style="margin-top:0">📲 WhatsApp e ✉️ e-mail</h3>
       <div id="cx-wa-host">
         <div id="wa-ajustes" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:14px;padding:11px 12px;background:var(--surface-alt);border-radius:8px">
           <div style="flex:1;min-width:220px">
@@ -10049,7 +10065,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
         </div>
       <button type="button" class="btn btn-sm" onclick="pacienteConectado.atualizarRespostas()">🔄 Buscar respostas agora</button>
     </div></section>
-    <div id="cx-conteudo"></div>
+    </div>
   </div>
 </div>
 
