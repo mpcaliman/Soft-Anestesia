@@ -27011,7 +27011,7 @@ await test('Agenda em visão única: Hoje/Semana/Quinzena/Mês, faixa automátic
     const a2 = store.save('agenda', { data: hoje, hora: '16:30', tipo: 'Consulta', paciente: 'Adriana Nunes Teste', status: 'agendado' });
     store.save('agenda', { data: hoje, hora: '17:50', tipo: 'Cirurgia', paciente: 'Fabiana Oliveira Teste', status: 'cancelado' });
     ui.navegar('agenda'); await new Promise(res => setTimeout(res, 300));
-    agTimeline.modo('dia'); agTimeline.hoje();
+    agTimeline.lista(false); agTimeline.modo('dia'); agTimeline.hoje();
     const horas = Array.from(document.querySelectorAll('#ag-tl-body .ag-tl-horas span')).map(s => s.textContent);
     out.faixaAutomatica = horas[0] === '15:00' && horas.length <= 5;
     const b1 = document.querySelector('[data-agv-id="' + a1._id + '"]'), b2 = document.querySelector('[data-agv-id="' + a2._id + '"]');
@@ -27035,7 +27035,8 @@ await test('Agenda em visão única: Hoje/Semana/Quinzena/Mês, faixa automátic
     out.quinzena = document.querySelectorAll('.agv-col').length === 14;
     agTimeline.modo('mes');
     const celHoje = document.querySelector('.agv-mes-cel.agv-hoje');
-    out.mes = !!celHoje && celHoje.querySelectorAll('.agv-item').length === 3;
+    out.mes = !!celHoje && celHoje.querySelectorAll('.agv-item').length === 2 && !/Fabiana/.test(celHoje.textContent);   /* desmarcado não aparece */
+    out.contadorMes = !!celHoje.querySelector('.agv-mes-qtd') && celHoje.querySelector('.agv-mes-qtd').textContent === '2' && celHoje.classList.contains('agv-tem');
     celHoje.click();
     out.diaPeloMes = agTimeline.estado().modo === 'dia';
     agTimeline.relatorio('agendado');
@@ -28086,6 +28087,110 @@ await test('Agenda unificada: horários do portal na mesma tela, 💬 mensagens,
     const pres = agendaView._htmlRelatorio({ modelo: 'presenca', de: data, ate: data });
     out.relPresenca = /Assinatura/.test(pres.corpo);
     store.setList('agenda', []); portalPaciente._set(null);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Lentidão 2: salvar no modo nuvem copia só o item, sem deixar a memória ser mexida por fora; CBHPM rápida', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const ant = store.list('consulta');
+    const base = Array.from({ length: 50 }, (_, i) => ({ _id: 'lt-' + i, paciente: 'Lento ' + i, data: '2026-12-01' }));
+    store.setList('consulta', base);
+    out.rapido = store._semPersistenciaClinica('consulta') && store._memoria.has('consulta');
+    const novo = { paciente: 'Rapido Novo Teste', data: '2026-12-02', obs: { a: 1 } };
+    const salvo = store.save('consulta', novo);
+    novo.obs.a = 999; novo.paciente = 'Mexido Por Fora';
+    const lido = store.getById('consulta', salvo._id);
+    out.naoVaza = lido.paciente === 'Rapido Novo Teste' && lido.obs.a === 1;
+    lido.paciente = 'Mexido Na Copia';
+    out.copiaIsolada = store.getById('consulta', salvo._id).paciente === 'Rapido Novo Teste';
+    const e = store.getById('consulta', 'lt-3'); e.paciente = 'Editado Teste';
+    store.save('consulta', e);
+    out.atualiza = store.getById('consulta', 'lt-3').paciente === 'Editado Teste' && store.list('consulta').length === 51;
+    out.versao = store.listVersions('consulta', 'lt-3').length >= 1;
+    /* finalizado continua imutável */
+    const f = store.getById('consulta', 'lt-4'); f._finalizado = true; store.save('consulta', f);
+    const f2 = store.getById('consulta', 'lt-4'); f2.paciente = 'Tentou Mudar'; const volta = store.save('consulta', f2);
+    volta.paciente = 'Mexeu No Retorno';
+    out.finalizadoImutavel = store.getById('consulta', 'lt-4').paciente === 'Lento 4';
+    store.setList('consulta', ant);
+    /* CBHPM: a mesma busca dá o mesmo resultado com o cache */
+    const b1 = cbhpm.buscar('anestesia').map(x => x.c ? x.c[0] : (x[0] || JSON.stringify(x))).join(',');
+    const b2 = cbhpm.buscar('anestesia').map(x => x.c ? x.c[0] : (x[0] || JSON.stringify(x))).join(',');
+    out.cbhpmIgual = !!b1 && b1 === b2 && cbhpm._norm('Ação Ânimo') === 'acao animo';
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Agenda Hoje em lista: nome completo, plano (ou Particular) e idade, um abaixo do outro', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const W = ms => new Promise(res => setTimeout(res, ms));
+    store.setList('agenda', []);
+    const hoje = utils.hojeISO();
+    const pac = store.save('pacientes', { nome: 'Lista Completa Silva Teste', nascimento: '1980-05-01', plano: 'Unimed' });
+    store.save('agenda', { data: hoje, hora: '09:00', paciente: 'Lista Completa Silva Teste', _patientRef: pac._id, status: 'confirmado', tipo: 'Consulta' });
+    store.save('agenda', { data: hoje, hora: '08:00', paciente: 'Outra Pessoa Sem Cadastro Teste', convenio: 'Particular', status: 'agendado', tipo: 'Consulta' });
+    ui.navegar('agenda'); await W(300);
+    agTimeline.lista(true); agTimeline.irPara(hoje, 'dia'); await W(50);
+    const itens = Array.from(document.querySelectorAll('#ag-tl-body .agv-li'));
+    out.ordem = itens.length === 2 && /08:00/.test(itens[0].textContent) && /09:00/.test(itens[1].textContent);
+    const it = itens[1];
+    const idade = new Date().getFullYear() - 1980 - ((new Date().getMonth() + 1 < 5 || (new Date().getMonth() + 1 === 5 && new Date().getDate() < 1)) ? 1 : 0);
+    out.nomeCompleto = it.querySelector('.agv-li-nome').textContent.trim() === 'Lista Completa Silva Teste';
+    const linhas = Array.from(it.querySelectorAll('.agv-li-linha')).map(x => x.textContent);
+    out.planoAbaixo = linhas[0] === 'Unimed';
+    out.idadeAbaixo = new RegExp('^' + idade + ' anos').test(linhas[1]);
+    store.save('agenda', { data: hoje, hora: '10:00', paciente: 'Desmarcado Some Teste', status: 'cancelado', tipo: 'Consulta' });
+    agTimeline.render(); await W(30);
+    out.desmarcadoSome = !/Desmarcado Some Teste/.test(document.getElementById('ag-tl-body').textContent) && agenda.filtrar().length >= 0;
+    out.particular = /Particular/.test(itens[0].textContent) && /idade não informada/.test(itens[0].textContent);
+    out.semZoom = document.getElementById('agv-zoom').style.display === 'none';
+    agTimeline.lista(false); await W(30);
+    out.voltaLinha = !!document.querySelector('#ag-tl-body .ag-tl-horas');
+    agTimeline.lista(true);
+    store.setList('agenda', []);
+    try { store.delete('pacientes', pac._id); } catch (e) {}
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Agenda: 📋 Lista de espera na própria Agenda, com contagem, urgente e ➕ Marcar', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const W = ms => new Promise(res => setTimeout(res, ms));
+    ui.navegar('agenda'); await W(300);
+    const reqO = nuvemReq.req;
+    nuvemReq.req = async (path) => /status=eq\.espera/.test(path) ? [
+      { id: 'e1', protocolo: 'P1', tipo: 'consulta', created_at: '2026-12-01T10:00:00Z', paciente: { nome: 'Espera Comum Teste', celular: '73999990001', pagamento: 'particular' } },
+      { id: 'e2', protocolo: 'P2', tipo: 'pre', created_at: '2026-12-02T10:00:00Z', paciente: { nome: 'Espera Urgente Teste', celular: '73999990002', pagamento: 'plano', plano: 'Unimed', cirurgia_proxima_semana: true } }] : reqO(path);
+    const dispO = cloudRel.disponivel; cloudRel.disponivel = () => true;
+    const orgO = ambiente.id; ambiente.id = () => 'org-teste';
+    out.temBotao = !!document.getElementById('ag-espera-btn');
+    await portalPaciente.abrirEspera(); await W(50);
+    const corpo = document.getElementById('modal-body').textContent;
+    out.lista = /Espera Comum Teste/.test(corpo) && /Espera Urgente Teste/.test(corpo);
+    out.urgentePrimeiro = corpo.indexOf('Espera Urgente Teste') < corpo.indexOf('Espera Comum Teste');
+    out.contagem = /Lista de espera \(2\) · 1 urgente/.test(document.getElementById('ag-espera-btn').textContent);
+    document.querySelector('[data-pe-acao="marcar"][data-pe-id="e2"]').click(); await W(150);
+    const f = document.getElementById(agenda.formId);
+    out.marcarPreenche = f.querySelector('[name="paciente"]').value === 'Espera Urgente Teste' && f.querySelector('[name="convenio"]').value === 'Unimed' &&
+      f.querySelector('[name="modalidade"]').value === 'pre' && /lista de espera/.test(f.querySelector('[name="observacoes"]').value);
+    agenda.cancelar();
+    nuvemReq.req = reqO; cloudRel.disponivel = dispO; ambiente.id = orgO;
     return out;
   });
   const falhas = Object.keys(r).filter(k => !r[k]);

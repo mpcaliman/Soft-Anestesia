@@ -565,7 +565,13 @@ const store = {
 
   /* Salva um item; se data._id existir, atualiza, senão adiciona */
   save(modKey, item) {
-    const list = store.list(modKey);
+    /* LENTIDÃO (parte 2): no modo nuvem, com a lista já na memória, não copia
+       a lista inteira duas vezes (ao ler e ao guardar) — copia só o item que
+       mudou. Os outros itens continuam os mesmos objetos da memória, que
+       ninguém fora do store recebe sem cópia. */
+    store._garantirContexto();
+    const rapido = store._semPersistenciaClinica(modKey) && store._memoria.has(modKey);
+    const list = rapido ? (store._memoria.get(modKey) || []).slice() : store.list(modKey);
     const isNew = !item._id;
     const prevExistente = isNew ? null : list.find(x => x._id === item._id);
     const finalizaveis = ['pre','consulta','anestesia','recuperacao','risco','termo','prescricao','documentos'];
@@ -588,7 +594,8 @@ const store = {
          o do adendo. */
       const administrativo = store._mudancaSoAdministrativa(prevExistente, item);
       if (administrativo) {
-        const alvo = list.find(x => x._id === item._id);
+        const alvo = rapido ? store._clone(list.find(x => x._id === item._id)) : list.find(x => x._id === item._id);
+        if (alvo && rapido) list[list.findIndex(x => x._id === item._id)] = alvo;
         if (alvo) {
           Object.assign(alvo, administrativo);
           alvo._updatedAt = new Date().toISOString();
@@ -599,9 +606,9 @@ const store = {
       /* Defesa central: mesmo um módulo que esqueça a checagem na própria tela
          não consegue substituir uma ficha finalizada no cache offline. */
       try {
-        if (typeof adendos !== 'undefined') adendos.salvarComoCorrecao(modKey, prevExistente, item);
+        if (typeof adendos !== 'undefined') adendos.salvarComoCorrecao(modKey, rapido ? store._clone(prevExistente) : prevExistente, item);
       } catch (e) { toast('Registro finalizado é imutável; use um adendo.', 'warn'); }
-      return prevExistente;
+      return rapido ? store._clone(prevExistente) : prevExistente;
     }
     if (isNew) {
       item._id = utils.uid();
@@ -714,7 +721,8 @@ const store = {
         else preLanc.aoSalvar(modKey, item);
       }
     } catch (e) {}
-    store.setList(modKey, list);
+    if (rapido) store._memoria.set(modKey, list.map(x => x === item ? store._clone(item) : x));
+    else store.setList(modKey, list);
     store._audit(isNew ? 'create' : 'update', modKey, item);
     /* Sincronização em background pelo canal RELACIONAL da clínica. O antigo
        espelho pessoal, sem organization_id, foi encerrado: toda operação nova

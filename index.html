@@ -4804,13 +4804,28 @@ body[data-mod="anestesia"] .dose-quickbar { display: flex; }
 .agv-slot.slot-bloqueado { border-color: #e3a1a1; background: #fdf1f1; color: #a33; }
 .ag-tl-bloco.agv-slot { padding: 2px 6px; border-radius: 6px; opacity: .9; }
 .agv-item.agv-slot { border-radius: 6px; padding: 2px 6px; margin: 2px 0; }
+.agv-lista { display: flex; flex-direction: column; gap: 6px; }
+.agv-li { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--border); border-left: 4px solid #4a9a7a; border-radius: 10px; background: var(--surface); cursor: pointer; }
+.agv-li.st-confirmado { border-left-color: #2e7d52; } .agv-li.st-agendado { border-left-color: #c9892b; }
+.agv-li.st-cancelado { border-left-color: #c0392b; opacity: .65; } .agv-li.st-cancelado .agv-li-nome { text-decoration: line-through; }
+.agv-li.st-realizado { border-left-color: #6b7a8f; } .agv-li.st-faltou { border-left-color: #7b3fa0; }
+.agv-li-hora { min-width: 58px; font-size: 1rem; display: flex; align-items: center; gap: 6px; }
+.agv-li-corpo { flex: 1; min-width: 0; }
+.agv-li-nome { font-weight: 700; font-size: .98rem; line-height: 1.3; word-break: break-word; }
+.agv-li-linha { font-size: .84rem; color: var(--text-mute); line-height: 1.35; }
+.agv-li-falta { font-style: italic; opacity: .7; }
+.agv-li.agv-li-slot { border-style: dashed; border-left-width: 1px; padding: 6px 12px; }
 .agv-online-dia { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin: 0 0 8px; color: var(--text-mute); }
 .agv-livres { color: #1e6b38; }
 .agv-pop-cab { display: flex; justify-content: space-between; gap: 6px; align-items: center; margin-bottom: 4px; }
 .agv-pop small { color: var(--text-mute); }
 .agv-pop-acoes { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 8px; }
 .ag-rel-cab { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 8px; }
-@media (max-width: 768px) { .agv-colunas { grid-template-columns: 1fr !important; } .agv-mes-cel { min-height: 54px; } .agv-mes .agv-item { display: none; } .agv-mes-cel .agv-mais { display: none; } }
+.agv-mes-qtd { display: none; }
+@media (max-width: 768px) { .agv-colunas { grid-template-columns: 1fr !important; } .agv-mes-cel { min-height: 54px; } .agv-mes .agv-item { display: none; } .agv-mes-cel .agv-mais { display: none; }
+  .agv-mes-cel.agv-tem { background: #eaf3fb; border-color: #9cc3e6; }
+  .agv-mes-qtd { display: flex; align-items: center; justify-content: center; margin: 4px auto 0; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px; background: #1c4f8a; color: #fff; font-size: .78rem; font-weight: 800; }
+  .agv-mes-cel .agv-livres { display: block; font-size: .6rem; text-align: center; } }
 
 /* ===== FASE 3 — Centro de comando (dashboard) ===== */
 .hoje-hero {
@@ -5118,7 +5133,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-09g</b><br>
+    v7.1 · build <b id="build-tag">2026-12-10e</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -9820,6 +9835,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     <button class="btn btn-sm" id="btn-expandir-agenda" onclick="ui.alternarTodos('agenda')" title="Expandir ou recolher todos os campos">⊕ Expandir tudo</button>
     <button class="btn btn-primary" onclick="agenda.editar(null)"><span class="icon">+</span> Novo compromisso</button>
     <button class="btn" onclick="portalPaciente.abrirGrade()" title="O que está liberado no portal, o que já foi marcado, o que aguarda aprovação e o que está bloqueado — e bloquear/liberar com um toque"><span class="icon">📅</span> Agenda online</button>
+    <button class="btn" id="ag-espera-btn" onclick="portalPaciente.abrirEspera()" title="Quem pediu vaga pelo portal e não achou horário — marcar, mandar WhatsApp ou dar baixa">📋 Lista de espera</button>
     <button class="btn" onclick="portalPaciente.editarHorarios()" title="Dias, horários e regras que o paciente vê no portal para agendar sozinho"><span class="icon">⚙️</span> Configurar agenda online</button>
     <button class="btn" onclick="agendaView.imprimirOpcoes()" title="Relatórios da agenda para imprimir: lista, por dia, para confirmar, de presença"><span class="icon">🖨️</span> Relatórios / Imprimir</button>
     <button class="btn" onclick="agenda.exportar()"><span class="icon">⬇️</span> Exportar JSON</button>
@@ -34318,8 +34334,17 @@ const cbhpm = {
   },
   /* Texto comparável: minúsculo e sem acento. Preserva o comprimento, para
      que o destaque da busca caia sobre os mesmos caracteres do original. */
+  /* LENTIDÃO (parte 2): a busca normalizava a tabela inteira a cada tecla.
+     O resultado de cada texto fica guardado (a tabela não muda). */
+  _normCache: new Map(),
   _norm(s) {
-    return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const k = String(s || '');
+    const c = cbhpm._normCache.get(k);
+    if (c !== undefined) return c;
+    const v = k.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    if (cbhpm._normCache.size > 30000) cbhpm._normCache.clear();
+    cbhpm._normCache.set(k, v);
+    return v;
   },
   /* '1.01.01.01-2' → '10101012' (o código numérico da CBHPM) */
   soDigitos(s) { return String(s || '').replace(/\D/g, ''); },

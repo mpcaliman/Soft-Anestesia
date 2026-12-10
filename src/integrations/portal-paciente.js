@@ -603,12 +603,32 @@ window.portalPaciente = (() => {
         nome: (p.paciente || {}).nome || '', celular: (p.paciente || {}).celular || '', convenio: (p.paciente || {}).pagamento === 'plano' ? ((p.paciente || {}).plano || 'Plano') : 'Particular',
         urgente: !!(p.paciente || {}).cirurgia_proxima_semana }))
         .sort((a, b) => (b.urgente - a.urgente) || String(a.em).localeCompare(String(b.em)));
+      pintarBotaoEspera();
       const sig = espera.map(e => e.id).join(',');
       if (sig !== carregarEspera._sig) { carregarEspera._sig = sig; try { if (state.currentModule === 'trabalho') areaTrabalho.render(); } catch (e) {} }
     } catch (e) { /* sem a migração: lista vazia */ }
     return espera;
   }
   const listaEspera = () => espera.slice();
+  /* 📋 Lista de espera na própria Agenda: o botão mostra quantos esperam */
+  function pintarBotaoEspera() {
+    try {
+      const b = document.getElementById('ag-espera-btn'); if (!b) return;
+      const urg = espera.filter(e => e.urgente).length;
+      b.textContent = '📋 Lista de espera (' + espera.length + ')' + (urg ? ' · ' + urg + ' urgente' + (urg > 1 ? 's' : '') : '');
+      b.classList.toggle('btn-warning', !!urg);
+    } catch (e) {}
+  }
+  async function abrirEspera() {
+    if (disponivel()) { try { await carregarEspera(); } catch (e) {} }
+    const corpo = espera.length ? '<div id="pe-modal">' + htmlEspera() + '</div>'
+      : '<p class="at-vazio">Ninguém na lista de espera agora. Quem não acha horário no portal pode entrar nela, e aparece aqui.</p>';
+    modal.open('📋 Lista de espera', corpo + '<p style="font-size:.78rem;color:var(--text-mute);margin:10px 0 0">🗓️ = a cirurgia está prevista para a próxima semana (vem primeiro). ➕ Marcar abre um compromisso já com o nome; depois toque em ✔ Já agendei.</p>',
+      '<button type="button" class="btn" data-pe-x>Fechar</button>');
+    const raiz = document.getElementById('modal') || document;
+    const x = raiz.querySelector('[data-pe-x]'); if (x) x.addEventListener('click', () => modal.close());
+    const host = raiz.querySelector('#pe-modal'); if (host) ligarEspera(host);
+  }
   function htmlEspera() {
     if (!espera.length) return '';
     const tipoRot = k => (TIPOS.find(t => t.k === k) || { rot: k }).rot;
@@ -617,6 +637,7 @@ window.portalPaciente = (() => {
       (e.urgente ? ' <span style="background:#fff1d6;color:#8a5300;border-radius:6px;padding:1px 6px;font-size:.75rem;font-weight:700">🗓️ cirurgia na próxima semana</span>' : '') +
       ' <small style="color:var(--text-mute)">desde ' + esc(utils.formatarData(String(e.em || '').slice(0, 10))) + '</small></span>' +
       (digitos(e.celular) ? '<button type="button" class="btn btn-xs" data-pe-acao="whats" data-pe-id="' + esc(e.id) + '">💬 WhatsApp</button>' : '') +
+      '<button type="button" class="btn btn-xs btn-primary" data-pe-acao="marcar" data-pe-id="' + esc(e.id) + '">➕ Marcar</button>' +
       '<button type="button" class="btn btn-xs btn-success" data-pe-acao="atendida" data-pe-id="' + esc(e.id) + '">✔ Já agendei</button>' +
       '<button type="button" class="btn btn-xs btn-danger" data-pe-acao="remover" data-pe-id="' + esc(e.id) + '">Remover</button></div>').join('');
   }
@@ -627,7 +648,8 @@ window.portalPaciente = (() => {
       await nuvemReq.rpc('app_portal_pedido_decidir', { p_id: id, p_status: status, p_agenda_ref: null });
       espera = espera.filter(x => x.id !== id);
       toast(status === 'espera_atendida' ? '✔ Saiu da lista de espera (agendado)' : 'Removido da lista de espera', 'success');
-      pintarAlertas(); try { if (state.currentModule === 'conectado') pacienteConectado.render(); } catch (err) {}
+      pintarAlertas(); pintarBotaoEspera(); try { if (state.currentModule === 'conectado') pacienteConectado.render(); } catch (err) {}
+      try { const h = document.getElementById('pe-modal'); if (h) h.innerHTML = htmlEspera() || '<p class="at-vazio">Lista de espera vazia.</p>'; } catch (err) {}
     } catch (err) { toast('Não consegui registrar: ' + err.message, 'error'); }
   }
   function ligarEspera(host) {
@@ -637,6 +659,17 @@ window.portalPaciente = (() => {
       const b = ev.target.closest('[data-pe-acao]'); if (!b) return;
       const id = b.dataset.peId, a = b.dataset.peAcao, e = espera.find(x => x.id === id);
       if (a === 'whats' && e) window.open(waLink(e.celular, 'Olá, ' + String(e.nome).split(' ')[0] + '! Aqui é da clínica — abriu uma vaga para o seu atendimento. Podemos agendar?'), '_blank', 'noopener');
+      else if (a === 'marcar' && e) {
+        try { modal.close(); } catch (err) {}
+        try {
+          ui.navegar('agenda'); agenda.editar(null);
+          const f = document.getElementById(agenda.formId);
+          const put = (n, v) => { const el = f && f.querySelector('[name="' + n + '"]'); if (el && v) el.value = v; };
+          put('paciente', e.nome); put('convenio', e.convenio); put('tipo', 'Consulta');
+          if (e.tipo && f && f.querySelector('[name="modalidade"]')) { put('modalidade', (TIPOS.find(t => t.k === e.tipo) || {}).modalidade || ''); try { agenda._mostrarModalidade(); } catch (err) {} }
+          put('observacoes', 'Veio da lista de espera do portal' + (e.urgente ? ' (cirurgia na próxima semana)' : '') + (e.celular ? ' · cel. ' + e.celular : ''));
+        } catch (err) {}
+      }
       else if (a === 'atendida') decidirEspera(id, 'espera_atendida');
       else if (a === 'remover') decidirEspera(id, 'cancelado_clinica');
     });
@@ -859,6 +892,6 @@ window.portalPaciente = (() => {
     Object.keys(mud || {}).forEach(k => { if (mud[k] === undefined) delete novo[k]; });
     store.save('pacientes', novo); return true;
   }
-  return { gradeOnline, slotsPeriodo, opcoesNaAgenda, abrirGrade, liberarExtra, removerExtra, formExtra, alternarBloqueio, definirBloqueio, acaoHorario, acaoDia, bloqueadoNoPortal, enviarIdentidade, reduzirLogo, hashesRestritos, enviarRestritos, atualizarCadastro, carregarEspera, listaEspera, htmlEspera, ligarEspera, decidirEspera, TIPOS, link, carregarConfig, salvarConfig, editarHorarios, renderAjustes, podeEditar, sincronizar, aplicarPedido, alertas, htmlAlertas, ligarAlertas, pintarAlertas,
+  return { abrirEspera, pintarBotaoEspera, gradeOnline, slotsPeriodo, opcoesNaAgenda, abrirGrade, liberarExtra, removerExtra, formExtra, alternarBloqueio, definirBloqueio, acaoHorario, acaoDia, bloqueadoNoPortal, enviarIdentidade, reduzirLogo, hashesRestritos, enviarRestritos, atualizarCadastro, carregarEspera, listaEspera, htmlEspera, ligarEspera, decidirEspera, TIPOS, link, carregarConfig, salvarConfig, editarHorarios, renderAjustes, podeEditar, sincronizar, aplicarPedido, alertas, htmlAlertas, ligarAlertas, pintarAlertas,
     decidir, visto, whatsapp, waLink, enviarDaPrevia, enviarTermoParaAssinatura, baixarArquivo, baixarTermoAssinado, qrHTML, identidade, cfg: () => cfg, _set: c => { cfg = c; } };
 })();
