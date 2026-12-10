@@ -121,7 +121,7 @@ export function gerarHorarios(cfg, ocupados, agoraMs, tipoK) {
   const ini = agoraMs + (Number(cfg.antecedencia_h) || 0) * HORA;
   const fimJanela = agoraMs + (Number(cfg.janela_dias) || 60) * DIA;
   const bloqueios = new Set((cfg.bloqueios || []).map(String));
-  const regras = (cfg.regras || []).filter(r => r && Array.isArray(r.dias) && (!Array.isArray(r.tipos) || !r.tipos.length || r.tipos.includes(tipoK)));
+  const regras = (cfg.regras || []).filter(r => r && (Array.isArray(r.dias) || Array.isArray(r.datas)) && (!Array.isArray(r.tipos) || !r.tipos.length || r.tipos.includes(tipoK)));
   const occ = (ocupados || []).map(o => [Date.parse(o.inicio), Date.parse(o.fim)]).filter(x => x[0] < x[1]);
   const dias = [];
   for (let d = doDia(agoraMs), n = 0; n <= 366; n++) {
@@ -131,7 +131,8 @@ export function gerarHorarios(cfg, ocupados, agoraMs, tipoK) {
       const dow = new Date(base).getUTCDay();
       const lista = [];
       for (const r of regras) {
-        if (!r.dias.includes(dow)) continue;
+        /* regra com datas = liberação só naqueles dias; senão vale a regra geral da semana */
+        if (Array.isArray(r.datas) && r.datas.length ? !r.datas.includes(d) : !(Array.isArray(r.dias) && r.dias.includes(dow))) continue;
         const a = minutos(r.inicio), b = minutos(r.fim);
         if (a == null || b == null) continue;
         for (let m = a; m + dur <= b; m += dur) {

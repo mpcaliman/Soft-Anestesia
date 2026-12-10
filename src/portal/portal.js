@@ -37,18 +37,35 @@
   const dataBR = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ''); return m ? m[3] + '/' + m[2] + '/' + m[1] : iso; };
   const SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
   const diaSemana = iso => SEMANA[new Date(iso + 'T12:00:00Z').getUTCDay()];
-  function campo(rotulo, input) { return el('div', { class: 'pt-campo' }, el('label', { text: rotulo }), input); }
+  /* obrig = campo obrigatório: ganha um * vermelho no rótulo */
+  function campo(rotulo, input, obrig) {
+    const lab = el('label', { text: rotulo });
+    if (obrig) lab.appendChild(el('span', { class: 'pt-obrig', text: ' *', 'aria-hidden': 'true' }));
+    return el('div', { class: 'pt-campo' }, lab, input);
+  }
   function cpfValido(v) {
     const d = digitos(v);
     if (d.length !== 11 || /^(\d)\1{10}$/.test(d)) return false;
     const dv = n => { let s = 0; for (let i = 0; i < n; i++) s += +d[i] * (n + 1 - i); const r = (s * 10) % 11; return r === 10 ? 0 : r; };
     return dv(9) === +d[9] && dv(10) === +d[10];
   }
+  const hojeISO = () => { const h = new Date(); return h.getFullYear() + '-' + String(h.getMonth() + 1).padStart(2, '0') + '-' + String(h.getDate()).padStart(2, '0'); };
+  /* no iPhone, tocar no campo de data e fechar grava a data de HOJE: tratamos como não preenchida */
+  const nascValida = v => { const i = idade(v); return i != null && i >= 0 && i <= 130 && String(v) < hojeISO(); };
   function idade(nasc) {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(nasc || ''); if (!m) return null;
     const h = new Date(); let i = h.getFullYear() - +m[1];
     if (h.getMonth() + 1 < +m[2] || (h.getMonth() + 1 === +m[2] && h.getDate() < +m[3])) i--;
     return i;
+  }
+  const PLANOS = ['Unimed', 'Bradesco Saúde', 'Saúde Caixa', 'Cassi', 'Postal Saúde', 'Amil'];
+  /* celular: (73) 99999-9999 enquanto digita */
+  function mascaraCel(input) {
+    input.addEventListener('input', () => {
+      const d = digitos(input.value).slice(0, 11);
+      input.value = d.length <= 2 ? (d ? '(' + d : '') : '(' + d.slice(0, 2) + ') ' + (d.length <= 6 ? d.slice(2) : d.slice(2, d.length - 4) + '-' + d.slice(-4));
+    });
+    return input;
   }
   function mascaraCpf(input) {
     input.addEventListener('input', () => {
@@ -123,7 +140,9 @@
     [cpf, nasc].forEach(i => { i.addEventListener('input', pronto); i.addEventListener('change', pronto); });
     pronto();
     async function seguir() {
-      btn.disabled = true; erro.classList.add('pt-oculto');
+      erro.classList.add('pt-oculto');
+      if (!nascValida(nasc.value)) { erro.textContent = 'Confira a data de nascimento do paciente (ela não pode ser hoje nem no futuro).'; erro.classList.remove('pt-oculto'); nasc.focus(); return; }
+      btn.disabled = true;
       try {
         await chamar('liberar', { cpf: cpf.value, nascimento: nasc.value });
         ag.cpf = cpf.value; ag.nasc = nasc.value; agendarHorario();
@@ -133,7 +152,7 @@
       }
     }
     tela(voltar(agendarTipo), card('Para começar', el('p', { class: 'pt-meta', text: 'Informe o CPF e a data de nascimento do paciente.' }),
-      campo('CPF do paciente', cpf), campo('Data de nascimento', nasc), erro), btn);
+      campo('CPF do paciente', cpf, true), campo('Data de nascimento', nasc, true), erro), btn);
   }
   function restrito(texto) {
     ag.cpf = ''; ag.nasc = '';
@@ -171,8 +190,9 @@
       nome: el('input', { type: 'text', autocomplete: 'name', maxlength: '120' }),
       cpf: mascaraCpf(el('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: '14' })),
       nascimento: el('input', { type: 'date' }),
-      celular: el('input', { type: 'tel', autocomplete: 'tel', maxlength: '16', placeholder: '(DDD) 9xxxx-xxxx' }),
-      pagamento: el('select', {}, el('option', { value: '', text: '— escolha —' }), el('option', { value: 'particular', text: 'Particular' }), el('option', { value: 'plano', text: 'Plano de saúde' })),
+      celular: mascaraCel(el('input', { type: 'tel', inputmode: 'numeric', autocomplete: 'tel', maxlength: '15', placeholder: '(73) 99999-9999' })),
+      pagamento: el('select', {}, el('option', { value: '', text: '— escolha —' }), el('option', { value: 'particular', text: 'Particular' }),
+        ...PLANOS.map(p => el('option', { value: p, text: p })), el('option', { value: 'outro', text: 'Outro plano de saúde' })),
       plano: el('input', { type: 'text', maxlength: '80' }), carteirinha: el('input', { type: 'text', maxlength: '40' }),
       especial: el('input', { type: 'checkbox' }),
       respNome: el('input', { type: 'text', maxlength: '120' }),
@@ -184,32 +204,56 @@
     };
     if (ag.cpf) f.cpf.value = ag.cpf;
     if (ag.nasc) f.nascimento.value = ag.nasc;
-    const blocoPlano = el('div', { class: 'pt-oculto' }, campo('Nome do plano', f.plano), campo('Número da carteirinha', f.carteirinha));
+    /* particular não tem carteirinha; plano da lista pede só a carteirinha; "Outro" pede também o nome */
+    const ehPlano = () => !!f.pagamento.value && f.pagamento.value !== 'particular';
+    const nomePlano = () => f.pagamento.value === 'outro' ? f.plano.value.trim() : (ehPlano() ? f.pagamento.value : '');
+    const campoNomePlano = campo('Nome do plano', f.plano, true);
+    const blocoPlano = el('div', { class: 'pt-oculto' }, campoNomePlano, campo('Número da carteirinha', f.carteirinha, true));
     const blocoResp = el('div', { class: 'pt-oculto' }, msg('pt-aviso', 'Paciente menor de 18 anos ou que precisa de responsável: informe o responsável.'),
-      campo('Nome completo do responsável', f.respNome), campo('CPF do responsável', f.respCpf));
+      campo('Nome completo do responsável', f.respNome, true), campo('CPF do responsável', f.respCpf, true));
     const erro = msg('pt-erro pt-oculto', '');
     const rotBtn = ag.espera ? 'Entrar na lista de espera' : 'Agendar';
-    const btn = botao(rotBtn, enviar); btn.disabled = true;
+    /* o botão fica sempre tocável: se faltar algo, ele diz o quê e marca o campo em vermelho */
+    const btn = botao(rotBtn, enviar);
+    let tentou = false;
     function precisaResp() { const i = idade(f.nascimento.value); return f.especial.checked || (i != null && i < 18); }
-    function valido() {
-      const i = idade(f.nascimento.value), cel = digitos(f.celular.value);
-      return f.nome.value.trim().split(/\s+/).length >= 2 && cpfValido(f.cpf.value) && i != null && i >= 0 && i <= 130 &&
-        (cel.length === 10 || cel.length === 11) && !!f.pagamento.value &&
-        (f.pagamento.value !== 'plano' || (f.plano.value.trim() && f.carteirinha.value.trim())) &&
-        (!precisaResp() || (f.respNome.value.trim().split(/\s+/).length >= 2 && cpfValido(f.respCpf.value))) && f.lgpd.checked;
+    function faltando() {
+      const cel = digitos(f.celular.value), l = [];
+      if (f.nome.value.trim().split(/\s+/).length < 2) l.push([f.nome, 'Nome completo (nome e sobrenome)']);
+      if (!cpfValido(f.cpf.value)) l.push([f.cpf, 'CPF válido']);
+      if (!nascValida(f.nascimento.value)) l.push([f.nascimento, 'Data de nascimento (não pode ser hoje nem no futuro)']);
+      if (cel.length !== 10 && cel.length !== 11) l.push([f.celular, 'Celular com DDD']);
+      if (!f.pagamento.value) l.push([f.pagamento, 'Plano de saúde ou particular']);
+      if (f.pagamento.value === 'outro' && !f.plano.value.trim()) l.push([f.plano, 'Nome do plano']);
+      if (ehPlano() && !f.carteirinha.value.trim()) l.push([f.carteirinha, 'Número da carteirinha']);
+      if (precisaResp() && f.respNome.value.trim().split(/\s+/).length < 2) l.push([f.respNome, 'Nome completo do responsável']);
+      if (precisaResp() && !cpfValido(f.respCpf.value)) l.push([f.respCpf, 'CPF do responsável']);
+      if (!f.lgpd.checked) l.push([f.lgpd, 'Aceite da LGPD (marque a caixa no final)']);
+      return l;
     }
+    const valido = () => !faltando().length;
     function atualizar() {
-      blocoPlano.classList.toggle('pt-oculto', f.pagamento.value !== 'plano');
+      blocoPlano.classList.toggle('pt-oculto', !ehPlano());
+      campoNomePlano.classList.toggle('pt-oculto', f.pagamento.value !== 'outro');
       blocoResp.classList.toggle('pt-oculto', !precisaResp());
-      btn.disabled = !valido();
+      const falta = faltando(), campos = falta.map(x => x[0]);
+      Object.values(f).forEach(i => { const alvo = i.type === 'checkbox' ? i.parentNode : i; if (alvo && alvo.classList) alvo.classList.toggle('pt-falta', tentou && campos.indexOf(i) >= 0); });
+      btn.classList.toggle('pt-incompleto', !!falta.length);
+      if (tentou && !falta.length) erro.classList.add('pt-oculto');
+      else if (tentou) erro.textContent = 'Falta preencher: ' + falta.map(x => x[1]).join(' · ');
     }
     Object.values(f).forEach(i => { i.addEventListener('input', atualizar); i.addEventListener('change', atualizar); });
     async function enviar() {
-      if (!valido()) return;
+      const falta = faltando();
+      if (falta.length) {
+        tentou = true; atualizar(); erro.classList.remove('pt-oculto');
+        try { falta[0][0].scrollIntoView({ block: 'center', behavior: 'smooth' }); falta[0][0].focus({ preventScroll: true }); } catch (e) {}
+        return;
+      }
       btn.disabled = true; btn.textContent = ag.espera ? 'Enviando…' : 'Agendando…'; erro.classList.add('pt-oculto');
       try {
         const dados = { tipo: ag.tipo, nome: f.nome.value, cpf: f.cpf.value, nascimento: f.nascimento.value,
-          celular: f.celular.value, pagamento: f.pagamento.value, plano: f.plano.value, carteirinha: f.carteirinha.value, especial: f.especial.checked,
+          celular: f.celular.value, pagamento: ehPlano() ? 'plano' : 'particular', plano: nomePlano(), carteirinha: ehPlano() ? f.carteirinha.value : '', especial: f.especial.checked,
           responsavel_nome: f.respNome.value, responsavel_cpf: f.respCpf.value, lgpd: f.lgpd.checked, site: f.site.value };
         const r = ag.espera ? await chamar('espera', Object.assign(dados, { cirurgia_proxima_semana: f.cirurgia.checked }))
           : await chamar('agendar', Object.assign(dados, { data: ag.data, hora: ag.hora }));
@@ -231,8 +275,8 @@
         if (arquivos.length) prog.textContent = '📎 Documentos enviados.';
       } catch (e) {
         if (e.restrito) { restrito(e.message); return; }
+        btn.textContent = rotBtn; btn.disabled = false; atualizar();
         erro.textContent = e.message; erro.classList.remove('pt-oculto');
-        btn.textContent = rotBtn; atualizar();
         if (!ag.espera && /ocupado|disponível/.test(e.message)) { ag.hora = ''; setTimeout(agendarHorario, 1800); }
       }
     }
@@ -243,12 +287,13 @@
       : [msg('pt-aviso', (tipoEsc ? rotuloDe(tipoEsc) + ' · ' : '') + 'Horário escolhido: ' + dataBR(ag.data) + ' às ' + ag.hora + (ag.local ? ' — ' + ag.local : ''))];
     tela(voltar(ag.espera ? agendarTipo : agendarHorario),
       card('Seus dados', ...cabeca,
-        campo('Nome completo', f.nome), campo('CPF', f.cpf), campo('Data de nascimento', f.nascimento), campo('Celular (WhatsApp)', f.celular),
-        campo('Plano de saúde ou particular', f.pagamento), blocoPlano,
+        el('p', { class: 'pt-meta', text: 'Campos com * são obrigatórios.' }),
+        campo('Nome completo', f.nome, true), campo('CPF', f.cpf, true), campo('Data de nascimento', f.nascimento, true), campo('Celular (WhatsApp)', f.celular, true),
+        campo('Plano de saúde ou particular', f.pagamento, true), blocoPlano,
         el('label', { class: 'pt-check' }, f.especial, el('span', { text: 'Paciente com necessidades especiais / precisa de responsável' })), blocoResp, f.site),
       card('Documentos (opcional)', el('p', { class: 'pt-meta', text: 'Foto ou PDF de CNH, RG e carteirinha do plano — até 5 arquivos de 5 MB.' }), f.anexos),
       card('Proteção de dados (LGPD)', el('div', { class: 'pt-lgpd', text: estado.cfg.lgpd || 'Seus dados (nome, CPF, nascimento, celular, plano e documentos enviados) serão usados exclusivamente pela clínica para agendar e realizar o seu atendimento, guardados com segurança e não compartilhados com terceiros, exceto quando exigido por lei ou pelo seu plano de saúde.' }),
-        el('label', { class: 'pt-check' }, f.lgpd, el('span', { text: 'Li e concordo com o envio e o tratamento dos meus dados conforme a LGPD.' }))),
+        el('label', { class: 'pt-check' }, f.lgpd, el('span', { text: 'Li e concordo com o envio e o tratamento dos meus dados conforme a LGPD.' }), el('span', { class: 'pt-obrig', text: ' *' }))),
       erro, btn);
   }
 

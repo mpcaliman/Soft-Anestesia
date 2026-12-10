@@ -27023,6 +27023,9 @@ await test('Agenda em visão única: Hoje/Semana/Quinzena/Mês, faixa automátic
     if (pop.style.display === 'none') b1.click();
     pop = document.getElementById('agv-pop');
     out.balao = pop.style.display === 'block' && /Laparotomia/.test(pop.textContent) && /Atender/.test(pop.textContent) && /Editar/.test(pop.textContent);
+    /* o balão flutua sobre a página e fica inteiro dentro da janela (não é cortado pelo quadro) */
+    const rp = pop.getBoundingClientRect();
+    out.balaoInteiro = pop.parentNode === document.body && getComputedStyle(pop).position === 'fixed' && rp.top >= 0 && rp.bottom <= innerHeight && rp.left >= 0 && rp.right <= innerWidth;
     const z0 = document.querySelector('#ag-tl-body .ag-tl').style.height;
     agTimeline.zoom(1);
     out.zoom = document.querySelector('#ag-tl-body .ag-tl').style.height !== z0;
@@ -27822,9 +27825,19 @@ await test('Portal na equipe: pedido vira Agenda + cadastro + alerta; lista de e
     agenda.editar(ag2._id); await new Promise(res => setTimeout(res, 100));
     const fAg = document.getElementById(agenda.formId);
     fAg.querySelector('[name="hora"]').value = '11:00';
+    const cf0 = window.confirm; let perguntou = '';
+    window.confirm = m => { perguntou = m; return /pedido do PACIENTE/.test(m) ? true : cf0(m); };
     agenda.salvar();
     const ag3 = store.getById('agenda', ag2._id);
-    out.editarMantemPortal = !!(ag3 && ag3._portal && ag3._portal.protocolo === 'ABC123') && ag3._remarcacoes === 2;
+    out.editarMantemPortal = !!(ag3 && ag3._portal && ag3._portal.protocolo === 'ABC123') && ag3._remarcacoes === 2 && /pedido do PACIENTE/.test(perguntou);
+    /* remarcação pela CLÍNICA: registra, mas não conta para o paciente */
+    agenda.editar(ag2._id); await new Promise(res => setTimeout(res, 100));
+    document.getElementById(agenda.formId).querySelector('[name="hora"]').value = '11:30';
+    window.confirm = m => /pedido do PACIENTE/.test(m) ? false : cf0(m);
+    agenda.salvar();
+    window.confirm = cf0;
+    const ag3b = store.getById('agenda', ag2._id);
+    out.clinicaNaoConta = ag3b._remarcacoes === 2 && ag3b._remarcacoesClinica === 1 && ag3b._remarcLog.length === 2 && ag3b._remarcLog[1].motivo === 'clinica';
     out.bolaLaranja = /ag-marca remarca/.test(agendaView.marcas(ag3));
     /* faltas: vermelha com 1, roxa com 2 */
     store.save('agenda', { data: '2026-01-10', hora: '09:00', paciente: 'Falta Sintetica Teste', status: 'faltou' });
@@ -27835,7 +27848,7 @@ await test('Portal na equipe: pedido vira Agenda + cadastro + alerta; lista de e
     agendaView._histCache = null;
     out.bolaRoxa = /ag-marca falta2/.test(agendaView.marcas(fx));
     out.semBolaQuemNaoFalta = agendaView.marcas({ paciente: 'Ninguem Sintetico', status: 'agendado' }) === '';
-    out.statusFaltou = !!document.querySelector('#' + agenda.formId + ' [name="status"] option[value="faltou"]') && !!document.querySelector('#ag-f-status option[value="faltou"]');
+    out.statusFaltou = !!document.querySelector('#' + agenda.formId + ' [name="status"] option[value="faltou"]') && !!document.querySelector('.ms[data-ms="ag-f-status"] input[value="faltou"]');
     /* 3) lista de espera lida da nuvem */
     const reqOrig = nuvemReq.req;
     nuvemReq.req = async (path) => /status=eq\.espera/.test(path) ? [
@@ -27962,6 +27975,116 @@ await test('Agenda online: grade com livre, aguardando, marcado pelo portal, ocu
     out.toqueNaoBloqueia = salvo === null && !!document.querySelector('[data-on-op="bloquear"]');
     nuvemReq.rpc = rpcO; modal.close();
     out.equipeSabe = portalPaciente.bloqueadoNoPortal(data2, '08:00') === 'dia';
+    /* liberação extra num dia: entra na grade só naquela data, não aparece na regra semanal e dá para desfazer */
+    const d3 = new Date(d.getTime() + 2 * 864e5); const data3 = d3.getFullYear() + '-' + String(d3.getMonth() + 1).padStart(2, '0') + '-' + String(d3.getDate()).padStart(2, '0');
+    nuvemReq.rpc = async (n, b) => { salvo = b && b.p_cfg; return true; };
+    portalPaciente.acaoDia(data3);
+    out.opcaoExtra = !!document.querySelector('[data-on-op="extra"]');
+    document.querySelector('[data-on-op="extra"]').click();
+    document.getElementById('on-x-ini').value = '14:00'; document.getElementById('on-x-fim').value = '15:00';
+    document.querySelector('[data-on-op="salvar-extra"]').click();
+    await new Promise(res => setTimeout(res, 150));
+    const ex = salvo && salvo.regras.find(x => Array.isArray(x.datas) && x.datas[0] === data3);
+    out.extraSalvo = !!ex && ex.inicio === '14:00' && ex.fim === '15:00';
+    const g3 = portalPaciente.gradeOnline(7).dias.find(x => x.data === data3);
+    out.extraNaGrade = !!g3 && g3.slots.some(s => s.hora === '14:00' && s.extra);
+    out.extraNaLista = /fora da regra geral/.test(document.getElementById('modal-body').textContent);
+    document.querySelector('[data-on-tirar-extra]').click();
+    await new Promise(res => setTimeout(res, 150));
+    out.extraDesfeito = !!salvo && !salvo.regras.some(x => Array.isArray(x.datas)) && salvo.regras.length === 1;
+    nuvemReq.rpc = rpcO; modal.close();
+    store.setList('agenda', []); portalPaciente._set(null);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Agenda: relatório filtra Status e Tipo com várias opções (caixinhas)', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    store.setList('agenda', []);
+    const d = utils.hojeISO();
+    store.save('agenda', { data: d, hora: '08:00', tipo: 'Consulta', paciente: 'Ms Agendado Teste', status: 'agendado' });
+    store.save('agenda', { data: d, hora: '09:00', tipo: 'Cirurgia', paciente: 'Ms Confirmado Teste', status: 'confirmado' });
+    store.save('agenda', { data: d, hora: '10:00', tipo: 'Consulta', paciente: 'Ms Cancelado Teste', status: 'cancelado' });
+    ui.navegar('agenda'); await new Promise(res => setTimeout(res, 300));
+    agTimeline.relatorio('todos');
+    const box = document.querySelector('.ms[data-ms="ag-f-status"]');
+    box.querySelector('[data-ms-btn]').click();
+    out.abre = !box.querySelector('.ms-lista').hidden;
+    box.querySelector('[data-ms-marcar="0"]').click();
+    box.querySelector('.ms-lista input[value="agendado"]').click();
+    box.querySelector('.ms-lista input[value="confirmado"]').click();
+    const nomes = () => agenda.filtrar().map(x => x.paciente).join('|');
+    out.doisStatus = document.getElementById('ag-f-status').value === 'agendado,confirmado' && nomes() === 'Ms Agendado Teste|Ms Confirmado Teste';
+    out.rotulo = /Agendado, Confirmado/.test(box.querySelector('[data-ms-btn]').textContent);
+    const tb = document.querySelector('.ms[data-ms="ag-f-tipo"]');
+    tb.querySelector('[data-ms-marcar="0"]').click(); tb.querySelector('.ms-lista input[value="Consulta"]').click();
+    out.tipoJunto = nomes() === 'Ms Agendado Teste';
+    document.body.click();
+    out.fecha = box.querySelector('.ms-lista').hidden;
+    agTimeline.relatorio('cancelado');
+    out.relatorioAinda = nomes() === 'Ms Cancelado Teste' && box.querySelector('.ms-lista input[value="cancelado"]').checked && !box.querySelector('.ms-lista input[value="agendado"]').checked;
+    agenda.limparFiltros();
+    out.limpa = /^Todos$/.test(box.querySelector('[data-ms-btn]').textContent.trim());
+    store.setList('agenda', []);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Agenda unificada: horários do portal na mesma tela, 💬 mensagens, relatórios para imprimir', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const W = ms => new Promise(res => setTimeout(res, ms));
+    store.setList('agenda', []);
+    const d = new Date(); d.setDate(d.getDate() + 2); d.setHours(12, 0, 0, 0);
+    const data = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    portalPaciente._set({ ativo: true, antecedencia_h: 1, tipos: [{ k: 'pre', duracao: 30 }], editores: [''],
+      regras: [{ dias: [d.getDay()], inicio: '08:00', fim: '11:00', local: 'Consultório' }], bloqueios: [data + ' 09:30'] });
+    store.save('agenda', { data, hora: '08:00', paciente: 'Unif Sistema Teste', status: 'agendado', tipo: 'Consulta', duracao: 30 });
+    store.save('agenda', { _id: 'portal_u1', data, hora: '08:30', paciente: 'Unif Portal Teste', status: 'confirmado', tipo: 'Consulta', _origemPortal: true, _portal: { status: 'confirmado', celular: '73999990000' } });
+    out.botaoConfig = /Configurar agenda online/.test(document.getElementById('module-agenda').textContent);
+    ui.navegar('agenda'); await W(300);
+    agTimeline.online(true); agTimeline.irPara(data, 'dia'); await W(50);
+    const body = document.getElementById('ag-tl-body');
+    const slots = Array.from(body.querySelectorAll('[data-agv-slot]')).map(x => x.getAttribute('data-agv-slot'));
+    out.livresNaTela = slots.indexOf(data + '|09:00|livre') >= 0 && slots.indexOf(data + '|09:30|bloqueado') >= 0 && slots.indexOf(data + '|08:00|livre') < 0;
+    out.compromissosJuntos = !!body.querySelector('[data-agv-id="portal_u1"]') && /🌐/.test(body.querySelector('[data-agv-id="portal_u1"]').textContent);
+    agTimeline.modo('semana'); await W(30);
+    out.semanaTambem = !!document.querySelector('#ag-tl-body [data-agv-slot="' + data + '|09:00|livre"]');
+    agTimeline.modo('dia'); await W(30);
+    /* tocar num livre: opções, com marcar paciente e bloquear; voltar volta para a Agenda */
+    document.querySelector('#ag-tl-body [data-agv-slot="' + data + '|09:00|livre"]').click(); await W(30);
+    out.opcoesSlot = !!document.querySelector('[data-on-op="bloquear"]') && !!document.querySelector('[data-on-op="marcar"]');
+    const rpcO = nuvemReq.rpc; let salvo = null; nuvemReq.rpc = async (n, b) => { salvo = b && b.p_cfg; return true; };
+    document.querySelector('[data-on-op="bloquear"]').click(); await W(150);
+    out.bloqueouDaAgenda = !!salvo && salvo.bloqueios.indexOf(data + ' 09:00') >= 0 && !!document.querySelector('#ag-tl-body [data-agv-slot="' + data + '|09:00|bloqueado"]');
+    nuvemReq.rpc = rpcO;
+    agTimeline.online(false); await W(30);
+    out.esconde = !document.querySelector('#ag-tl-body [data-agv-slot]');
+    agTimeline.online(true);
+    /* 💬 mensagens */
+    msgProntas.escolher('portal_u1'); await W(30);
+    const mt = document.getElementById('modal-body').textContent;
+    out.mensagens = /Confirmação com botões/.test(mt) && /Lembrete da consulta/.test(mt) && /Remarcar/.test(mt) && /Desmarcação/.test(mt);
+    modal.close();
+    /* relatórios para imprimir */
+    agendaView.imprimirOpcoes(); await W(30);
+    out.modelos = document.querySelectorAll('input[name="agp-modelo"]').length === 4;
+    modal.close();
+    const conf = agendaView._htmlRelatorio({ modelo: 'confirmacao', de: data, ate: data });
+    out.relConfirmacao = /73999990000/.test(conf.corpo) && /☐ Remarcar/.test(conf.corpo) && /Unif Sistema Teste/.test(conf.corpo);
+    const pd = agendaView._htmlRelatorio({ modelo: 'dia', colunas: ['local'], livres: true, de: data, ate: data });
+    out.relDiaComLivres = /livre online/.test(pd.corpo) && /2 compromisso/.test(pd.corpo);
+    const pres = agendaView._htmlRelatorio({ modelo: 'presenca', de: data, ate: data });
+    out.relPresenca = /Assinatura/.test(pres.corpo);
     store.setList('agenda', []); portalPaciente._set(null);
     return out;
   });
@@ -28245,11 +28368,27 @@ await test('Portal do paciente (portal.html): agenda só nos horários livres, e
     out.cpfJaPreenchido = (await campos[1].inputValue()).replace(/\D/g, '') === '52998224725';
     await campos[0].fill('Paciente Sintetico Portal');
     await campos[3].fill('73999990000');
+    out.celFormatado = (await campos[3].inputValue()) === '(73) 99999-0000' && (await campos[1].inputValue()) === '529.982.247-25';
+    /* plano da lista: só a carteirinha; Outro: nome + carteirinha; particular: nenhum dos dois */
+    await page.selectOption('.pt-campo select', 'Unimed');
+    const vis = async rot => page.evaluate(r => [...document.querySelectorAll('.pt-campo label')].some(l => l.textContent.startsWith(r) && l.offsetParent !== null), rot);
+    out.unimedSoCarteirinha = (await vis('Número da carteirinha')) && !(await vis('Nome do plano'));
+    await page.selectOption('.pt-campo select', 'outro');
+    out.outroPedeNome = (await vis('Número da carteirinha')) && (await vis('Nome do plano'));
     await page.selectOption('.pt-campo select', 'particular');
+    out.particularSemCarteirinha = !(await vis('Número da carteirinha')) && !(await vis('Nome do plano'));
     const btn = page.locator('button.pt-btn', { hasText: 'Agendar' });
-    out.travadoSemLgpd = await btn.isDisabled();
+    /* sem a LGPD: o botão diz o que falta e marca o campo, sem enviar */
+    out.temAsterisco = (await page.$$('.pt-obrig')).length >= 5;
+    await btn.click();
+    out.travadoSemLgpd = /Falta preencher: Aceite da LGPD/.test(await page.textContent('.pt-erro')) && t.pedidos.length === 0 && !!(await page.$('label.pt-falta'));
+    /* nascimento = hoje (o iPhone grava hoje ao tocar e fechar) conta como não preenchido */
+    const hj = await page.evaluate(() => { const h = new Date(); return h.getFullYear() + '-' + String(h.getMonth() + 1).padStart(2, '0') + '-' + String(h.getDate()).padStart(2, '0'); });
+    await campos[2].fill(hj);
     await page.check('text=Li e concordo com o envio');
-    out.liberaComTudo = !(await btn.isDisabled());
+    out.nascHojeFalta = /Data de nascimento/.test(await page.textContent('.pt-erro')) && t.pedidos.length === 0;
+    await campos[2].fill('1980-05-01');
+    out.liberaComTudo = !(await btn.isDisabled()) && await page.$eval('.pt-erro', e => e.classList.contains('pt-oculto'));
     await btn.click();
     await page.waitForSelector('text=Agendamento recebido');
     out.gravou = t.pedidos.length === 1 && t.pedidos[0].paciente.nome === 'Paciente Sintetico Portal' && t.pedidos[0].status === 'aguardando';
@@ -28299,7 +28438,8 @@ await test('Portal do paciente (portal.html): agenda só nos horários livres, e
     await page.selectOption('.pt-campo select', 'particular');
     await page.check('text=Minha cirurgia está prevista para a próxima semana');
     const be = page.locator('button.pt-btn', { hasText: 'Entrar na lista de espera' });
-    out.esperaTravadaSemLgpd = await be.isDisabled();
+    const antes = t.pedidos.length; await be.click();
+    out.esperaTravadaSemLgpd = /Aceite da LGPD/.test(await page.textContent('.pt-erro')) && t.pedidos.length === antes;
     await page.check('text=Li e concordo com o envio');
     await be.click();
     await page.waitForSelector('text=Você está na lista de espera');

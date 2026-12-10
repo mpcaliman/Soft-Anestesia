@@ -4792,7 +4792,20 @@ body[data-mod="anestesia"] .dose-quickbar { display: flex; }
 .agv-mes-num { font-size: .72rem; font-weight: 800; color: var(--text-soft); }
 .agv-mais { font-size: .7rem; color: var(--primary); font-weight: 700; padding: 0 4px; }
 .agv-relatorios { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 8px 14px 12px; border-top: 1px solid var(--border); font-size: .78rem; color: var(--text-soft); }
-.agv-pop { position: absolute; z-index: 30; width: 290px; max-width: calc(100% - 16px); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 10px 12px; font-size: .8rem; line-height: 1.45; }
+.agv-pop { position: fixed; z-index: 1200; width: 300px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 10px 12px; font-size: .8rem; line-height: 1.45; }
+.ms { position: relative; min-width: 150px; }
+.ms-btn { width: 100%; text-align: left; padding: 8px 28px 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: inherit; font: inherit; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; position: relative; }
+.ms-btn::after { content: '▾'; position: absolute; right: 10px; top: 50%; transform: translateY(-50%); }
+.ms-lista { position: absolute; z-index: 40; top: calc(100% + 4px); left: 0; min-width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.15); padding: 6px; }
+.ms-lista label { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; font-size: .85rem; }
+.ms-lista label:hover { background: var(--surface-2, rgba(0,0,0,.04)); }
+.ms-lista .ms-todos { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 6px; display: flex; justify-content: space-between; gap: 6px; }
+.agv-slot { cursor: pointer; border: 1px dashed #7fbf95; background: #f1faf4; color: #1e6b38; font-size: .78rem; }
+.agv-slot.slot-bloqueado { border-color: #e3a1a1; background: #fdf1f1; color: #a33; }
+.ag-tl-bloco.agv-slot { padding: 2px 6px; border-radius: 6px; opacity: .9; }
+.agv-item.agv-slot { border-radius: 6px; padding: 2px 6px; margin: 2px 0; }
+.agv-online-dia { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin: 0 0 8px; color: var(--text-mute); }
+.agv-livres { color: #1e6b38; }
 .agv-pop-cab { display: flex; justify-content: space-between; gap: 6px; align-items: center; margin-bottom: 4px; }
 .agv-pop small { color: var(--text-mute); }
 .agv-pop-acoes { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 8px; }
@@ -5105,7 +5118,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-09a</b><br>
+    v7.1 · build <b id="build-tag">2026-12-09g</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -9807,8 +9820,8 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     <button class="btn btn-sm" id="btn-expandir-agenda" onclick="ui.alternarTodos('agenda')" title="Expandir ou recolher todos os campos">⊕ Expandir tudo</button>
     <button class="btn btn-primary" onclick="agenda.editar(null)"><span class="icon">+</span> Novo compromisso</button>
     <button class="btn" onclick="portalPaciente.abrirGrade()" title="O que está liberado no portal, o que já foi marcado, o que aguarda aprovação e o que está bloqueado — e bloquear/liberar com um toque"><span class="icon">📅</span> Agenda online</button>
-    <button class="btn" onclick="portalPaciente.editarHorarios()" title="Dias, horários e regras que o paciente vê no portal para agendar sozinho"><span class="icon">🗓️</span> Agendamento online</button>
-    <button class="btn" onclick="printPreview.abrir()"><span class="icon">🖨️</span> Visualizar / Imprimir</button>
+    <button class="btn" onclick="portalPaciente.editarHorarios()" title="Dias, horários e regras que o paciente vê no portal para agendar sozinho"><span class="icon">⚙️</span> Configurar agenda online</button>
+    <button class="btn" onclick="agendaView.imprimirOpcoes()" title="Relatórios da agenda para imprimir: lista, por dia, para confirmar, de presença"><span class="icon">🖨️</span> Relatórios / Imprimir</button>
     <button class="btn" onclick="agenda.exportar()"><span class="icon">⬇️</span> Exportar JSON</button>
     <button class="btn" onclick="agenda.exportarICS()"><span class="icon">📅</span> Exportar p/ Google Agenda (.ics)</button>
     <button class="btn btn-ghost" onclick="actions.importarJSONPara('agenda')"><span class="icon">⬆️</span> Importar</button>
@@ -9918,7 +9931,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     <div class="ag-rel-cab">
       <h2 id="ag-relatorio-titulo" style="margin:0;font-size:1rem">Relatório</h2>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
-        <button type="button" class="btn btn-sm" onclick="printPreview.abrir()">🖨️ Imprimir</button>
+        <button type="button" class="btn btn-sm" onclick="agendaView.imprimirOpcoes()">🖨️ Imprimir relatório</button>
         <button type="button" class="btn btn-sm" onclick="agenda.exportar()">⬇️ Exportar</button>
         <button type="button" class="btn btn-sm" onclick="agTimeline.fecharRelatorio()">✕ Fechar lista</button>
       </div>
@@ -9932,15 +9945,23 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
         <input type="date" id="ag-f-ate" onchange="agenda.render()">
       </div>
       <div class="field" style="grid-column:auto"><label>Tipo</label>
-        <select id="ag-f-tipo" onchange="agenda.render()">
-          <option value="">Todos</option><option>Cirurgia</option><option>Pré-anestésico</option><option>Consulta</option><option value="Consulta|pre">Consulta · Pré-anestésica</option><option value="Consulta|consulta_geral">Consulta · Geral</option><option value="Consulta|consulta_dor">Consulta · Dor</option><option>Procedimento</option><option>Recuperação SRPA</option>
-        </select>
+        <div class="ms" data-ms="ag-f-tipo"><input type="hidden" id="ag-f-tipo" value="">
+          <button type="button" class="ms-btn" data-ms-btn>Todos</button>
+          <div class="ms-lista" hidden>
+            <label><input type="checkbox" value="Cirurgia"> Cirurgia</label><label><input type="checkbox" value="Pré-anestésico"> Pré-anestésico</label>
+            <label><input type="checkbox" value="Consulta"> Consulta (todas)</label><label><input type="checkbox" value="Consulta|pre"> Consulta · Pré-anestésica</label>
+            <label><input type="checkbox" value="Consulta|consulta_geral"> Consulta · Geral</label><label><input type="checkbox" value="Consulta|consulta_dor"> Consulta · Dor</label>
+            <label><input type="checkbox" value="Procedimento"> Procedimento</label><label><input type="checkbox" value="Recuperação SRPA"> Recuperação SRPA</label>
+          </div></div>
       </div>
       <div class="field" style="grid-column:auto"><label>Status</label>
-        <select id="ag-f-status" onchange="agenda.render()">
-          <option value="">Todos</option><option value="agendado">Agendado</option><option value="confirmado">Confirmado</option>
-          <option value="realizado">Realizado</option><option value="faltou">Faltou</option><option value="cancelado">Cancelado</option>
-        </select>
+        <div class="ms" data-ms="ag-f-status"><input type="hidden" id="ag-f-status" value="">
+          <button type="button" class="ms-btn" data-ms-btn>Todos</button>
+          <div class="ms-lista" hidden>
+            <label><input type="checkbox" value="agendado"> Agendado</label><label><input type="checkbox" value="confirmado"> Confirmado</label>
+            <label><input type="checkbox" value="realizado"> Realizado</label><label><input type="checkbox" value="faltou"> Faltou</label>
+            <label><input type="checkbox" value="cancelado"> Cancelado</label>
+          </div></div>
       </div>
       <div class="field" style="grid-column:auto"><label>Paciente / cirurgião</label>
         <input type="text" id="ag-f-busca" placeholder="Texto livre" oninput="agenda.render()">
@@ -56577,8 +56598,17 @@ const agenda = {
     } catch (e) {}
     if (prevAg) {
       Object.keys(prevAg).forEach(k => { if (k.charAt(0) === '_' && data[k] === undefined) data[k] = prevAg[k]; });
-      if ((prevAg.data && prevAg.data !== data.data) || (prevAg.hora && prevAg.hora !== data.hora))
-        data._remarcacoes = Number(prevAg._remarcacoes || 0) + 1;
+      /* REMARCAÇÃO: só conta para a bola laranja quando foi o PACIENTE quem pediu;
+         quando foi a clínica, fica registrada à parte e não pesa contra ele */
+      if (((prevAg.data && prevAg.data !== data.data) || (prevAg.hora && prevAg.hora !== data.hora)) && !/cancel/i.test(String(data.status || ''))) {
+        const doPaciente = window.confirm('Você mudou o dia ou a hora de ' + (data.paciente || 'este compromisso') + '.\n\n' +
+          'Foi a pedido do PACIENTE?\n\nOK = sim, o paciente pediu (conta como remarcação dele)\nCancelar = não, foi a clínica (não conta para o paciente)');
+        let quem = ''; try { quem = (auth.usuarioAtual() || {}).usuario || ''; } catch (e) {}
+        const de = utils.formatarData(prevAg.data) + ' ' + (prevAg.hora || ''), para = utils.formatarData(data.data) + ' ' + (data.hora || '');
+        if (doPaciente) data._remarcacoes = Number(prevAg._remarcacoes || 0) + 1;
+        else data._remarcacoesClinica = Number(prevAg._remarcacoesClinica || 0) + 1;
+        data._remarcLog = (Array.isArray(prevAg._remarcLog) ? prevAg._remarcLog : []).concat([{ em: new Date().toISOString(), de, para, motivo: doPaciente ? 'paciente' : 'clinica', por: quem }]).slice(-20);
+      }
     }
     const saved = store.save('agenda', data);
     store.notificarNuvem(saved, 'Compromisso');

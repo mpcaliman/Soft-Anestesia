@@ -66,6 +66,18 @@ assert.equal(tipoDoArquivo(PDF), 'application/pdf'); assert.equal(tipoDoArquivo(
   assert.deepEqual(d10.horarios.map(x => x.hora), ['08:30', '09:00', '09:30']);
   ok('horários respeitam regras, antecedência, bloqueio e ocupados');
 }
+{ /* regra geral + liberação extra só numa data (sábado fora da regra; dia bloqueado liberado só no extra) */
+  const c = cfgBase(); c.regras = c.regras.concat([{ datas: ['2026-12-12'], inicio: '14:00', fim: '15:00', local: 'Extra' }]);
+  const dias = gerarHorarios(c, [], AGORA, 'pre');
+  const d12 = dias.find(d => d.data === '2026-12-12');
+  assert.ok(d12, 'sábado liberado só pela data');
+  assert.deepEqual(d12.horarios.map(x => x.hora), ['14:00', '14:30']);
+  assert.ok(!dias.some(d => d.data === '2026-12-19'), 'extra não vira regra da semana');
+  assert.ok(!(dias.find(d => d.data === '2026-12-11') || { horarios: [] }).horarios.some(x => x.hora === '14:00'), 'extra só na data');
+  const c2 = cfgBase(); c2.bloqueios = ['2026-12-12 14:30']; c2.regras = [{ datas: ['2026-12-12'], inicio: '14:00', fim: '15:00' }];
+  assert.deepEqual(gerarHorarios(c2, [], AGORA, 'pre').find(d => d.data === '2026-12-12').horarios.map(x => x.hora), ['14:00'], 'horário bloqueado vale também na liberação extra');
+  ok('liberação extra por data soma à regra geral, sem virar regra semanal');
+}
 { const { h } = montar({ agenda: [{ inicio: '2026-12-10T08:00:00-03:00', fim: '2026-12-10T08:30:00-03:00' }] });
   const r = await call(h, 'horarios', { tipo: 'pre', cpf: CPF2, nascimento: '1990-01-01' });
   assert.equal(r.status, 200);

@@ -89,7 +89,11 @@ window.portalPaciente = (() => {
   const minutos = h => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(h || '')); return m ? (+m[1]) * 60 + (+m[2]) : null; };
   const hhmm = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
   const isoLocal = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-  function gradeOnline(dias) {
+  /* REGRA GERAL (dias da semana) + LIBERAÇÕES EXTRAS (regra com datas: só
+     naqueles dias). A função do portal faz a mesma conta. */
+  const ehExtra = r => !!(r && Array.isArray(r.datas) && r.datas.length);
+  const regraValeNoDia = (r, data, dow) => !!r && (ehExtra(r) ? r.datas.indexOf(data) >= 0 : (Array.isArray(r.dias) && r.dias.indexOf(dow) >= 0));
+  function gradeOnline(dias, inicio) {
     const c = cfg || {};
     const tiposAt = (c.tipos || []).filter(Boolean);
     const dur = Math.max(10, Math.min(240, Math.min.apply(null, tiposAt.map(t => Number(t.duracao) || 30).concat([60]))));
@@ -98,12 +102,12 @@ window.portalPaciente = (() => {
     const ag = (store.list('agenda') || []).filter(a => a && a.data && a.hora && !/cancel/i.test(String(a.status || '')));
     const fila = listaEspera();
     const out = [];
-    const d0 = new Date(); d0.setHours(12, 0, 0, 0);
+    const d0 = inicio ? new Date(inicio + 'T12:00:00') : new Date(); d0.setHours(12, 0, 0, 0);
     for (let n = 0; n < (dias || 14); n++) {
       const d = new Date(d0.getTime() + n * 864e5), data = isoLocal(d), dow = d.getDay();
       const slots = [];
       (c.regras || []).forEach(r => {
-        if (!r || !Array.isArray(r.dias) || r.dias.indexOf(dow) < 0) return;
+        if (!regraValeNoDia(r, data, dow)) return;
         const a = minutos(r.inicio), b = minutos(r.fim); if (a == null || b == null) return;
         for (let m = a; m + dur <= b; m += dur) {
           const hora = hhmm(m);
@@ -115,7 +119,7 @@ window.portalPaciente = (() => {
           else if (quem && quem._origemPortal) estado = (quem._portal && quem._portal.status === 'aguardando') ? 'aguardando' : 'portal';
           else if (quem) estado = 'agenda';
           else if (t < ini) estado = 'passado';
-          slots.push({ hora, local: r.local || '', estado, ag: quem ? quem._id : '', nome: quem ? (quem.paciente || '') : '' });
+          slots.push({ hora, local: r.local || '', extra: ehExtra(r), estado, ag: quem ? quem._id : '', nome: quem ? (quem.paciente || '') : '' });
         }
       });
       slots.sort((x, y) => x.hora.localeCompare(y.hora));
@@ -123,6 +127,29 @@ window.portalPaciente = (() => {
     }
     const conta = e => out.reduce((s, d) => s + d.slots.filter(x => x.estado === e).length, 0);
     return { dias: out, resumo: { livres: conta('livre'), aguardando: conta('aguardando'), portal: conta('portal'), agenda: conta('agenda'), bloqueados: conta('bloqueado'), espera: fila.length } };
+  }
+  /* horários do portal para a AGENDA PRINCIPAL (mesma tela dos compromissos):
+     só livres e bloqueados — os marcados já são compromissos da Agenda */
+  function slotsPeriodo(de, ate) {
+    if (!cfg || !de || !ate || ate < de) return [];
+    const hoje = isoLocal(new Date()), ini = de < hoje ? hoje : de;
+    if (ate < ini) return [];
+    const n = Math.min(62, Math.round((new Date(ate + 'T12:00:00') - new Date(ini + 'T12:00:00')) / 864e5) + 1);
+    const out = [];
+    gradeOnline(n, ini).dias.forEach(d => d.slots.forEach(s => {
+      if (s.estado === 'livre' || s.estado === 'bloqueado') out.push({ data: d.data, hora: s.hora, estado: s.estado, local: s.local, extra: !!s.extra });
+    }));
+    return out;
+  }
+  /* quem abriu as opções: a grade 📅 ou a Agenda principal (aí volta para ela) */
+  let origem = 'grade';
+  function voltar() {
+    if (origem === 'agenda') { try { modal.close(); } catch (e) {} try { agTimeline.render(); } catch (e) {} return; }
+    pintarGrade();
+  }
+  function opcoesNaAgenda(dia, hora, estado) {
+    origem = 'agenda';
+    if (hora) acaoHorario(dia, hora, '', estado); else acaoDia(dia);
   }
   const COR = { livre: ['#e6f6ea', '#1e7a3c', '🟢'], aguardando: ['#fff4d6', '#8a5a00', '🟡'], portal: ['#e3edfa', '#1c4f8a', '🔵'],
     agenda: ['#eef0f3', '#4b5563', '⚪'], bloqueado: ['#fde8e8', '#a33', '🚫'], passado: ['#f5f5f5', '#9aa3ad', '·'] };
@@ -134,23 +161,24 @@ window.portalPaciente = (() => {
     pintarGrade();
   }
   function pintarGrade() {
+    origem = 'grade';
     const g = gradeOnline(14), r = g.resumo;
     const DIAS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
     const chip = s => { const c = COR[s.estado] || COR.livre;
       return '<button type="button" class="ag-on-chip" data-on-slot="' + esc(s.hora) + '" data-on-estado="' + s.estado + '" data-on-ag="' + esc(s.ag) + '"' +
-        ' style="background:' + c[0] + ';color:' + c[1] + '" title="' + esc(s.local) + '">' + c[2] + ' ' + esc(s.hora) + (s.nome ? ' · ' + esc(String(s.nome).split(' ')[0]) : '') + '</button>'; };
+        ' style="background:' + c[0] + ';color:' + c[1] + '" title="' + esc(s.local) + (s.extra ? ' · liberação extra' : '') + '">' + c[2] + ' ' + esc(s.hora) + (s.extra ? '➕' : '') + (s.nome ? ' · ' + esc(String(s.nome).split(' ')[0]) : '') + '</button>'; };
     const corpo = '<div class="ag-on-resumo">' +
         '<span>🟢 <b>' + r.livres + '</b> livres</span><span>🟡 <b>' + r.aguardando + '</b> aguardando aprovação</span><span>🔵 <b>' + r.portal + '</b> marcados pelo portal</span>' +
         '<span>⚪ <b>' + r.agenda + '</b> ocupados na Agenda</span><span>🚫 <b>' + r.bloqueados + '</b> bloqueados</span><span>📋 <b>' + r.espera + '</b> na lista de espera</span></div>' +
-      (cfg.ativo ? '' : '<p class="ag-on-aviso">⚠️ O agendamento online está <b>desligado</b>: o paciente não vê estes horários. Ligue em 🗓️ Agendamento online.</p>') +
+      (cfg.ativo ? '' : '<p class="ag-on-aviso">⚠️ O agendamento online está <b>desligado</b>: o paciente não vê estes horários. Ligue em ⚙️ Configurar agenda online.</p>') +
       '<p style="font-size:.78rem;color:var(--text-mute);margin:4px 0 8px">Toque num horário (ou no dia) para ver as opções: bloquear, liberar ou abrir o compromisso. Nada muda sem você confirmar.</p>' +
       (g.dias.length ? g.dias.map(d => '<div class="ag-on-dia" data-on-dia="' + d.data + '">' +
         '<button type="button" class="ag-on-dia-cab" data-on-dia-btn="' + d.data + '">' + DIAS[d.dow] + ' ' + d.data.slice(8, 10) + '/' + d.data.slice(5, 7) + (d.bloqueado ? ' · 🚫 dia bloqueado' : '') + '</button>' +
         '<div class="ag-on-slots">' + (d.slots.map(chip).join('') || '<small>—</small>') + '</div></div>').join('')
-        : '<p class="at-vazio">Nenhum horário configurado nos próximos 14 dias. Configure em 🗓️ Agendamento online.</p>') +
-      listaBloqueiosHTML();
+        : '<p class="at-vazio">Nenhum horário configurado nos próximos 14 dias. Configure em ⚙️ Configurar agenda online.</p>') +
+      listaExtrasHTML() + listaBloqueiosHTML();
     modal.open('🗓️ Agenda online — próximos 14 dias', corpo,
-      '<button type="button" class="btn" data-on-acao="config">⚙️ Horários e regras</button><button type="button" class="btn" data-on-acao="fechar">Fechar</button>');
+      '<button type="button" class="btn" data-on-acao="extra">➕ Liberar outra data</button><button type="button" class="btn" data-on-acao="config">⚙️ Horários e regras</button><button type="button" class="btn" data-on-acao="fechar">Fechar</button>');
     const raiz = document.getElementById('modal') || document;
     const corpoEl = document.getElementById('modal-body');
     if (corpoEl) corpoEl.onclick = ev => {
@@ -163,11 +191,14 @@ window.portalPaciente = (() => {
       }
       if (d) { acaoDia(d.dataset.onDiaBtn); return; }
       const lb = ev.target.closest('[data-on-liberar]');
-      if (lb) definirBloqueio(lb.dataset.onLiberar, false);
+      if (lb) { definirBloqueio(lb.dataset.onLiberar, false); return; }
+      const rx = ev.target.closest('[data-on-tirar-extra]');
+      if (rx) removerExtra(rx.dataset.onTirarExtra);
     };
     const rod = document.getElementById('modal-footer');
     if (rod) rod.onclick = ev => {
       const b = ev.target.closest('[data-on-acao]'); if (!b) return;
+      if (b.dataset.onAcao === 'extra') { formExtra(''); return; }
       modal.close();
       if (b.dataset.onAcao === 'config') editarHorarios();
     };
@@ -183,6 +214,56 @@ window.portalPaciente = (() => {
       l.map(k => '<div style="display:flex;align-items:center;gap:8px;padding:4px 0;border-top:1px solid var(--border);font-size:.84rem">' +
         '<span style="flex:1">' + esc(fmtChave(k)) + '</span><button type="button" class="btn btn-xs" data-on-liberar="' + esc(k) + '">🟢 Liberar</button></div>').join('');
   }
+  const chaveExtra = r => r.datas[0] + ' ' + r.inicio + '-' + r.fim;
+  function listaExtrasHTML() {
+    const hoje = isoLocal(new Date());
+    const l = ((cfg && cfg.regras) || []).filter(r => ehExtra(r) && r.datas[0] >= hoje).sort((a, b) => chaveExtra(a).localeCompare(chaveExtra(b)));
+    if (!l.length) return '';
+    return '<h4 style="margin:14px 0 6px;font-size:.9rem">➕ Liberações fora da regra geral (' + l.length + ')</h4>' +
+      l.map(r => '<div style="display:flex;align-items:center;gap:8px;padding:4px 0;border-top:1px solid var(--border);font-size:.84rem">' +
+        '<span style="flex:1">' + esc(fmtChave(r.datas[0]).replace(' (dia inteiro)', '') + ' das ' + r.inicio + ' às ' + r.fim + (r.local ? ' · ' + r.local : '')) + '</span>' +
+        '<button type="button" class="btn btn-xs" data-on-tirar-extra="' + esc(chaveExtra(r)) + '">✕ Desfazer</button></div>').join('');
+  }
+  /* formulário: liberar horários num dia específico (com a data já escolhida, ou a escolher) */
+  function formExtra(dia) {
+    const corpo = '<p style="font-size:.84rem;margin:0 0 10px;color:var(--text-mute)">Libera horários só neste dia, além da regra geral da semana. Para desfazer, use ✕ Desfazer na lista da Agenda online.</p>' +
+      '<div class="grid">' +
+      '<div class="field col-12"><label>Data</label><input type="date" id="on-x-data" value="' + esc(dia || '') + '"' + (dia ? ' readonly' : '') + '></div>' +
+      '<div class="field col-6"><label>Das</label><input type="time" id="on-x-ini" value="08:00"></div>' +
+      '<div class="field col-6"><label>Até</label><input type="time" id="on-x-fim" value="12:00"></div>' +
+      '<div class="field col-12"><label>Local</label><input type="text" id="on-x-local" placeholder="Consultório…"></div></div>' +
+      '<div style="display:grid;gap:8px;margin-top:8px"><button type="button" class="btn btn-success" data-on-op="salvar-extra">🟢 Liberar estes horários</button></div>';
+    modal.open('➕ Liberar horários fora da regra', corpo, '<button type="button" class="btn" data-on-op="voltar">← Voltar</button>');
+    ligarOps({ 'salvar-extra': () => {
+      const v = id => ((document.getElementById(id) || {}).value || '').trim();
+      liberarExtra(v('on-x-data'), v('on-x-ini'), v('on-x-fim'), v('on-x-local'));
+    } });
+  }
+  async function liberarExtra(dia, inicio, fim, local) {
+    if (!podeEditar()) { toast('Só o gestor, ou quem ele autorizou em Ajustes, muda os horários.', 'warn'); return false; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dia)) || dia < isoLocal(new Date())) { toast('Escolha uma data de hoje em diante.', 'warn'); return false; }
+    if (!/^\d{2}:\d{2}$/.test(inicio) || !/^\d{2}:\d{2}$/.test(fim) || inicio >= fim) { toast('Confira o horário: o início precisa ser antes do fim.', 'warn'); return false; }
+    const nova = { datas: [dia], inicio, fim, local: String(local || '').slice(0, 120), tipos: [] };
+    const regras = ((cfg && cfg.regras) || []).filter(r => !(ehExtra(r) && chaveExtra(r) === chaveExtra(nova))).concat([nova]);
+    /* liberar num dia bloqueado tira o bloqueio do dia inteiro (os horários bloqueados um a um continuam) */
+    const bloqueios = ((cfg && cfg.bloqueios) || []).map(String).filter(x => x !== dia);
+    try {
+      await salvarConfig(Object.assign({}, cfg, { regras, bloqueios }));
+      toast('🟢 ' + fmtChave(dia).replace(' (dia inteiro)', '') + ' liberado das ' + inicio + ' às ' + fim, 'success');
+      voltar();
+      return true;
+    } catch (e) { toast('Não consegui salvar: ' + e.message, 'error'); return false; }
+  }
+  async function removerExtra(chave) {
+    if (!podeEditar()) { toast('Só o gestor, ou quem ele autorizou em Ajustes, muda os horários.', 'warn'); return false; }
+    const regras = ((cfg && cfg.regras) || []).filter(r => !(ehExtra(r) && chaveExtra(r) === chave));
+    try {
+      await salvarConfig(Object.assign({}, cfg, { regras }));
+      toast('Liberação extra desfeita', 'success');
+      voltar();
+      return true;
+    } catch (e) { toast('Não consegui salvar: ' + e.message, 'error'); return false; }
+  }
   /* AÇÕES PEDEM CONFIRMAÇÃO: um toque (ou um dedo que escorrega na tela) não
      bloqueia nada sozinho — abre as opções daquele horário */
   function acaoHorario(dia, hora, agId, estado) {
@@ -196,25 +277,29 @@ window.portalPaciente = (() => {
           : (diaBloq ? '' : '<button type="button" class="btn btn-danger" data-on-op="bloquear">🚫 Bloquear este horário (ninguém marca pelo portal)</button>')) +
         (diaBloq ? '<button type="button" class="btn btn-success" data-on-op="liberar-dia">🟢 Liberar o dia inteiro</button>' : '') +
         (ag ? '<button type="button" class="btn" data-on-op="abrir">📂 Abrir o compromisso</button>' : '') +
+        (!ag && estado === 'livre' ? '<button type="button" class="btn btn-primary" data-on-op="marcar">➕ Marcar um paciente neste horário</button>' : '') +
       '</div>';
     modal.open('🗓️ Horário na agenda online', corpo, '<button type="button" class="btn" data-on-op="voltar">← Voltar</button>');
     ligarOps({ bloquear: () => definirBloqueio(chave, true), liberar: () => definirBloqueio(chave, false),
-      'liberar-dia': () => definirBloqueio(dia, false), abrir: () => { modal.close(); try { ui.navegar('agenda'); agenda.editar(agId); } catch (e) {} } });
+      'liberar-dia': () => definirBloqueio(dia, false),
+      marcar: () => { modal.close(); try { ui.navegar('agenda'); agenda.editar(null, dia); const h = document.querySelector('#' + agenda.formId + ' [name="hora"]'); if (h) h.value = hora; } catch (e) {} },
+      abrir: () => { modal.close(); try { ui.navegar('agenda'); agenda.editar(agId); } catch (e) {} } });
   }
   function acaoDia(dia) {
     const bl = ((cfg && cfg.bloqueios) || []).map(String);
     const bloq = bl.indexOf(dia) >= 0;
     modal.open('🗓️ Dia na agenda online', '<p style="font-size:.9rem;margin:0 0 10px"><b>' + esc(fmtChave(dia).replace(' (dia inteiro)', '')) + '</b></p>' +
       '<div style="display:grid;gap:8px">' + (bloq ? '<button type="button" class="btn btn-success" data-on-op="liberar">🟢 Liberar o dia inteiro</button>'
-        : '<button type="button" class="btn btn-danger" data-on-op="bloquear">🚫 Bloquear o dia inteiro (ninguém marca pelo portal)</button>') + '</div>',
+        : '<button type="button" class="btn btn-danger" data-on-op="bloquear">🚫 Bloquear o dia inteiro (ninguém marca pelo portal)</button>') +
+        '<button type="button" class="btn" data-on-op="extra">➕ Liberar horários extras neste dia</button></div>',
       '<button type="button" class="btn" data-on-op="voltar">← Voltar</button>');
-    ligarOps({ bloquear: () => definirBloqueio(dia, true), liberar: () => definirBloqueio(dia, false) });
+    ligarOps({ bloquear: () => definirBloqueio(dia, true), liberar: () => definirBloqueio(dia, false), extra: () => formExtra(dia) });
   }
   function ligarOps(ops) {
     const h = ev => {
       const b = ev.target.closest('[data-on-op]'); if (!b) return;
       const op = b.dataset.onOp;
-      if (op === 'voltar') { pintarGrade(); return; }
+      if (op === 'voltar') { voltar(); return; }
       if (ops[op]) ops[op]();
     };
     const body = document.getElementById('modal-body'), foot = document.getElementById('modal-footer');
@@ -225,12 +310,12 @@ window.portalPaciente = (() => {
     if (!podeEditar()) { toast('Só o gestor, ou quem ele autorizou em Ajustes, muda os horários.', 'warn'); return false; }
     const lst = (cfg.bloqueios || []).map(String);
     const tem = lst.indexOf(chave) >= 0;
-    if (bloquear === tem) { pintarGrade(); return true; }
+    if (bloquear === tem) { voltar(); return true; }
     const novo = bloquear ? lst.concat([chave]) : lst.filter(x => x !== chave);
     try {
       await salvarConfig(Object.assign({}, cfg, { bloqueios: novo.sort().slice(-500) }));
       toast(bloquear ? '🚫 ' + fmtChave(chave) + ' bloqueado no portal' : '🟢 ' + fmtChave(chave) + ' liberado no portal', 'success');
-      pintarGrade();
+      voltar();
       return true;
     } catch (e) { toast('Não consegui salvar: ' + e.message, 'error'); return false; }
   }
@@ -281,7 +366,7 @@ window.portalPaciente = (() => {
       '<div class="field col-12"><label>Tipos de consulta oferecidos</label>' + tiposAtivos.map(t => '<div style="display:flex;gap:10px;align-items:center;margin:3px 0"><label class="check" style="display:inline-flex;min-width:210px"><input type="checkbox" data-tipo-ativo="' + t.k + '"' + (t.ativo ? ' checked' : '') + '> <span>' + esc(t.rot) + '</span></label>' +
         '<span style="font-size:.82rem">duração <input type="number" min="10" max="240" step="5" data-tipo-dur="' + t.k + '" value="' + t.duracao + '" style="width:70px"> min</span></div>').join('') + '</div>' +
       '<div class="field col-12"><label>Dias e horários de atendimento</label><div class="dyn-table-wrap"><table class="dash-detail-table" id="pp-regras"><thead><tr><th>Dias</th><th>Das</th><th>Até</th><th>Local</th><th>Tipos</th><th></th></tr></thead><tbody>' +
-        (c.regras || []).map(linhaRegra).join('') + '</tbody></table></div><button type="button" class="btn btn-sm" id="pp-mais">+ Faixa de horário</button></div>' +
+        (c.regras || []).filter(r => !ehExtra(r)).map(linhaRegra).join('') + '</tbody></table></div><button type="button" class="btn btn-sm" id="pp-mais">+ Faixa de horário</button></div>' +
       '<div class="field col-12"><label>Datas bloqueadas (férias, feriados) — uma por linha, dd/mm/aaaa</label><textarea id="pp-bloq" rows="3">' + esc((c.bloqueios || []).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(String(d))).map(d => d.split('-').reverse().join('/')).join('\n')) + '</textarea></div>' +
       '<div class="field col-12"><label>Aviso de LGPD que o paciente aceita</label><textarea id="pp-lgpd" rows="5">' + esc(c.lgpd_texto || LGPD_PADRAO) + '</textarea></div>' +
       '</div>';
@@ -302,7 +387,9 @@ window.portalPaciente = (() => {
         inicio: (tr.querySelector('[data-ini]') || {}).value || '', fim: (tr.querySelector('[data-fim]') || {}).value || '',
         local: ((tr.querySelector('[data-local]') || {}).value || '').trim(),
         tipos: Array.from(tr.querySelectorAll('[data-tipo]')).filter(x => x.checked).map(x => x.dataset.tipo)
-      })).filter(r => r.dias.length && /^\d{2}:\d{2}$/.test(r.inicio) && /^\d{2}:\d{2}$/.test(r.fim) && r.inicio < r.fim);
+      })).filter(r => r.dias.length && /^\d{2}:\d{2}$/.test(r.inicio) && /^\d{2}:\d{2}$/.test(r.fim) && r.inicio < r.fim)
+        /* liberações extras (dias específicos, feitas na 🗓️ Agenda online) não aparecem aqui e continuam valendo */
+        .concat((c.regras || []).filter(ehExtra));
       const bloqueios = v('pp-bloq').split(/\s*[\n,;]\s*/).map(s => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s.trim()); return m ? m[3] + '-' + m[2] + '-' + m[1] : ''; }).filter(Boolean)
         /* horários bloqueados na 🗓️ Agenda online não aparecem aqui e continuam valendo */
         .concat((c.bloqueios || []).map(String).filter(x => / \d{2}:\d{2}$/.test(x)));
@@ -772,6 +859,6 @@ window.portalPaciente = (() => {
     Object.keys(mud || {}).forEach(k => { if (mud[k] === undefined) delete novo[k]; });
     store.save('pacientes', novo); return true;
   }
-  return { gradeOnline, abrirGrade, alternarBloqueio, definirBloqueio, acaoHorario, acaoDia, bloqueadoNoPortal, enviarIdentidade, reduzirLogo, hashesRestritos, enviarRestritos, atualizarCadastro, carregarEspera, listaEspera, htmlEspera, ligarEspera, decidirEspera, TIPOS, link, carregarConfig, salvarConfig, editarHorarios, renderAjustes, podeEditar, sincronizar, aplicarPedido, alertas, htmlAlertas, ligarAlertas, pintarAlertas,
+  return { gradeOnline, slotsPeriodo, opcoesNaAgenda, abrirGrade, liberarExtra, removerExtra, formExtra, alternarBloqueio, definirBloqueio, acaoHorario, acaoDia, bloqueadoNoPortal, enviarIdentidade, reduzirLogo, hashesRestritos, enviarRestritos, atualizarCadastro, carregarEspera, listaEspera, htmlEspera, ligarEspera, decidirEspera, TIPOS, link, carregarConfig, salvarConfig, editarHorarios, renderAjustes, podeEditar, sincronizar, aplicarPedido, alertas, htmlAlertas, ligarAlertas, pintarAlertas,
     decidir, visto, whatsapp, waLink, enviarDaPrevia, enviarTermoParaAssinatura, baixarArquivo, baixarTermoAssinado, qrHTML, identidade, cfg: () => cfg, _set: c => { cfg = c; } };
 })();

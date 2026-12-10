@@ -130,6 +130,12 @@ window.msgProntas = (() => {
     { t: 'Portal (assinar o termo)', txt: 'Olá, {nome}! Pelo link abaixo você remarca ou desmarca a consulta e assina o termo de consentimento (entre com CPF e data de nascimento): {link}' },
     { t: 'Pós-operatório', txt: 'Olá, {nome}! Como você está se sentindo depois do procedimento? Se tiver dor, náusea ou qualquer dúvida, responda esta mensagem.' }
   ];
+  /* sempre à mão na Agenda, mesmo para quem já editou a própria lista */
+  const FIXAS = [
+    { t: 'Lembrete da consulta', txt: 'Olá, {nome}! Lembrete: sua consulta é em {data} às {hora}, em {local}. Até lá!' },
+    { t: 'Remarcar', txt: 'Olá, {nome}! Precisamos remarcar a sua consulta de {data} às {hora}. Qual dia e horário ficam bons para você? Se preferir, escolha pelo link: {link}' },
+    { t: 'Desmarcação', txt: 'Olá, {nome}! Sua consulta de {data} às {hora} foi desmarcada. Para marcar de novo, responda esta mensagem ou use o link: {link}' }
+  ];
   const lista = () => { try { const x = JSON.parse(localStorage.getItem(KEY) || 'null'); return Array.isArray(x) && x.length ? x : PADRAO.slice(); } catch (e) { return PADRAO.slice(); } };
   const salvar = l => { try { localStorage.setItem(KEY, JSON.stringify(l)); } catch (e) {} };
   const dataBR = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '')); return m ? m[3] + '/' + m[2] + '/' + m[1] : ''; };
@@ -141,11 +147,18 @@ window.msgProntas = (() => {
   function escolher(agId) {
     const ag = store.getById('agenda', agId); if (!ag) return;
     const esc = s => utils.escapeHTML(String(s == null ? '' : s));
-    modal.open('💬 Mensagem para ' + esc(ag.paciente || ''), '<div style="display:grid;gap:8px">' + lista().map((m, i) =>
+    const proprias = lista(), titulos = proprias.map(m => String(m.t || '').toLowerCase());
+    const todas = proprias.concat(FIXAS.filter(f => titulos.indexOf(f.t.toLowerCase()) < 0));
+    const conf = '<button type="button" class="btn btn-primary" style="text-align:left;white-space:normal" data-mp-conf><b>📲 Confirmação com botões (WhatsApp da clínica)</b><br>' +
+      '<small>O paciente responde Confirmar / Remarcar / Cancelar e a Agenda se atualiza sozinha.</small></button>';
+    modal.open('💬 Mensagem para ' + esc(ag.paciente || ''), '<div style="display:grid;gap:8px">' + conf +
+      '<p style="font-size:.78rem;color:var(--text-mute);margin:4px 0 0">Ou uma mensagem pronta pelo WhatsApp deste aparelho:</p>' + todas.map((m, i) =>
       '<button type="button" class="btn" style="text-align:left;white-space:normal" data-mp="' + i + '"><b>' + esc(m.t) + '</b><br><small>' + esc(preencher(m.txt, ag)) + '</small></button>').join('') + '</div>',
-      '<button type="button" class="btn" data-mp-x>Fechar</button>');
+      '<button type="button" class="btn" data-mp-ed>✏️ Editar mensagens</button><button type="button" class="btn" data-mp-x>Fechar</button>');
     const raiz = document.getElementById('modal') || document;
-    raiz.querySelectorAll('[data-mp]').forEach(b => b.addEventListener('click', () => { const m = lista()[Number(b.dataset.mp)]; modal.close(); if (m) portalPaciente.whatsapp(agId, preencher(m.txt, ag)); }));
+    raiz.querySelectorAll('[data-mp]').forEach(b => b.addEventListener('click', () => { const m = todas[Number(b.dataset.mp)]; modal.close(); if (m) portalPaciente.whatsapp(agId, preencher(m.txt, ag)); }));
+    raiz.querySelector('[data-mp-conf]').addEventListener('click', () => { modal.close(); try { whatsappConf.enviar(agId); } catch (e) {} });
+    raiz.querySelector('[data-mp-ed]').addEventListener('click', () => { modal.close(); editar(); });
     raiz.querySelector('[data-mp-x]').addEventListener('click', () => modal.close());
   }
   function editar() {
