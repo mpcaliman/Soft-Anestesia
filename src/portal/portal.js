@@ -212,7 +212,7 @@
       botao('🔁 Remarcar', () => entrar('area'), 'pt-sec'),
       botao('❌ Desmarcar', () => entrar('area'), 'pt-sec'),
       botao('✍️ Assinar termo de consentimento', () => entrar('area'), 'pt-sec'),
-      botao('📄 Meus documentos', () => entrar('area'), 'pt-sec'))));
+      botao('📄 Meus agendamentos e termo', () => entrar('area'), 'pt-sec'))));
   }
 
   /* ---------- AGENDAR ---------- */
@@ -501,7 +501,7 @@
     tela(voltar(() => { estado.sessao = ''; inicio(); }),
       card('Olá' + (a.primeiroNome ? ', ' + a.primeiroNome : '') + '!'),
       card('Meus agendamentos', ags.length ? ags : el('p', { class: 'pt-meta', text: 'Nenhum agendamento futuro.' })),
-      card('Termos e documentos', docs.length ? docs : el('p', { class: 'pt-meta', text: 'Nenhum documento enviado pela clínica.' })));
+      card('Termo de consentimento', docs.length ? docs : el('p', { class: 'pt-meta', text: 'Nenhum termo para assinar no momento.' })));
   }
   async function remarcar(p) {
     tela(voltar(area), card('Remarcar', el('p', { class: 'pt-carregando', text: 'Buscando horários livres…' })));

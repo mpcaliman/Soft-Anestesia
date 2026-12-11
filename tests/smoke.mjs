@@ -28020,6 +28020,145 @@ await test('Financeiro enxuto: à vista os mais usados, o resto no ☰; filtro P
   await page.close();
 });
 
+await test('Agenda: barra com Sincronizar e ⋯ Mais; 📝 TCLE ao lado do ▶ Atender; portal recebe só o termo', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const W = ms => new Promise(res => setTimeout(res, ms));
+    store.setList('agenda', []); store.setList('termo', []);
+    ui.navegar('agenda'); await W(300);
+    const barra = document.querySelector('#module-agenda .action-bar');
+    const txt = barra.textContent;
+    out.barraEnxuta = /Novo compromisso/.test(txt) && /Sincronizar/.test(txt) && /Agenda online/.test(txt) && /Lista de espera/.test(txt) && /⋯ Mais/.test(txt) &&
+      !/Exportar JSON|Importar|Relatórios/.test(txt) && !!document.getElementById('ag-sync-btn');
+    let sync = 0; const sO = agenda.sincronizarNuvem; agenda.sincronizarNuvem = async () => { sync++; };
+    document.getElementById('ag-sync-btn').click(); await W(20); agenda.sincronizarNuvem = sO;
+    out.sincroniza = sync === 1;
+    agenda.maisAcoes(); await W(20);
+    const mais = document.getElementById('modal-body').textContent;
+    out.maisTemOResto = /Configurar agenda online/.test(mais) && /Relatórios \/ Imprimir/.test(mais) && /Exportar JSON/.test(mais) && /Google Agenda/.test(mais) && /Importar/.test(mais);
+    modal.close();
+    /* 📝 TCLE: novo, com nome e procedimento; depois reabre o mesmo em andamento */
+    const hoje = utils.hojeISO();
+    const ag = store.save('agenda', { data: hoje, hora: '10:00', paciente: 'Tcle Agenda Teste', procedimento: 'Colecistectomia', convenio: 'Particular', tipo: 'Consulta', modalidade: 'pre', status: 'agendado' });
+    agTimeline.lista(false); agTimeline.irPara(hoje, 'dia'); await W(50);
+    const item = document.querySelector('#ag-tl-body [data-agv-id="' + ag._id + '"]');
+    item.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    if (document.getElementById('agv-pop').style.display === 'none') item.click();
+    await W(50);
+    const pop = document.getElementById('agv-pop');
+    out.botoesNoBalao = /▶ Atender/.test(pop.textContent) && /📝 TCLE/.test(pop.textContent);
+    agenda.tcle(ag._id); await W(400);
+    const f = document.getElementById('form-termo');
+    out.abreTermoPreenchido = state.currentModule === 'termo' && f.querySelector('[name="nome"]').value === 'Tcle Agenda Teste' &&
+      f.querySelector('[name="procedimento"]').value === 'Colecistectomia';
+    store.save('termo', { _id: 't-and', nome: 'Tcle Agenda Teste', procedimento: 'Outro em andamento' });
+    ui.navegar('agenda'); await W(100);
+    agenda.tcle(ag._id); await W(400);
+    out.reabreEmAndamento = f.querySelector('[name="procedimento"]').value === 'Outro em andamento';
+    /* lista da tabela também tem o botão */
+    try { agendaView.render(); } catch (e) {}
+    out.tabelaTemTcle = /📝 TCLE/.test((document.getElementById('agenda-tbody') || {}).textContent || '');
+    /* portal: da pré-visualização da PRÉ (ou pré + termo) nada vai ao portal */
+    let chamou = 0; const cO = window.fetch; window.fetch = async () => { chamou++; return new Response('{}'); };
+    printPreview._verCtx = { mod: 'pre', formId: 'form-pre' };
+    const res = await portalPaciente.enviarDaPrevia();
+    window.fetch = cO;
+    out.preNaoVaiAoPortal = res === null && chamou === 0;
+    printPreview._mostrar();
+    out.botaoPortalSomeNaPre = document.getElementById('ppt-portal-btn').style.display === 'none';
+    printPreview._verCtx = { mod: 'termo', formId: 'form-termo' }; printPreview._mostrar();
+    out.botaoPortalNoTermo = document.getElementById('ppt-portal-btn').style.display !== 'none';
+    try { printPreview.fechar(); } catch (e) {}
+    store.setList('agenda', []); store.setList('termo', []);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('TCLE → portal: oferece ao salvar, avisa pelo WhatsApp, mostra 📲/✅ e termo finalizado recebe a assinatura como adendo', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const W = ms => new Promise(res => setTimeout(res, ms));
+    const ate = async (fn, ms = 4000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { try { if (fn()) return true; } catch (e) {} await W(50); } return false; };
+    store.setList('termo', []); store.setList('agenda', []);
+    store.save('pacientes', { nome: 'Rayane Teste Portal', cpf: '529.982.247-25', nascimento: '1990-04-02', celular: '(73) 99999-0000' });
+    const dispO = cloudRel.disponivel; cloudRel.disponivel = () => true;
+    const orgO = ambiente.id; ambiente.id = () => 'org-tcle';
+    const gO = cloud._garantirToken, sO = cloud.session, cO = cloud.config;
+    cloud._garantirToken = async () => true; cloud.session = () => ({ access_token: 'jwt', user: { id: 'u' } });
+    cloud.config = () => ({ url: 'https://smoke.supabase.co', anonKey: 'k' });
+    const chamadas = []; const fO = window.fetch;
+    window.fetch = async (url, o) => { if (/functions\/v1\/portal/.test(String(url))) { chamadas.push({ url: String(url), corpo: JSON.parse(o.body) }); return new Response(JSON.stringify({ id: 'doc1' }), { status: 200 }); } return fO(url, o); };
+    let perguntas = 0; window.confirm = () => { perguntas++; return true; };
+    const wa = []; const oO = window.open; window.open = u => { wa.push(String(u)); return null; };
+    /* mensagem editável */
+    portalPaciente._set(Object.assign({}, portalPaciente.cfg() || {}, { textos: { msg_tcle: 'Oi {nome}, assine o termo da {clinica}: {link}' } }));
+    out.msgEditavel = /^Oi Rayane, assine o termo da /.test(portalPaciente.msgTcle('Rayane Teste Portal'));
+    portalPaciente._set(Object.assign({}, portalPaciente.cfg(), { textos: {} }));
+    out.msgPadrao = /Rayane/.test(portalPaciente.msgTcle('Rayane Teste Portal')) && /termo/i.test(portalPaciente.msgTcle('Rayane Teste Portal'));
+    /* salvar o termo → pergunta e envia só o TCLE */
+    ui.navegar('termo'); await W(300);
+    try { termo._zerar && termo._zerar(); } catch (e) {}
+    const f = document.getElementById('form-termo');
+    f.querySelector('[name="nome"]').value = 'Rayane Teste Portal';
+    const proc = f.querySelector('[name="procedimento"]'); if (proc) proc.value = 'Colecistectomia';
+    termo.salvar();
+    out.enviou = await ate(() => chamadas.length === 1);
+    out.soTcle = !!chamadas[0] && /op=staff_documento/.test(chamadas[0].url) && chamadas[0].corpo.tipo === 'tcle' && chamadas[0].corpo.cpf === '52998224725' && chamadas[0].corpo.nascimento === '1990-04-02';
+    out.perguntou = perguntas === 1;
+    out.modalAviso = await ate(() => /TCLE enviado ao portal/.test(document.getElementById('modal-title').textContent) && !!document.querySelector('[data-tcle-op="wa"]'));
+    document.querySelector('[data-tcle-op="wa"]').click(); await W(30);
+    out.abreWhats = wa.length === 1 && /73999990000/.test(wa[0]);
+    const id = f.querySelector('[name="_id"]').value;
+    const st = document.getElementById('termo-portal-status');
+    out.statusAguardando = portalPaciente.statusTcle(store.getById('termo', id)) === 'aguardando' && /aguardando/.test(st.textContent) && st.style.display !== 'none';
+    out.pendenteNaLista = /Rayane Teste Portal/.test(portalPaciente.htmlTclePendentes());
+    out.tcleDoPaciente = (portalPaciente.tcleDoPaciente('rayane teste portal') || {}).status === 'aguardando';
+    /* salvar de novo sem finalizar: não pergunta outra vez */
+    perguntas = 0; termo.salvar(); await W(300);
+    out.naoRepete = perguntas === 0 && chamadas.length === 1;
+    /* finalizar: reenvia a versão final */
+    try { modal.close(); } catch (e) {}
+
+    termo.salvar({ finalizar: true, _dupOk: true });
+    out.reenviaFinal = await ate(() => chamadas.length === 2, 10000) && perguntas === 1
+    /* fechar o aviso abre a impressão do termo final; fechar a impressão limpa o formulário */
+    await ate(() => !!document.querySelector('[data-tcle-op="fechar"]'));
+    document.querySelector('[data-tcle-op="fechar"]').click(); await W(300);
+    out.imprimeDepois = document.getElementById('print-preview-overlay').classList.contains('show') && /Rayane/.test(document.getElementById('ppp').textContent);
+    printPreview.fechar(); await W(50);
+    out.formLimpo = !(f.querySelector('[name="_id"]') || {}).value && !f.querySelector('[name="nome"]').value;
+    /* volta assinado: finalizado recebe adendo, status vira ✅ */
+    const t = store.getById('termo', id);
+    out.finalizado = !!t._finalizado;
+    const sync = portalPaciente.sincronizar;
+    window.fetch = async (url, o) => new Response('[]', { status: 200 });
+    /* aplica pelo caminho de dados: simula o retorno da sincronização */
+    const docs = [{ id: 'doc1', tipo: 'tcle', ref: id, status: 'assinado', metodo: 'selfie', assinado_em: new Date().toISOString(), assinado_path: 'org-tcle/doc1.pdf', evidencias: { codigo: 'ABC123' } }];
+    const rpcO = nuvemReq.rpc; nuvemReq.rpc = async () => true;
+    const reqO = nuvemReq.req; nuvemReq.req = async p => /portal_documentos/.test(p) ? docs : (/portal_/.test(p) ? [] : reqO(p));
+    try { await sync({ silencioso: true }); } catch (e) {}
+    nuvemReq.req = reqO; nuvemReq.rpc = rpcO;
+    const t2 = store.getById('termo', id);
+    out.adendo = (t2._adendos || []).some(a => a.motivo === 'assinatura_portal' && /assinado pelo paciente/.test(a.texto || a.conteudo || JSON.stringify(a)));
+    out.statusAssinado = portalPaciente.statusTcle(t2) === 'assinado';
+    out.semPendente = portalPaciente.htmlTclePendentes() === '';
+    out.naoOfereceAssinado = portalPaciente.deveOferecerTcle(t2, true) === false;
+    window.fetch = fO; window.open = oO; cloudRel.disponivel = dispO; ambiente.id = orgO;
+    cloud._garantirToken = gO; cloud.session = sO; cloud.config = cO;
+    try { modal.close(); } catch (e) {}
+    store.setList('termo', []); store.setList('pacientes', []);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
 await test('Agenda online: slot por tipo em cada faixa, selecionar vários e bloquear período', async () => {
   const page = await novaPagina();
   const r = await page.evaluate(async () => {
@@ -28187,7 +28326,7 @@ await test('Agenda unificada: horários do portal na mesma tela, 💬 mensagens,
       regras: [{ dias: [d.getDay()], inicio: '08:00', fim: '11:00', local: 'Consultório' }], bloqueios: [data + ' 09:30'] });
     store.save('agenda', { data, hora: '08:00', paciente: 'Unif Sistema Teste', status: 'agendado', tipo: 'Consulta', duracao: 30 });
     store.save('agenda', { _id: 'portal_u1', data, hora: '08:30', paciente: 'Unif Portal Teste', status: 'confirmado', tipo: 'Consulta', _origemPortal: true, _portal: { status: 'confirmado', celular: '73999990000' } });
-    out.botaoConfig = /Configurar agenda online/.test(document.getElementById('module-agenda').textContent);
+    out.botaoConfig = /⋯ Mais/.test(document.querySelector('#module-agenda .action-bar').textContent);
     ui.navegar('agenda'); await W(300);
     agTimeline.online(true); agTimeline.irPara(data, 'dia'); await W(50);
     const body = document.getElementById('ag-tl-body');

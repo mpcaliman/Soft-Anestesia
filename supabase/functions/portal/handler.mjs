@@ -317,7 +317,9 @@ export function createPortalHandler({ env, getUser, db, storage, pdf, agora = ()
     const cfg = await db.config(org) || {};
     const peds = (await db.pedidosDaPessoa(org, s.cpf_hash, s.nascimento))
       .filter(p => p.status === 'espera' || (ATIVOS.includes(p.status) && Date.parse(p.fim) > agora() - DIA));
-    const docs = (await db.documentosDaPessoa(org, s.cpf_hash, s.nascimento)).filter(d => d.status !== 'cancelado');
+    /* SÓ O TERMO: o paciente nunca vê pré, consulta, receita ou qualquer
+       outra parte do prontuário pelo portal — apenas o TCLE para assinar */
+    const docs = (await db.documentosDaPessoa(org, s.cpf_hash, s.nascimento)).filter(d => d.status !== 'cancelado' && d.tipo === 'tcle');
     const nome = (peds[0] && primeiroNome(peds[0].paciente && peds[0].paciente.nome)) || (docs[0] && docs[0].primeiro_nome) || '';
     return { primeiroNome: nome, agendamentos: peds.map(p => resumoPedido(p, cfg)), documentos: docs.map(resumoDoc), prazoAlteracaoH: Number(cfg.prazo_alteracao_h) || 0 };
   }
@@ -460,7 +462,7 @@ export function createPortalHandler({ env, getUser, db, storage, pdf, agora = ()
       const kCpf = ch ? 'ec:' + ch : null;
       if (await bloqueado(c.org, [kIp].concat(kCpf ? [kCpf] : []))) return json({ erro: 'Muitas tentativas. Aguarde 30 minutos e tente de novo.' }, 429);
       if (!ch || !dataValida(nasc)) { await db.registrarTentativa(c.org, kIp, true); return json({ erro: 'CPF ou data de nascimento inválidos.' }, 400); }
-      const peds = await db.pedidosDaPessoa(c.org, ch, nasc), docs = await db.documentosDaPessoa(c.org, ch, nasc);
+      const peds = await db.pedidosDaPessoa(c.org, ch, nasc), docs = (await db.documentosDaPessoa(c.org, ch, nasc)).filter(d => d && d.tipo === 'tcle' && d.status !== 'cancelado');
       if (!peds.length && !docs.length) {
         await db.registrarTentativa(c.org, kIp, true); await db.registrarTentativa(c.org, kCpf, true);
         return json({ erro: 'Não encontramos agendamento ou documento com esses dados.' }, 404);
@@ -480,7 +482,7 @@ export function createPortalHandler({ env, getUser, db, storage, pdf, agora = ()
       const s = await sessaoValida(c.org, c.sessao);
       if (!s) return json({ erro: 'Sessão encerrada. Entre de novo com CPF e data de nascimento.' }, 401);
       const d = await db.documento(texto(c.id, 36));
-      if (!doPaciente(d, c.org, s) || d.status === 'cancelado') return json({ erro: 'Documento não encontrado.' }, 404);
+      if (!doPaciente(d, c.org, s) || d.status === 'cancelado' || d.tipo !== 'tcle') return json({ erro: 'Documento não encontrado.' }, 404);
       const assinado = (d.status === 'assinado' || d.status === 'assinado_govbr') && d.assinado_path;
       const bytes = await storage.get(assinado ? d.assinado_path : d.pdf_path);
       return json({ id: d.id, titulo: d.titulo, tipo: d.tipo, status: d.status, assinado: !!assinado, hash: d.pdf_hash, pdf: b64(bytes) });
@@ -588,7 +590,9 @@ export function createPortalHandler({ env, getUser, db, storage, pdf, agora = ()
       const v = { cpf: digitos(c.cpf), nascimento: texto(c.nascimento, 10) };
       if (!cpfValido(v.cpf)) return json({ erro: 'CPF do paciente inválido — confira o cadastro.' }, 400);
       if (!dataValida(v.nascimento)) return json({ erro: 'Data de nascimento do paciente inválida — confira o cadastro.' }, 400);
-      const tipo = c.tipo === 'tcle' ? 'tcle' : 'documento';
+      /* o portal recebe só o termo de consentimento — nada mais do prontuário */
+      if (c.tipo !== 'tcle') return json({ erro: 'O portal do paciente recebe só o termo de consentimento (TCLE).' }, 400);
+      const tipo = 'tcle';
       const bytes = deB64(c.pdf);
       if (!bytes || tipoDoArquivo(bytes) !== 'application/pdf' || bytes.length > 8 * 1024 * 1024) return json({ erro: 'PDF inválido.' }, 400);
       const ref = texto(c.ref, 120) || null;

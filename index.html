@@ -5139,7 +5139,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-11d</b><br>
+    v7.1 · build <b id="build-tag">2026-12-11f</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -8236,6 +8236,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     <button class="btn" onclick="printPreview.abrir()"><span class="icon">🖨️</span> Visualizar / Imprimir</button>
     <button class="btn" onclick="printPreview.preTermoDaTela()" title="Imprime a avaliação pré-anestésica e o termo num arquivo único"><span class="icon">📑</span> Pré + Termo juntos</button>
     <button class="btn" onclick="portalPaciente.enviarTermoParaAssinatura()" title="Envia o PDF final deste termo para o paciente ler e assinar no portal (CPF + data de nascimento)"><span class="icon">📲</span> Enviar para assinatura no portal</button>
+    <span id="termo-portal-status" style="display:none"></span>
     <button class="btn" onclick="termo.exportar()"><span class="icon">⬇️</span> Exportar</button>
     <button class="btn btn-ghost" onclick="actions.importarJSONPara('termo')"><span class="icon">⬆️</span> Importar</button>
     <div class="action-divider"></div>
@@ -9838,15 +9839,11 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
 <div class="module" id="module-agenda" data-module="agenda">
   <div id="portal-alertas-agenda" class="container"></div>
   <div class="action-bar">
-    <button class="btn btn-sm" id="btn-expandir-agenda" onclick="ui.alternarTodos('agenda')" title="Expandir ou recolher todos os campos">⊕ Expandir tudo</button>
     <button class="btn btn-primary" onclick="agenda.editar(null)"><span class="icon">+</span> Novo compromisso</button>
+    <button class="btn" id="ag-sync-btn" onclick="agenda.sincronizarNuvem()" title="Puxa os compromissos da nuvem (outros aparelhos e o portal) e junta com os deste aparelho">☁️ Sincronizar</button>
     <button class="btn" onclick="portalPaciente.abrirGrade()" title="O que está liberado no portal, o que já foi marcado, o que aguarda aprovação e o que está bloqueado — e bloquear/liberar com um toque"><span class="icon">📅</span> Agenda online</button>
     <button class="btn" id="ag-espera-btn" onclick="portalPaciente.abrirEspera()" title="Quem pediu vaga pelo portal e não achou horário — marcar, mandar WhatsApp ou dar baixa">📋 Lista de espera</button>
-    <button class="btn" onclick="portalPaciente.editarHorarios()" title="Dias, horários e regras que o paciente vê no portal para agendar sozinho"><span class="icon">⚙️</span> Configurar agenda online</button>
-    <button class="btn" onclick="agendaView.imprimirOpcoes()" title="Relatórios da agenda para imprimir: lista, por dia, para confirmar, de presença"><span class="icon">🖨️</span> Relatórios / Imprimir</button>
-    <button class="btn" onclick="agenda.exportar()"><span class="icon">⬇️</span> Exportar JSON</button>
-    <button class="btn" onclick="agenda.exportarICS()"><span class="icon">📅</span> Exportar p/ Google Agenda (.ics)</button>
-    <button class="btn btn-ghost" onclick="actions.importarJSONPara('agenda')"><span class="icon">⬆️</span> Importar</button>
+    <button class="btn" onclick="agenda.maisAcoes()" title="Configurar agenda online, relatórios, exportar, importar e expandir/recolher">⋯ Mais</button>
   </div>
 
   <div class="container">
@@ -10901,7 +10898,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </label>
     <span id="ppt-filename" style="font-size:.72rem;color:#cbd5e0;background:rgba(255,255,255,.08);padding:4px 10px;border-radius:4px;white-space:nowrap"></span>
     <button class="btn btn-success" onclick="printPreview.imprimir()" title="Abre a janela de impressão do aparelho — escolha a impressora (AirPrint) para papel ou 'Salvar em PDF'"><span class="icon">🖨️</span> Imprimir / PDF</button>
-    <button class="btn" id="ppt-portal-btn" onclick="portalPaciente.enviarDaPrevia()" title="TCLE: envia para o paciente assinar no portal. Outros documentos: ficam disponíveis para o paciente baixar no portal (ele entra com CPF + data de nascimento)"><span class="icon">📲</span> Portal do paciente</button>
+    <button class="btn" id="ppt-portal-btn" onclick="portalPaciente.enviarDaPrevia()" title="Envia este termo de consentimento para o paciente ler e assinar no portal (CPF + data de nascimento). O portal recebe só o termo — nunca a pré ou outra parte do prontuário"><span class="icon">📲</span> Enviar termo ao portal</button>
     <button class="btn" id="ppt-share-btn" onclick="printPreview.compartilharPDF()" title="Gera o PDF aqui mesmo e abre o Compartilhar do aparelho (AirDrop, WhatsApp, Arquivos, Imprimir) — o caminho que funciona no app do iPhone"><span class="icon">📄</span> PDF / Compartilhar</button>
     <button class="btn" onclick="spdata.abrir()" title="Levar este documento ao SP Data do hospital: a evolução em texto para colar e o PDF para a área de anexos"><span class="icon">🏥</span> SP Data</button>
     <button class="btn" id="ppt-cloud-btn" onclick="printPreview.salvarPDFnaNuvem()" title="Gera o PDF e envia para o backup na nuvem (Supabase/Drive)"><span class="icon">☁️</span> Salvar PDF na nuvem</button>
@@ -21326,6 +21323,7 @@ const termo = {
     ui.atualizarDocStatus('termo', null);
     ui.fecharBanner('banner-termo');
     markClean();
+    try { portalPaciente.pintarStatusTermo(); } catch (e) {}
   },
   novo() {
     if (state.dirty && !confirm('Descartar alterações?')) return;
@@ -21526,13 +21524,23 @@ const termo = {
        abrir a do termo sozinho aqui gastaria folha à toa. */
     const voltaAoFechamento = finalizar && (() => { try { return fechamento.esperando('termo'); } catch (e) { return false; } })();
     if (finalizar) { try { pdfBackup.autoAoFinalizar('termo'); } catch (e) {} }
-    if (finalizar && !voltaAoFechamento && !opts._dentroDaPre) { try { printPreview.abrir(); } catch (e) {} }
+    /* TCLE → PORTAL: ao salvar (não na gravação automática), oferece enviar
+       para o paciente assinar; finalizando, a impressão abre depois */
+    let ofertaPortal = false;
+    try { ofertaPortal = !opts.auto && !opts._dentroDaPre && !opts._semPortal && portalPaciente.deveOferecerTcle(store.getById('termo', saved._id) || saved, finalizar); } catch (e) {}
+    const abrirImpressao = finalizar && !voltaAoFechamento && !opts._dentroDaPre;
+    if (abrirImpressao && !ofertaPortal) { try { printPreview.abrir(); } catch (e) {} }
     if (finalizar) { try { rascunhos.removerAtivo('termo'); } catch (e) {} }
     if (voltaAoFechamento) { try { fechamento.aoFinalizarFilho('termo', store.getById('termo', saved._id) || saved); } catch (e) {} }
     /* Gravação automática não anuncia: um aviso a cada pausa de digitação
        vira ruído e a pessoa para de ler todos os avisos, inclusive os que
        importam. O selo da ficha já mostra o estado. */
     store.notificarNuvem(saved, finalizar ? 'Termo finalizado' : 'Termo', { silencioso: !!opts.auto });
+    try { portalPaciente.pintarStatusTermo(); } catch (e) {}
+    if (ofertaPortal) {
+      const rec = store.getById('termo', saved._id) || saved;
+      setTimeout(() => { try { portalPaciente.oferecerTcle(rec, finalizar, abrirImpressao ? () => { try { printPreview.abrir(); } catch (e) {} } : null); } catch (e) {} }, 60);
+    }
   },
   finalizar() { termo.salvar({ finalizar: true }); },
   salvarComoNovo() {
@@ -21565,6 +21573,7 @@ const termo = {
     ui.fecharBanner('banner-termo');
     markClean();
     toast('Termo carregado'); ui.expandirTodos('termo');
+    try { portalPaciente.pintarStatusTermo(); } catch (e) {}
   },
   duplicar() {
     const f = document.getElementById(termo.formId);
@@ -57018,6 +57027,43 @@ const agenda = {
 
   /* Inicia atendimento: navega para o módulo certo conforme o tipo do agendamento,
      cria novo registro e pré-preenche com dados da agenda. */
+  /* ⋯ MAIS: o que se usa menos na Agenda fica numa janela, e a barra de cima
+     só com o do dia a dia (novo, sincronizar, agenda online, lista de espera) */
+  maisAcoes() {
+    const rot = (ic, t, sub) => '<span class="icon">' + ic + '</span><span><b>' + t + '</b>' + (sub ? '<br><small style="color:var(--text-mute);font-weight:400">' + sub + '</small>' : '') + '</span>';
+    const est = 'justify-content:flex-start;text-align:left;gap:8px';
+    modal.open('⋯ Mais — Agenda', '<div style="display:grid;gap:8px">' +
+      '<button type="button" class="btn" style="' + est + '" onclick="modal.close(); portalPaciente.editarHorarios()">' + rot('⚙️', 'Configurar agenda online', 'Dias, horários, slots por tipo e regras do portal') + '</button>' +
+      '<button type="button" class="btn" style="' + est + '" onclick="modal.close(); agendaView.imprimirOpcoes()">' + rot('🖨️', 'Relatórios / Imprimir', 'Lista, por dia, para confirmar, de presença') + '</button>' +
+      '<button type="button" class="btn" style="' + est + '" onclick="modal.close(); agenda.exportarICS()">' + rot('📅', 'Exportar p/ Google Agenda (.ics)', '') + '</button>' +
+      '<button type="button" class="btn" style="' + est + '" onclick="modal.close(); agenda.exportar()">' + rot('⬇️', 'Exportar JSON', '') + '</button>' +
+      '<button type="button" class="btn" style="' + est + '" onclick="modal.close(); actions.importarJSONPara(\'agenda\')">' + rot('⬆️', 'Importar', '') + '</button>' +
+      '<button type="button" class="btn" style="' + est + '" onclick="modal.close(); ui.alternarTodos(\'agenda\')">' + rot('⊕', 'Expandir / recolher tudo', '') + '</button>' +
+      '</div>', '<button type="button" class="btn" onclick="modal.close()">Fechar</button>');
+  },
+  /* 📝 TCLE DIRETO DA AGENDA: abre o termo do paciente — o que estiver em
+     andamento (não finalizado) ou um novo, já com nome e procedimento. */
+  tcle(id) {
+    const ag = store.getById('agenda', id);
+    if (!ag || !String(ag.paciente || '').trim()) { toast('Este compromisso não tem paciente', 'warn'); return; }
+    const nomes = agenda._nomesDoPaciente(ag);
+    const N = agenda._normNomeAg;
+    const aberto = (store.list('termo') || []).filter(t => t && !t._finalizado && nomes.has(N(t.nome)))
+      .sort((x, y) => String(y._updatedAt || y._createdAt || '').localeCompare(String(x._updatedAt || x._createdAt || '')))[0];
+    ui.irEEntao('termo', '#form-termo', () => {
+      try {
+        if (aberto) { termo.carregar(store.getById('termo', aberto._id) || aberto); toast('📝 Abri o TCLE em andamento de ' + (aberto.nome || ag.paciente)); return; }
+        termo._zerar();
+        const f = document.getElementById('form-termo');
+        const se = (n, v) => { const el = f && f.querySelector('[name="' + n + '"]'); if (el && !el.value && v) { try { linker._setCampo(el, v); } catch (x) { el.value = v; } } };
+        se('nome', ag.paciente);
+        try { linker.autoPreencherDadosPaciente(ag.paciente, 'termo'); } catch (x) {}
+        se('procedimento', ag.procedimento); se('convenio', ag.convenio);
+        try { termo._reaplicarPadraoSeAtivo(); } catch (x) {}
+        toast('📝 Novo TCLE de ' + ag.paciente);
+      } catch (e) { console.error(e); toast('Não consegui abrir o TCLE', 'error'); }
+    });
+  },
   atender(id) {
     const ag = store.getById('agenda', id);
     if (!ag) { toast('Agendamento não encontrado', 'warn'); return; }

@@ -246,6 +246,7 @@ window.pacienteConectado = (() => {
     const P = pp();
     try { if (P) out.push(P.htmlAlertas()); } catch (e) {}
     try { if (P) out.push(P.htmlEspera()); } catch (e) {}
+    try { if (P && P.htmlTclePendentes) out.push(P.htmlTclePendentes()); } catch (e) {}
     /* cadastros que chegaram pelo link ou com atualização sugerida */
     const cad = (store.list('pacientes') || []).filter(p => p && (p._conferir || p._atualizacaoSugerida));
     if (cad.length) out.push('<h3 class="at-tit">🆕 Cadastros para conferir (' + cad.length + ')</h3>' + cad.map(p => '<div class="cx-item"><span><b>' + esc(p.nome || '') + '</b> · ' +
@@ -317,6 +318,9 @@ window.pacienteConectado = (() => {
       '<h3 class="at-tit">🖥️ O que o paciente lê no portal</h3><p style="font-size:.8rem;color:var(--text-mute);margin:0 0 8px">Em branco = o texto padrão (aparece em cinza dentro do campo).</p>' +
       ROT_TEXTOS.map(([k, r]) => '<div class="field"><label>' + esc(r) + '</label><textarea data-cx-t="' + k + '" rows="' + (k === 'pesquisa' ? 4 : 2) + '" placeholder="' + esc(pad[k]) + '">' + esc(t[k] || '') + '</textarea></div>').join('') +
       '<div class="field"><label>Aviso de LGPD que o paciente aceita</label><textarea id="cx-lgpd" rows="5">' + esc(cfgP.lgpd_texto || '') + '</textarea></div>' +
+      '<h3 class="at-tit">📲 Mensagem do TCLE (termo enviado ao portal → WhatsApp)</h3>' +
+      '<p style="font-size:.8rem;color:var(--text-mute);margin:0 0 6px">Campos automáticos: {nome} {clinica} {link}. Em branco = o texto padrão.</p>' +
+      '<div class="field"><textarea data-cx-t="msg_tcle" rows="5" placeholder="' + esc(pad.msg_tcle) + '">' + esc(t.msg_tcle || '') + '</textarea></div>' +
       '<h3 class="at-tit">📋 Mensagem de vaga (lista de espera → WhatsApp)</h3>' +
       '<p style="font-size:.8rem;color:var(--text-mute);margin:0 0 6px">Campos automáticos: {nome} {clinica} {tipo} {horarios} {link} — {horarios} vira a lista dos 3 próximos horários livres (some se não houver nenhum). Em branco = o texto padrão.</p>' +
       '<div class="field"><textarea data-cx-t="msg_vaga" rows="6" placeholder="' + esc(pad.msg_vaga) + '">' + esc(t.msg_vaga || '') + '</textarea></div>' +
@@ -381,7 +385,7 @@ window.pacienteConectado = (() => {
       host.innerHTML = abaAtual === 'contatos' ? htmlContatos() : abaAtual === 'textos' ? htmlTextos()
         : '<section class="card no-collapse"><div class="card-body"><div id="cx-alertas-host">' + novidades() + '</div></div></section>';
       ligar(host);
-      try { const P = pp(); if (P && abaAtual === 'novidades') { P.ligarAlertas(host); P.ligarEspera(host); } } catch (e) {}
+      try { const P = pp(); if (P && abaAtual === 'novidades') { P.ligarAlertas(host); P.ligarEspera(host); if (P.ligarTclePendentes) P.ligarTclePendentes(host); } } catch (e) {}
     }
     try { if (pp() && !render._esperaLida) { render._esperaLida = true; pp().carregarEspera().then(l => { if (l && l.length) render(); }); } } catch (e) {}
     try { if (pp() && !pp().cfg() && !render._cfgPedida) { render._cfgPedida = true; pp().carregarConfig().then(c => { if (c) render(); }); } } catch (e) {}

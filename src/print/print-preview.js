@@ -306,6 +306,15 @@ const printPreview = {
     const pos = html.lastIndexOf(marca);
     return pos >= 0 ? html.slice(0, pos) + bloco + html.slice(pos) : html + bloco;
   },
+  /* mostra a pré-visualização; o 📲 Portal do paciente só aparece quando a
+     folha é SÓ o termo de consentimento (o portal não recebe outra coisa) */
+  _mostrar() {
+    try {
+      const b = document.getElementById('ppt-portal-btn');
+      if (b) b.style.display = (printPreview._verCtx && printPreview._verCtx.mod === 'termo') ? '' : 'none';
+    } catch (e) {}
+    document.getElementById('print-preview-overlay').classList.add('show');
+  },
   abrir() {
     try {
       printPreview._nomeArquivoOverride = null;
@@ -369,7 +378,7 @@ const printPreview = {
       /* Mostra nome de arquivo sugerido */
       const filenameEl = document.getElementById('ppt-filename');
       if (filenameEl) filenameEl.textContent = '📁 ' + printPreview._gerarNomeArquivo();
-      document.getElementById('print-preview-overlay').classList.add('show');
+      printPreview._mostrar();
       /* Atualiza carimbo inicial */
       printPreview.refreshSignature();
     } catch (e) {
@@ -468,7 +477,7 @@ const printPreview = {
           /* depois de finalizar as telas voltam vazias; quem abriu da barra, com o
              registro na tela de propósito, continua com ele */
           if (opts.zerar !== false) printPreview._zerarAoFechar = htmlFilho ? [paiMod, filhoMod] : [paiMod];
-          document.getElementById('print-preview-overlay').classList.add('show');
+          printPreview._mostrar();
           try { printPreview.refreshSignature(); } catch (e) {}
           if (!htmlFilho && filhoMod) toast(filhoMod === 'termo' ? 'Ainda não há termo finalizado ligado a esta pré: saiu só a pré.' : 'Ainda não há SRPA finalizada ligada a esta ficha: saiu só a ficha.', 'warn');
           if (typeof opts.aoAbrir === 'function') opts.aoAbrir();
@@ -564,7 +573,7 @@ const printPreview = {
       if (info) info.textContent = temPre && temTermo ? 'Pré-anestésica + Termo (arquivo único)' : (temPre ? 'Pré-anestésica' : 'Termo de consentimento');
       const filenameEl = document.getElementById('ppt-filename');
       if (filenameEl) filenameEl.textContent = '📁 ' + printPreview._gerarNomeArquivo();
-      document.getElementById('print-preview-overlay').classList.add('show');
+      printPreview._mostrar();
       printPreview.refreshSignature();
       if (!temTermo) toast('Não achei termo deste paciente — imprimindo só a pré', 'warn');
       else if (!temPre) toast('Não achei pré-anestésica deste paciente — imprimindo só o termo', 'warn');
@@ -649,7 +658,7 @@ const printPreview = {
       if (info) info.textContent = 'Ficha de anestesia + SRPA (arquivo único)';
       const filenameEl = document.getElementById('ppt-filename');
       if (filenameEl) filenameEl.textContent = '📁 ' + printPreview._gerarNomeArquivo();
-      document.getElementById('print-preview-overlay').classList.add('show');
+      printPreview._mostrar();
       printPreview.refreshSignature();
     } catch (e) {
       console.error('Erro no preview conjunto:', e);
