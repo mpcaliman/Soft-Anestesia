@@ -163,6 +163,7 @@ const agendaView = {
             <div class="ag-dia-item-sub">${utils.escapeHTML([agendaView.tipoTexto(x), x.procedimento, x.cirurgiao, x.local].filter(Boolean).join(' · '))}</div>
             <div class="ag-dia-item-acoes">
               <button class="btn btn-xs btn-success" onclick="agenda.atender(${utils.jsArg(x._id)})">▶ Atender</button>
+              ${x.paciente ? `<button class="btn btn-xs" onclick="agenda.tcle(${utils.jsArg(x._id)})" title="Abrir o termo de consentimento (TCLE) deste paciente">📝 TCLE</button>` : ''}
               <button class="btn btn-xs" onclick="agenda.editar(${utils.jsArg(x._id)})">Editar</button>
               <button class="btn btn-xs btn-danger" onclick="agenda.excluir(${utils.jsArg(x._id)}); agenda.cal.render();">Excluir</button>
             </div>
@@ -322,6 +323,7 @@ const agendaView = {
           <button class="btn btn-xs" onclick="msgProntas.escolher(${utils.jsArg(x._id)})" title="Mensagem pelo WhatsApp: confirmação, lembrete, remarcar, desmarcação">💬</button>
           ${x.status === 'faltou' ? `<button class="btn btn-xs" onclick="agenda.faltou(${utils.jsArg(x._id)}, true)" title="Desfazer a falta">↩ Falta</button>` : (x.status !== 'cancelado' && x.status !== 'realizado' ? `<button class="btn btn-xs btn-warning" onclick="agenda.faltou(${utils.jsArg(x._id)})" title="O paciente não veio">🚫 Faltou</button>` : '')}
           <button class="btn btn-xs btn-success" onclick="agenda.atender(${utils.jsArg(x._id)})" title="Iniciar atendimento (Consulta/Pré/Anestesia conforme o tipo)">▶ Atender</button>
+          ${x.paciente ? `<button class="btn btn-xs" onclick="agenda.tcle(${utils.jsArg(x._id)})" title="Abrir o termo de consentimento (TCLE) deste paciente">📝 TCLE</button>` : ''}
           <button class="btn btn-xs" onclick="agenda.editar(${utils.jsArg(x._id)})">Editar</button>
           <button class="btn btn-xs btn-danger" onclick="agenda.excluir(${utils.jsArg(x._id)})">Excluir</button>
         </td>

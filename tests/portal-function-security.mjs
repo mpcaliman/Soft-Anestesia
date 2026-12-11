@@ -329,5 +329,23 @@ assert.equal(tipoDoArquivo(PDF), 'application/pdf'); assert.equal(tipoDoArquivo(
   assert.equal(gerarHorarios(lixo, [], AGORA, 'pre').find(d => d.data === '2026-12-10').horarios.length, 4, 'período inválido é ignorado');
   ok('bloqueio de um período do dia (vários horários de uma vez)');
 }
+{ /* SÓ O TERMO: a equipe não publica pré/consulta/receita no portal, e um
+     documento antigo de outro tipo não aparece nem abre para o paciente */
+  const { h, t } = montar();
+  const r = await call(h, 'staff_documento', { tipo: 'documento', titulo: 'Avaliação pré-anestésica', nome: 'Maria', cpf: CPF, nascimento: '1980-05-01', pdf: PDF.toString('base64') }, { jwt: 'jwt-ok' });
+  assert.equal(r.status, 400); assert.match(r.d.erro, /só o termo/); assert.equal(t.docs.length, 0, 'nada gravado');
+  const env = await call(h, 'staff_documento', { tipo: 'tcle', ref: 'termo-9', nome: 'Maria', cpf: CPF, nascimento: '1980-05-01', pdf: PDF.toString('base64') }, { jwt: 'jwt-ok' });
+  assert.equal(env.status, 200);
+  /* um documento de outro tipo, de antes desta versão, continua guardado mas invisível */
+  t.docs.push(Object.assign({}, t.docs[0], { id: 'antigo-pre', tipo: 'documento', titulo: 'Avaliação pré-anestésica', status: 'disponivel' }));
+  const e = await call(h, 'entrar', { cpf: CPF, nascimento: '1980-05-01' });
+  assert.equal(e.status, 200);
+  assert.deepEqual(e.d.documentos.map(d => d.tipo), ['tcle'], 'o paciente vê só o termo');
+  assert.equal((await call(h, 'documento', { sessao: e.d.sessao, id: 'antigo-pre' })).status, 404, 'a pré não abre pelo portal');
+  const { h: h2, t: t2 } = montar();
+  t2.docs.push({ id: 'so-pre', organization_id: ORG, tipo: 'documento', titulo: 'Pré', status: 'disponivel', cpf_hash: t.docs[0].cpf_hash, nascimento: '1980-05-01' });
+  assert.equal((await call(h2, 'entrar', { cpf: CPF, nascimento: '1980-05-01' })).status, 404, 'documento que não é o termo não abre acesso');
+  ok('portal só com o termo: recusa publicar outro documento, esconde e não abre o que não é TCLE');
+}
 assert.ok(validarPaciente(paciente(), AGORA).celular === '73999990000');
 console.log('\n' + n + ' verificações da função do portal passaram.');

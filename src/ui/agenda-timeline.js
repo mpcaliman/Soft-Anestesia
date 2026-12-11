@@ -215,8 +215,11 @@
       + det('Data', (function(){ try { return utils.formatarData(a.data); } catch(e){ return a.data; } })())
       + det('Tipo', tipoCurto(a)) + det('Procedimento', a.procedimento) + det('Profissional', a.cirurgiao)
       + det('Local', a.local) + det('Convênio', a.convenio) + (wa ? '<div>'+wa+'</div>' : '')
+      + (function(){ try { var tc = a.paciente && portalPaciente.tcleDoPaciente(a.paciente); if (!tc) return '';
+          return '<div><small>TCLE</small> ' + (tc.status === 'assinado' ? '✅ assinado no portal' : tc.status === 'aguardando' ? '📲 aguardando assinatura no portal' : (tc.termo._finalizado ? 'feito (finalizado)' : 'em andamento')) + '</div>'; } catch(e){ return ''; } })()
       + '<div class="agv-pop-acoes">'
       + '<button type="button" class="btn btn-xs btn-success" onclick="agenda.atender('+utils.jsArg(a._id||'')+')">▶ Atender</button>'
+      + (a.paciente ? '<button type="button" class="btn btn-xs" onclick="agenda.tcle('+utils.jsArg(a._id||'')+')" title="Abrir o termo de consentimento (TCLE) deste paciente">📝 TCLE</button>' : '')
       + '<button type="button" class="btn btn-xs" onclick="agenda.editar('+utils.jsArg(a._id||'')+')">✏️ Editar</button>'
       + (podeConf ? '<button type="button" class="btn btn-xs btn-primary" onclick="agenda.confirmar('+utils.jsArg(a._id||'')+')">✓ Confirmar</button>' : '')
       + '<button type="button" class="btn btn-xs" onclick="msgProntas.escolher('+utils.jsArg(a._id||'')+')" title="Confirmação, lembrete, remarcar, desmarcação ou mensagem pronta pelo WhatsApp">💬 Mensagem</button>'
