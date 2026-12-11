@@ -305,5 +305,29 @@ assert.equal(tipoDoArquivo(PDF), 'application/pdf'); assert.equal(tipoDoArquivo(
   assert.ok(!d10.includes('08:30') && d10.includes('08:00') && d10.includes('09:00'));
   ok('bloqueio de um horário só (Agenda online) tira só ele do portal');
 }
+{ /* SLOT POR TIPO NA FAIXA: tempos diferentes no mesmo turno; a consulta ocupa o slot */
+  const cfg = Object.assign(cfgBase(), { tipos: [{ k: 'pre', rot: 'Pré', duracao: 30 }, { k: 'dor', rot: 'Dor', duracao: 60 }],
+    regras: [{ dias: [4], inicio: '08:00', fim: '09:00', local: 'A', slots: { pre: 20 } }, { dias: [4], inicio: '09:00', fim: '10:00', local: 'A' }] });
+  const pre = gerarHorarios(cfg, [], AGORA, 'pre').find(d => d.data === '2026-12-10').horarios;
+  assert.deepEqual(pre.map(h => h.hora), ['08:00', '08:20', '08:40', '09:00', '09:30'], 'pré: 20 min até as 9h, depois o padrão de 30');
+  assert.deepEqual(pre.map(h => h.dur), [20, 20, 20, 30, 30]);
+  const dor = gerarHorarios(cfg, [], AGORA, 'dor').find(d => d.data === '2026-12-10').horarios;
+  assert.deepEqual(dor.map(h => h.hora), ['08:00', '09:00'], 'dor: o padrão do tipo (60) nas duas faixas');
+  const { h, t } = montar({ cfg });
+  assert.equal((await call(h, 'agendar', paciente({ data: '2026-12-10', hora: '08:20' }))).status, 200);
+  const p0 = t.pedidos[0];
+  assert.equal((Date.parse(p0.fim) - Date.parse(p0.inicio)) / 60000, 20, 'o pedido ocupa os 20 min do slot');
+  const extra = Object.assign(cfgBase(), { regras: [{ datas: ['2026-12-12'], inicio: '08:00', fim: '09:00', slot: 15 }] });
+  assert.deepEqual(gerarHorarios(extra, [], AGORA, 'pre').find(d => d.data === '2026-12-12').horarios.map(x => x.hora), ['08:00', '08:15', '08:30', '08:45'], 'liberação extra com slot próprio');
+  ok('slot por tipo em cada faixa (tempos diferentes no mesmo turno) e a consulta ocupa o slot');
+}
+{ /* BLOQUEIO EM GRUPO: período do dia tira todo slot que ele toca */
+  const cfg = Object.assign(cfgBase(), { bloqueios: ['2026-12-10 08:15-09:00'] });
+  const d10 = gerarHorarios(cfg, [], AGORA, 'pre').find(d => d.data === '2026-12-10').horarios.map(x => x.hora);
+  assert.deepEqual(d10, ['09:00', '09:30'], 'período 08:15–09:00 tira 08:00 (toca) e 08:30');
+  const lixo = Object.assign(cfgBase(), { bloqueios: ['2026-12-10 10:00-08:00', 'x 08:00-09:00'] });
+  assert.equal(gerarHorarios(lixo, [], AGORA, 'pre').find(d => d.data === '2026-12-10').horarios.length, 4, 'período inválido é ignorado');
+  ok('bloqueio de um período do dia (vários horários de uma vez)');
+}
 assert.ok(validarPaciente(paciente(), AGORA).celular === '73999990000');
 console.log('\n' + n + ' verificações da função do portal passaram.');

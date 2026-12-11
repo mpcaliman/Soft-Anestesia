@@ -317,6 +317,9 @@ window.pacienteConectado = (() => {
       '<h3 class="at-tit">🖥️ O que o paciente lê no portal</h3><p style="font-size:.8rem;color:var(--text-mute);margin:0 0 8px">Em branco = o texto padrão (aparece em cinza dentro do campo).</p>' +
       ROT_TEXTOS.map(([k, r]) => '<div class="field"><label>' + esc(r) + '</label><textarea data-cx-t="' + k + '" rows="' + (k === 'pesquisa' ? 4 : 2) + '" placeholder="' + esc(pad[k]) + '">' + esc(t[k] || '') + '</textarea></div>').join('') +
       '<div class="field"><label>Aviso de LGPD que o paciente aceita</label><textarea id="cx-lgpd" rows="5">' + esc(cfgP.lgpd_texto || '') + '</textarea></div>' +
+      '<h3 class="at-tit">📋 Mensagem de vaga (lista de espera → WhatsApp)</h3>' +
+      '<p style="font-size:.8rem;color:var(--text-mute);margin:0 0 6px">Campos automáticos: {nome} {clinica} {tipo} {horarios} {link} — {horarios} vira a lista dos 3 próximos horários livres (some se não houver nenhum). Em branco = o texto padrão.</p>' +
+      '<div class="field"><textarea data-cx-t="msg_vaga" rows="6" placeholder="' + esc(pad.msg_vaga) + '">' + esc(t.msg_vaga || '') + '</textarea></div>' +
       '<button type="button" class="btn btn-primary" data-cx-salvar-textos>💾 Salvar textos do portal</button>' +
       '<h3 class="at-tit">💬 Mensagens prontas do WhatsApp</h3>' +
       '<p style="font-size:.8rem;color:var(--text-mute);margin:0 0 6px">Campos automáticos: {nome} {data} {hora} {local} {link}</p>' +

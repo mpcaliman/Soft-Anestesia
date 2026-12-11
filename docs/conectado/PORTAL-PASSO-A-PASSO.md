@@ -58,17 +58,28 @@ O `--no-verify-jwt` é necessário porque o paciente não tem login. Mesmo assim
 2. Em **Edge Functions → portal → Code**, troque o `index.ts` pelo arquivo novo e clique em **Deploy** (Verify JWT desligado).
 3. Nada a fazer no sistema: com a nuvem conectada, ele envia sozinho os cadastros com CPF e data de nascimento (o primeiro envio leva alguns segundos; depois, só o que muda).
 
+## 2e. Nova versão da função (slots por tipo e bloqueio de período — 11/12)
+
+Sem migração. Em **Edge Functions → portal → Code**, troque o `index.ts` pelo arquivo novo e clique em **Deploy** (Verify JWT desligado). Até esse passo, o portal continua usando a duração de cada tipo e ignora os períodos bloqueados (os horários bloqueados um a um já valem).
+
 ## 3. Horários (Agenda)
 
 Abra **Agenda** e clique em **🗓️ Agendamento online**. Ali você define:
 
 - os tipos oferecidos: o paciente escolhe entre **Pré-anestésico (vou fazer uma cirurgia)** e **Consulta**;
-- os dias da semana, as faixas de horário, a duração e o local;
+- os dias da semana, as faixas de horário e o local;
+- o **slot padrão** de cada tipo (ex.: pré 30 min, dor 60 min) e, em cada faixa, um tempo próprio para o tipo (ex.: das 8h às 10h, pré em slots de 20 min). Faixas diferentes no mesmo turno podem ter tempos diferentes; a consulta ocupa o slot;
 - os bloqueios por data, a antecedência mínima, a janela de dias e o prazo para alterar;
 - se a confirmação é automática ou exige aprovação da equipe;
 - o texto da LGPD.
 
 Por fim, ligue o agendamento online.
+
+Na **🗓️ Agenda online** (grade dos próximos 14 dias):
+
+- toque num horário para bloqueá-lo ou liberá-lo;
+- **☑ Selecionar vários** marca vários horários (ou um dia inteiro, tocando nele) para bloquear ou liberar de uma vez;
+- tocando no dia: bloquear o dia inteiro, **bloquear um período** (ex.: das 8h às 10h) ou liberar horários extras fora da regra, com slot próprio.
 
 ## 4. Quem pode mudar os horários (Ajustes)
 

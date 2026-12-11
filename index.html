@@ -5139,7 +5139,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-10n</b><br>
+    v7.1 · build <b id="build-tag">2026-12-11d</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -10196,6 +10196,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
           <div class="table-actions" style="margin-top:14px">
             <button type="submit" class="btn btn-success"><span class="icon">💾</span> Salvar</button>
             <button type="button" class="btn" onclick="pacientes.cancelar()">Cancelar</button>
+            <button type="button" class="btn btn-danger" id="pac-excluir-btn" style="display:none;margin-left:auto" onclick="pacientes.excluirAtual()" title="Apaga só o cadastro — as fichas, consultas e lançamentos continuam no histórico">🗑 Excluir paciente</button>
           </div>
         </form>
       </div>
@@ -11176,6 +11177,30 @@ const utils = {
     if (d.length === 10) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 6) + '-' + d.slice(6);
     return String(v == null ? '' : v).trim();
   },
+  /* CARTEIRINHA UNIMED (17 dígitos): 0286.250100120600-4.
+     Só quando é Unimed — começa com 0286 ou o plano do formulário diz Unimed;
+     carteirinha de outro plano fica como foi digitada. */
+  _ehCartUnimed(v, plano) {
+    const d = utils.soDigitos(v);
+    return /^0286/.test(d) || /unimed/i.test(String(plano || ''));
+  },
+  formatarCarteirinha(v, plano) {
+    const s = String(v == null ? '' : v).trim(); const d = utils.soDigitos(s);
+    if (!/^[\d.\-\s]+$/.test(s) || d.length !== 17 || !utils._ehCartUnimed(d, plano)) return s;
+    return d.slice(0, 4) + '.' + d.slice(4, 16) + '-' + d.slice(16);
+  },
+  _cartParcial(v) {
+    const d = utils.soDigitos(v).slice(0, 17);
+    let out = d.slice(0, 4);
+    if (d.length > 4) out += '.' + d.slice(4, 16);
+    if (d.length > 16) out += '-' + d.slice(16);
+    return out;
+  },
+  _planoDoForm(el) {
+    const f = el && el.closest ? el.closest('form') : null;
+    const p = f && f.querySelector('[name="plano"],[name="convenio"]');
+    return p ? p.value : '';
+  },
   _telefoneParcial(v) {
     const d = utils.soDigitos(v).slice(0, 11);
     if (!d) return '';
@@ -11243,6 +11268,7 @@ const utils = {
       else if (/^documento$/i.test(k) && /^[\d.\-\s]+$/.test(obj[k]) && utils.soDigitos(obj[k]).length === 11) troca(k, utils.formatarCpf(obj[k]));
       else if (utils._CAMPO_TEL.test(k)) troca(k, utils.formatarTelefone(obj[k]));
       else if (utils._CAMPO_CRM.test(k)) troca(k, utils.formatarCrm(obj[k]));
+      else if (/^carteirinha$/i.test(k)) troca(k, utils.formatarCarteirinha(obj[k], obj.plano || obj.convenio));
       else if (utils._CAMPO_NOME.test(k)) troca(k, utils.nomeProprio(obj[k]));
       else if (/^(convenio|convênio|plano|hospital|local)$/i.test(k)) troca(k, obj[k].replace(/\s+/g, ' ').trim());
     });
@@ -11284,7 +11310,18 @@ const utils = {
       } else if (utils._CAMPO_TEL.test(n) && /^[\d()\-\s+]*$/.test(el.value)) {
         const apagando = e.inputType && e.inputType.indexOf('delete') === 0;
         if (!apagando) { const novo = utils._telefoneParcial(el.value); if (novo !== el.value) el.value = novo; }
+      } else if (/^carteirinha$/i.test(n) && /^[\d.\-\s]*$/.test(el.value) &&
+                 utils._ehCartUnimed(el.value, utils._planoDoForm(el))) {
+        const apagando = e.inputType && e.inputType.indexOf('delete') === 0;
+        if (!apagando) { const novo = utils._cartParcial(el.value); if (novo !== el.value) el.value = novo; }
       }
+    }, true);
+    /* teclado numérico no celular para CPF, telefone e carteirinha */
+    doc.addEventListener('focusin', e => {
+      const el = e.target; if (!editavel(el) || el.hasAttribute('inputmode')) return;
+      const n = nomeDe(el);
+      if (utils._CAMPO_CPF.test(n) || /^carteirinha$/i.test(n)) el.setAttribute('inputmode', 'numeric');
+      else if (utils._CAMPO_TEL.test(n)) el.setAttribute('inputmode', 'tel');
     }, true);
     doc.addEventListener('focusout', e => {
       const el = e.target; if (!editavel(el) || !String(el.value || '').trim()) return;
@@ -11296,6 +11333,8 @@ const utils = {
         }
       } else if (utils._CAMPO_TEL.test(n)) {
         utils._mudou(el, utils.formatarTelefone(el.value));
+      } else if (/^carteirinha$/i.test(n)) {
+        utils._mudou(el, utils.formatarCarteirinha(el.value, utils._planoDoForm(el)));
       } else if (utils._CAMPO_CRM.test(n)) {
         utils._mudou(el, utils.formatarCrm(el.value));
       } else if (utils._CAMPO_NOME.test(n) && utils._ehNomeDePessoa(el, n)) {
@@ -49042,6 +49081,90 @@ const pacientes = {
   },
   /* Funde as cópias: fica a mais completa, que herda os campos vazios das
      outras; os registros presos às cópias passam a apontar para ela. */
+  /* cadastro (outro que não `exceto`) que já tem este CPF — só CPF completo */
+  _cpfDeOutro(cpf, exceto) {
+    const d = utils.soDigitos(cpf);
+    if (d.length !== 11) return null;
+    return (store.list('pacientes') || []).find(p => p && p._id !== exceto && utils.soDigitos(p.cpf) === d) || null;
+  },
+  _CAMPOS_JUNTAR: ['cpf', 'nascimento', 'prontuario', 'registro_atendimento', 'plano', 'convenio', 'carteirinha', 'telefone', 'email', 'sexo', 'endereco', 'observacoes'],
+  /* Junta no cadastro `fica`: preenche o que está VAZIO nele com `dados`
+     (nada que já existe é sobrescrito), religa os registros que apontavam
+     para `saiId` e exclui esse cadastro repetido. */
+  _juntarEm(fica, saiId, dados) {
+    const alvo = Object.assign({}, store.getById('pacientes', fica._id) || fica);
+    let preenchidos = 0;
+    const vazio = v => v === undefined || v === null || String(v).trim() === '';
+    pacientes._CAMPOS_JUNTAR.forEach(c => {
+      const novo = dados && dados[c];
+      if (vazio(alvo[c]) && !vazio(novo)) { alvo[c] = novo; preenchidos++; }
+    });
+    if (dados && dados.nome && alvo.nome && utils.semAcento(dados.nome) !== utils.semAcento(alvo.nome)) {
+      try { pacientes._guardarNomeAnterior(alvo, dados.nome); } catch (e) {}
+    }
+    let salvo = alvo;
+    if (preenchidos || saiId) { try { salvo = store.save('pacientes', alvo) || alvo; } catch (e) {} }
+    if (saiId && saiId !== fica._id) {
+      pacientes._religar(new Map([[saiId, fica._id]]));
+      try { store.delete('pacientes', saiId); } catch (e) {}
+    }
+    return { fica: salvo, preenchidos };
+  },
+  /* religa os registros que apontavam para uma cópia */
+  _religar(trocas) {
+    Object.keys(STORAGE).forEach(mod => {
+      if (mod === 'pacientes') return;
+      let lst;
+      try { lst = store.list(mod); } catch (e) { return; }
+      if (!Array.isArray(lst) || !lst.length) return;
+      let mudou = false;
+      lst.forEach(it => {
+        if (it && it._paciente_id && trocas.has(it._paciente_id)) { it._paciente_id = trocas.get(it._paciente_id); mudou = true; }
+        if (it && it._patientRef && trocas.has(it._patientRef)) { it._patientRef = trocas.get(it._patientRef); mudou = true; }
+      });
+      if (mudou) { try { store.setList(mod, lst); } catch (e) {} }
+    });
+  },
+  /* A NUVEM RECUSOU PORQUE O CPF JÁ TEM CADASTRO (patient_identity_already_registered).
+     É o mesmo paciente cadastrado duas vezes: a versão deste aparelho é
+     juntada ao cadastro que já tem o CPF e o conflito se encerra sozinho.
+     Devolve true quando resolveu. */
+  _recusaCpfJuntar(r, local, conflictClientId) {
+    const m = String((r && (r.motivo || r.message || r.erro)) || '');
+    if (!/patient_identity_already_registered/.test(m) || !local) return false;
+    const outro = pacientes._cpfDeOutro(local.cpf, local._id);
+    if (!outro) return false;
+    pacientes._juntarEm(outro, local._id, local);
+    if (conflictClientId) { try { cloudRel.resolverConflito(conflictClientId, 'merged', { juntadoEm: outro._id }); } catch (e) {} }
+    toast('👥 Este CPF já era do cadastro de "' + outro.nome + '" — os dois foram juntados num só. O histórico continua completo.', 'success');
+    try { pacientes.render(); } catch (e) {}
+    return true;
+  },
+  /* EXCLUIR PACIENTE: apaga só o cadastro. Fichas, consultas, termos e
+     lançamentos são documentos — continuam no histórico com o nome. */
+  excluirAtual() {
+    const idEl = document.querySelector('#' + pacientes.formId + ' [name="id"]');
+    const id = idEl && idEl.value;
+    if (id) pacientes.excluir(id);
+  },
+  excluir(id) {
+    const p = store.getById('pacientes', id);
+    if (!p) return false;
+    let vinc = 0;
+    Object.keys(STORAGE).forEach(mod => {
+      if (mod === 'pacientes') return;
+      try { (store.list(mod) || []).forEach(it => { if (it && (it._paciente_id === id || it._patientRef === id)) vinc++; }); } catch (e) {}
+    });
+    if (!confirm('Excluir o cadastro de "' + (p.nome || 'sem nome') + '"?' +
+        (vinc ? '\n\nOs ' + vinc + ' registro(s) dele (fichas, consultas, lançamentos) NÃO são apagados — continuam no histórico com o nome.' : '') +
+        '\n\nSe for um cadastro repetido, prefira juntar: coloque o CPF certo e salve.')) return false;
+    try { store.delete('pacientes', id); } catch (e) { toast('Não foi possível excluir: ' + (e.message || ''), 'error'); return false; }
+    const card = document.getElementById(pacientes.cardId);
+    if (card) card.style.display = 'none';
+    try { pacientes.render(); } catch (e) {}
+    toast('🗑 Cadastro de "' + (p.nome || '') + '" excluído', 'success');
+    return true;
+  },
   mesclarDuplicados(opts = {}) {
     const grupos = pacientes.duplicados();
     if (!grupos.length) {
@@ -49177,10 +49300,15 @@ const pacientes = {
       if (!card) { toast('Erro: card de paciente não encontrado', 'error'); return; }
       utils.clearForm(pacientes.formId);
       pacientes._onSaveCallback = onSaveCb;
+      const exclBtn = document.getElementById('pac-excluir-btn');
+      if (exclBtn) exclBtn.style.display = (id && store.getById('pacientes', id)) ? '' : 'none';
       if (id) {
         const item = store.getById('pacientes', id);
         if (item) {
-          utils.fillForm(pacientes.formId, item);
+          /* cadastro antigo gravado só com números aparece no padrão;
+             grava assim no próximo salvar (padronizarRegistro) */
+          const vis = Object.assign({}, item); utils.padronizarRegistro(vis);
+          utils.fillForm(pacientes.formId, vis);
           const regEl = document.querySelector(`#${pacientes.formId} [name="registro"]`);
           if (regEl) {
             regEl.value = pacientes.registroDe(item);
@@ -49297,17 +49425,37 @@ const pacientes = {
         }
       }
 
-      /* CPF — verifica duplicidade pelos NÚMEROS: com ou sem ponto e traço é o mesmo */
-      if (utils.soDigitos(data.cpf)) {
-        const cpfLimpo = utils.soDigitos(data.cpf);
-        const existente = store.list('pacientes').find(p =>
-          utils.soDigitos(p.cpf) === cpfLimpo && p._id !== data._id
-        );
-        if (existente) {
-          if (!confirm(`Já existe um paciente com este CPF: "${existente.nome}". Salvar mesmo assim como novo cadastro?`)) {
-            return;
-          }
+      /* UM CPF, UM CADASTRO.
+         CPF é da pessoa: com ou sem ponto e traço, o mesmo número já
+         cadastrado é o mesmo paciente. Antes dava para "salvar mesmo assim" —
+         e a nuvem, com razão, recusava o segundo cadastro (código 23505),
+         deixando um conflito sem saída. Agora:
+           • cadastro NOVO com CPF existente → abre o cadastro que já existe,
+             completando o que estava vazio com o que foi digitado;
+           • cadastro EXISTENTE recebendo o CPF de outro → pergunta se são a
+             mesma pessoa; sim = junta os dois num só (nada do histórico some). */
+      const outroCpf = pacientes._cpfDeOutro(data.cpf, data._id);
+      if (outroCpf) {
+        if (!data._id) {
+          const r = pacientes._juntarEm(outroCpf, null, data);
+          toast('👤 Este CPF já é de "' + outroCpf.nome + '" — abri o cadastro dele' +
+            (r.preenchidos ? ' e completei ' + r.preenchidos + ' campo(s) vazio(s) com o que você digitou.' : '.'), 'info');
+          pacientes.editar(outroCpf._id, pacientes._onSaveCallback);
+          return;
         }
+        if (!confirm('Este CPF já é do cadastro de "' + outroCpf.nome + '"' +
+            (pacientes._detalhe(outroCpf) ? ' (' + pacientes._detalhe(outroCpf) + ')' : '') +
+            '.\n\nOK = é a mesma pessoa: juntar os dois cadastros num só (fichas e consultas continuam todas)\nCancelar = voltar e corrigir o CPF')) {
+          const inp = form.querySelector('[name="cpf"]');
+          if (inp) { const f = inp.closest('.field'); if (f) f.classList.add('invalid'); inp.focus(); }
+          return;
+        }
+        pacientes._juntarEm(outroCpf, data._id, data);
+        toast('👥 Cadastros juntados em "' + outroCpf.nome + '" — o histórico continua completo', 'success');
+        const card = document.getElementById(pacientes.cardId);
+        if (card) card.style.display = 'none';
+        pacientes.render();
+        return;
       }
 
       /* Salva via store */
@@ -49426,6 +49574,7 @@ const pacientes = {
         if (!r.conflictPreserved) pacientes._resolverConflito(cf.local, r.cloud, r.cloudUpdatedAt);
       }
       else if (r && r.queued) toast('Sem conexão — sua escolha ficou protegida e será enviada automaticamente.', 'warn');
+      else if (pacientes._recusaCpfJuntar(r, cf.local, cf.conflictClientId)) { /* juntado ao cadastro do CPF */ }
       else toast('A nuvem recusou a gravação de ' + cloudRel._rotuloConflito({ mod: 'pacientes', local: cf.local }) + ' (' +
         cloudRel._motivoLegivel(r) + '). Sua versão continua guardada neste aparelho e o conflito segue na lista.', 'warn');
     });

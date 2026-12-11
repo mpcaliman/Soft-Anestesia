@@ -3303,6 +3303,7 @@ const cloudRel = {
     if (/operacao_anterior_pendente/.test(m)) return 'há uma gravação anterior deste registro ainda sem recibo';
     if (/contexto_trocado/.test(m)) return 'a conta ou a clínica ativa mudou no meio da gravação';
     if (/token/.test(m)) return 'a sessão da nuvem expirou — entre de novo';
+    if (/patient_identity_already_registered|23505/.test(m)) return 'este CPF já pertence a outro cadastro da clínica — provavelmente o mesmo paciente cadastrado duas vezes';
     return m.slice(0, 120);
   },
   _rotuloConflito(cf) {
@@ -3389,6 +3390,8 @@ const cloudRel = {
           toast('O registro está finalizado na nuvem e a retificação não pôde ser criada agora; sua versão continua neste aparelho.', 'warn');
         }
       }
+      else if (cf.mod === 'pacientes' && typeof pacientes !== 'undefined' && pacientes._recusaCpfJuntar &&
+               pacientes._recusaCpfJuntar(r, cf.local, cf.conflictClientId)) { /* juntado ao cadastro do CPF */ }
       else toast('A nuvem recusou a gravação de ' + cloudRel._rotuloConflito(cf) + ' (' +
         cloudRel._motivoLegivel(r) + '). Sua versão continua guardada neste aparelho e o conflito segue na lista.', 'warn');
     });
