@@ -130,14 +130,36 @@ export function textosDe(cfg) {
 }
 const enderecoDo = (cfg, r) => texto(r && r.endereco, 200) || (textosDe(cfg).enderecos[texto(r && r.local, 120).toLowerCase()] || '');
 
+/* TEMPO DO SLOT: cada faixa pode ter um tempo por tipo de consulta
+   (r.slots = { pre: 20, dor: 60 }) ou um tempo único (r.slot, nas liberações
+   extras); sem isso vale a duração do tipo. A consulta ocupa o slot. */
+export function duracaoSlot(r, tipo) {
+  const k = tipo && tipo.k;
+  const v = Number(r && r.slots && typeof r.slots === 'object' ? r.slots[k] : 0) || Number(r && r.slot) || Number(tipo && tipo.duracao) || 30;
+  return Math.max(5, Math.min(240, Math.round(v)));
+}
+/* BLOQUEIO EM GRUPO: além do dia ("2026-12-20") e do horário ("2026-12-20 08:00"),
+   um período do dia ("2026-12-20 08:00-10:00") bloqueia todo slot que o toque. */
+export function periodosBloqueados(bloqueios) {
+  const out = {};
+  (bloqueios || []).forEach(x => {
+    const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})-(\d{2}:\d{2})$/.exec(String(x));
+    if (!m) return;
+    const a = minutos(m[2]), b = minutos(m[3]);
+    if (a == null || b == null || a >= b) return;
+    (out[m[1]] = out[m[1]] || []).push([a, b]);
+  });
+  return out;
+}
+
 export function gerarHorarios(cfg, ocupados, agoraMs, tipoK) {
   const tipos = Array.isArray(cfg && cfg.tipos) ? cfg.tipos : [];
   const tipo = tipos.find(t => t && t.k === tipoK);
   if (!tipo) return [];
-  const dur = Math.max(10, Math.min(240, Number(tipo.duracao) || 30));
   const ini = agoraMs + (Number(cfg.antecedencia_h) || 0) * HORA;
   const fimJanela = agoraMs + (Number(cfg.janela_dias) || 60) * DIA;
   const bloqueios = new Set((cfg.bloqueios || []).map(String));
+  const periodos = periodosBloqueados(cfg.bloqueios);
   const regras = (cfg.regras || []).filter(r => r && (Array.isArray(r.dias) || Array.isArray(r.datas)) && (!Array.isArray(r.tipos) || !r.tipos.length || r.tipos.includes(tipoK)));
   const occ = (ocupados || []).map(o => [Date.parse(o.inicio), Date.parse(o.fim)]).filter(x => x[0] < x[1]);
   const dias = [];
@@ -152,13 +174,15 @@ export function gerarHorarios(cfg, ocupados, agoraMs, tipoK) {
         if (Array.isArray(r.datas) && r.datas.length ? !r.datas.includes(d) : !(Array.isArray(r.dias) && r.dias.includes(dow))) continue;
         const a = minutos(r.inicio), b = minutos(r.fim);
         if (a == null || b == null) continue;
+        const dur = duracaoSlot(r, tipo);
         for (let m = a; m + dur <= b; m += dur) {
           if (bloqueios.has(d + ' ' + hhmm(m))) continue;      /* horário bloqueado pela equipe */
+          if ((periodos[d] || []).some(([p1, p2]) => m < p2 && m + dur > p1)) continue;   /* período bloqueado */
           const t = instante(d, hhmm(m));
           if (t < ini || t > fimJanela) continue;
           const tf = t + dur * MIN;
           if (occ.some(([o1, o2]) => t < o2 && tf > o1)) continue;
-          if (!lista.some(x => x.hora === hhmm(m))) lista.push({ hora: hhmm(m), local: texto(r.local, 120), endereco: enderecoDo(cfg, r) });
+          if (!lista.some(x => x.hora === hhmm(m))) lista.push({ hora: hhmm(m), dur, local: texto(r.local, 120), endereco: enderecoDo(cfg, r) });
         }
       }
       lista.sort((x, y) => x.hora.localeCompare(y.hora));
@@ -360,8 +384,8 @@ export function createPortalHandler({ env, getUser, db, storage, pdf, agora = ()
         return json({ erro: 'Muitos agendamentos seguidos. Tente mais tarde ou fale com a clínica.' }, 429);
       const dias = await livres(c.org, cfg, c.tipo);
       if (!dentro(dias, data, hora)) return json({ erro: 'Este horário não está mais disponível. Escolha outro.' }, 409);
-      const ini = instante(data, hora), dur = Math.max(10, Number(t.duracao) || 30);
       const slot = dias.find(d => d.data === data).horarios.find(h => h.hora === hora);
+      const ini = instante(data, hora), dur = Number(slot.dur) || Math.max(10, Number(t.duracao) || 30);
       const anexoToken = aleatorio(24);
       const linha = {
         organization_id: c.org, protocolo: protocolo(), tipo: t.k, inicio: new Date(ini).toISOString(), fim: new Date(ini + dur * MIN).toISOString(),
@@ -544,8 +568,8 @@ export function createPortalHandler({ env, getUser, db, storage, pdf, agora = ()
     const dias = await livres(c.org, cfg, p.tipo, p.id);
     if (!dentro(dias, data, hora)) return json({ erro: 'Este horário não está mais disponível. Escolha outro.' }, 409);
     const t = tipoDe(cfg, p.tipo) || { duracao: 30 };
-    const ini = instante(data, hora), dur = Math.max(10, Number(t.duracao) || 30);
     const slot = dias.find(d => d.data === data).horarios.find(h => h.hora === hora);
+    const ini = instante(data, hora), dur = Number(slot.dur) || Math.max(10, Number(t.duracao) || 30);
     hist.push({ acao: 'remarcou', de: p.inicio, para: new Date(ini).toISOString(), em });
     try {
       await db.atualizarPedido(p.id, { inicio: new Date(ini).toISOString(), fim: new Date(ini + dur * MIN).toISOString(), local: slot.local || p.local,

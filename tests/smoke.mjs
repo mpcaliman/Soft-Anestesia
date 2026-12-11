@@ -11442,6 +11442,83 @@ await test('Acervo: importa atendimentos antigos sem duplicar, sem cobrança e c
   await page.close();
 });
 
+await test('Pacientes: só digitar números e CPF, telefone e carteirinha Unimed saem no padrão', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    store.setList('pacientes', [{ _id: 'p9', nome: 'Marcelo Teste', cpf: '01692561545', telefone: '73999168989',
+      plano: 'Unimed', carteirinha: '02862501001206004' }]);
+    ui.navegar('pacientes');
+    pacientes.editar('p9');
+    const form = document.getElementById(pacientes.formId);
+    const v = n => form.querySelector('[name="' + n + '"]').value;
+    out.antigoAbreFormatado = v('cpf') === '016.925.615-45' && v('telefone') === '(73) 99916-8989' &&
+      v('carteirinha') === '0286.250100120600-4';
+    out.gravadoNaoMudouAoAbrir = store.getById('pacientes', 'p9').cpf === '01692561545';
+    pacientes.editar(null);
+    const digita = (n, txt) => {
+      const el = form.querySelector('[name="' + n + '"]'); el.value = '';
+      el.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+      for (const ch of txt) { el.value += ch; el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: ch })); }
+      el.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+      return el;
+    };
+    const cpf = digita('cpf', '52998224725');
+    out.cpf = cpf.value === '529.982.247-25' && cpf.getAttribute('inputmode') === 'numeric';
+    out.tel = digita('telefone', '73999168989').value === '(73) 99916-8989';
+    form.querySelector('[name="plano"]').value = '';
+    out.cartUnimed = digita('carteirinha', '02862501001206004').value === '0286.250100120600-4';
+    out.cartOutroPlanoIntacta = (form.querySelector('[name="plano"]').value = 'Bradesco', digita('carteirinha', '123456789').value === '123456789');
+    return out;
+  });
+  for (const [k, v] of Object.entries(r)) assert(v, 'falhou: ' + k + ' → ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Pacientes: um CPF, um cadastro — novo abre o existente, repetido junta; e excluir paciente', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    store.setList('pacientes', [{ _id: 'pA', nome: 'Daniela Oliveira Santos', cpf: '529.982.247-25', plano: 'Unimed' },
+      { _id: 'pB', nome: 'Daniela O. Santos', telefone: '(73) 99999-0000' }]);
+    store.setList('pre', [{ _id: 'r1', nome: 'Daniela O. Santos', _paciente_id: 'pB' }]);
+    ui.navegar('pacientes');
+    const form = document.getElementById(pacientes.formId);
+    const set = (n, v) => { form.querySelector('[name="' + n + '"]').value = v; };
+    /* novo com CPF existente: não cria, abre o existente e completa o vazio */
+    pacientes.editar(null);
+    set('nome', 'Daniela Santos Nova'); set('cpf', '52998224725'); set('email', 'd@x.com');
+    pacientes.salvar();
+    const a = store.getById('pacientes', 'pA');
+    out.naoCriouNovo = store.list('pacientes').length === 2;
+    out.abriuExistente = form.querySelector('[name="id"]').value === 'pA';
+    out.completouVazio = a.email === 'd@x.com' && a.plano === 'Unimed';
+    /* cadastro existente recebendo o CPF de outro: OK junta */
+    window.confirm = () => true;
+    pacientes.editar('pB');
+    set('cpf', '529.982.247-25');
+    pacientes.salvar();
+    const lst = store.list('pacientes');
+    out.juntou = lst.length === 1 && lst[0]._id === 'pA' && lst[0].telefone === '(73) 99999-0000';
+    out.religou = store.getById('pre', 'r1')._paciente_id === 'pA';
+    /* recusa da nuvem por CPF repetido também junta, sem botão novo */
+    store.save('pacientes', { _id: 'pC', nome: 'Daniela Copia', cpf: '52998224725', sexo: 'Feminino' });
+    const ok = pacientes._recusaCpfJuntar({ ok: false, motivo: 'patient_identity_already_registered' }, store.getById('pacientes', 'pC'), null);
+    out.recusaJunta = ok && !store.getById('pacientes', 'pC') && store.getById('pacientes', 'pA').sexo === 'Feminino';
+    out.motivoClaro = /já pertence a outro cadastro/.test(cloudRel._motivoLegivel({ motivo: '{"code":"23505","message":"patient_identity_already_registered"}' }));
+    /* excluir: botão aparece só editando; apaga o cadastro e mantém a pré */
+    pacientes.editar(null);
+    out.semBotaoNoNovo = document.getElementById('pac-excluir-btn').style.display === 'none';
+    pacientes.editar('pA');
+    out.botaoEditando = document.getElementById('pac-excluir-btn').style.display !== 'none';
+    pacientes.excluirAtual();
+    out.excluiu = !store.getById('pacientes', 'pA') && !!store.getById('pre', 'r1');
+    return out;
+  });
+  for (const [k, v] of Object.entries(r)) assert(v, 'falhou: ' + k + ' → ' + JSON.stringify(r));
+  await page.close();
+});
+
 /* Cadastro de paciente: digitar o nome sugere quem já existe, e salvar um
    nome repetido pergunta antes de criar o segundo cadastro. */
 await test('Pacientes: o nome sugere quem já está cadastrado e não cria o segundo cadastro', async () => {
@@ -27943,6 +28020,63 @@ await test('Financeiro enxuto: à vista os mais usados, o resto no ☰; filtro P
   await page.close();
 });
 
+await test('Agenda online: slot por tipo em cada faixa, selecionar vários e bloquear período', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const W = ms => new Promise(res => setTimeout(res, ms));
+    store.setList('agenda', []);
+    const d = new Date(); d.setDate(d.getDate() + 3); d.setHours(12, 0, 0, 0);
+    const data = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    portalPaciente._set({ ativo: true, antecedencia_h: 1, editores: [''], tipos: [{ k: 'pre', duracao: 30 }, { k: 'dor', duracao: 60 }],
+      regras: [{ dias: [d.getDay()], inicio: '08:00', fim: '09:00', local: 'A', slots: { pre: 20 } }, { dias: [d.getDay()], inicio: '09:00', fim: '10:00', local: 'A' }], bloqueios: [] });
+    const horas = () => portalPaciente.gradeOnline(7).dias.find(x => x.data === data).slots.map(s => s.hora + ':' + s.estado);
+    out.slotsDiferentes = horas().map(x => x.slice(0, 5)).join(',') === '08:00,08:20,08:40,09:00,09:30';
+    /* configuração: o tempo do slot por tipo fica na faixa e volta igual */
+    const rpcO = nuvemReq.rpc; let salvo = null; nuvemReq.rpc = async (n, b) => { if (b && b.p_cfg) salvo = b.p_cfg; return true; };
+    const reqO = nuvemReq.req; nuvemReq.req = async p => /portal_config/.test(p) ? [portalPaciente.cfg()] : reqO(p);
+    const dispO = cloudRel.disponivel; cloudRel.disponivel = () => true;
+    const orgO = ambiente.id; ambiente.id = () => 'org-teste';
+    portalPaciente._set(Object.assign({}, portalPaciente.cfg(), { bloqueios: [data + ' 15:00-16:00'] }));
+    await portalPaciente.editarHorarios(); await W(50);
+    const slotPre = document.querySelector('#pp-regras tbody tr [data-slot="pre"]');
+    out.campoSlot = !!slotPre && slotPre.value === '20';
+    document.querySelector('[data-pp-ok]').click(); await W(100);
+    out.salvaSlots = !!salvo && salvo.regras[0].slots && salvo.regras[0].slots.pre === 20 && !salvo.regras[1].slots;
+    out.periodoSobrevive = !!salvo && salvo.bloqueios.indexOf(data + ' 15:00-16:00') >= 0;
+    portalPaciente._set(Object.assign({}, portalPaciente.cfg(), salvo || {}, { editores: [''], bloqueios: [] }));
+    /* selecionar vários: toca dois horários e bloqueia de uma vez */
+    window.confirm = () => true;
+    await portalPaciente.abrirGrade(); await W(50);
+    document.querySelector('[data-on-acao="sel"]').click(); await W(20);
+    const chip = h => Array.from(document.querySelectorAll('[data-on-dia="' + data + '"] [data-on-slot]')).find(x => x.dataset.onSlot === h);
+    chip('08:20').click(); await W(20); chip('09:00').click(); await W(20);
+    out.contaSelecao = /Bloquear \(2\)/.test(document.getElementById('modal-footer').textContent);
+    salvo = null;
+    document.querySelector('[data-on-acao="sel-bloq"]').click(); await W(150);
+    out.bloqueouGrupo = !!salvo && salvo.bloqueios.indexOf(data + ' 08:20') >= 0 && salvo.bloqueios.indexOf(data + ' 09:00') >= 0;
+    out.saiuDaSelecao = !!document.querySelector('[data-on-acao="sel"]');
+    /* bloquear um período do dia */
+    portalPaciente.acaoDia(data); await W(20);
+    document.getElementById('on-p-ini').value = '08:00'; document.getElementById('on-p-fim').value = '09:00';
+    salvo = null; document.querySelector('[data-on-op="periodo"]').click(); await W(150);
+    out.periodoSalvo = !!salvo && salvo.bloqueios.indexOf(data + ' 08:00-09:00') >= 0;
+    out.periodoNaGrade = horas().filter(x => /^08:/.test(x)).every(x => /bloqueado$/.test(x)) && /09:30:livre/.test(horas().join(','));
+    out.equipeSabePeriodo = portalPaciente.bloqueadoNoPortal(data, '08:40') === 'hora';
+    /* liberar um horário dentro do período: só ele volta, o resto continua bloqueado */
+    salvo = null; await portalPaciente.definirBloqueios([data + ' 08:20'], false); await W(50);
+    out.liberaDentroDoPeriodo = !!salvo && salvo.bloqueios.indexOf(data + ' 08:00-08:20') >= 0 && salvo.bloqueios.indexOf(data + ' 08:40-09:00') >= 0 &&
+      salvo.bloqueios.indexOf(data + ' 08:00-09:00') < 0;
+    nuvemReq.rpc = rpcO; nuvemReq.req = reqO; cloudRel.disponivel = dispO; ambiente.id = orgO;
+    try { modal.close(); } catch (e) {}
+    portalPaciente._set(null);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
 await test('Agenda online: grade com livre, aguardando, marcado pelo portal, ocupado na Agenda e bloqueado', async () => {
   const page = await novaPagina();
   const r = await page.evaluate(async () => {
@@ -28193,6 +28327,37 @@ await test('Agenda: 📋 Lista de espera na própria Agenda, com contagem, urgen
       f.querySelector('[name="modalidade"]').value === 'pre' && /lista de espera/.test(f.querySelector('[name="observacoes"]').value);
     agenda.cancelar();
     nuvemReq.req = reqO; cloudRel.disponivel = dispO; ambiente.id = orgO;
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Lista de espera: mensagem de vaga com o nome da clínica, horários livres e o link do portal', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    store.setList('agenda', []);
+    const orgO = ambiente.id; ambiente.id = () => 'org-teste';
+    const cfgO = cloud.config; cloud.config = () => Object.assign({}, cfgO.call(cloud) || {}, { url: 'https://abcdefghijklmnopqrst.supabase.co' });
+    portalPaciente._set({ ativo: true, nome_exibicao: 'Clínica Sintética', antecedencia_h: 0, janela_dias: 30, tipos: [{ k: 'consulta', duracao: 30 }],
+      regras: [{ dias: [0, 1, 2, 3, 4, 5, 6], inicio: '08:00', fim: '09:00', local: 'Hospital Sintético' }], bloqueios: [], editores: [], textos: {} });
+    const m = portalPaciente.msgVaga({ nome: 'Marcelo Pandolfi', tipo: 'consulta', celular: '73999990000' });
+    out.nomeClinica = /Aqui é da Clínica Sintética/.test(m);
+    out.primeiroNome = /^Olá, Marcelo!/.test(m);
+    out.tipo = /vaga para a sua consulta/.test(m);
+    out.horarios = (m.match(/^• /gm) || []).length === 3 && /às \d{2}:\d{2} — Hospital Sintético/.test(m);
+    out.link = /portal\.html#o=org-teste&p=abcdefghijklmnopqrst/.test(m);
+    /* texto editado em ✏️ Textos vale, com os campos automáticos */
+    const c0 = portalPaciente.cfg();
+    portalPaciente._set(Object.assign({}, c0, { textos: { msg_vaga: 'Oi {nome}, vaga na {clinica}!{horarios}\nLink: {link}' } }));
+    const me = portalPaciente.msgVaga({ nome: 'Marcelo P', tipo: 'consulta' });
+    out.editavel = /^Oi Marcelo, vaga na Clínica Sintética!/.test(me) && (me.match(/^• /gm) || []).length === 3 && /Link: .*portal\.html/.test(me);
+    portalPaciente._set({ ativo: true, nome_exibicao: 'Clínica Sintética', tipos: [], regras: [], bloqueios: [], editores: [], textos: {} });
+    const m2 = portalPaciente.msgVaga({ nome: 'Ana', tipo: 'pre' });
+    out.semHorarioMandaPortal = !/^• /m.test(m2) && /escolha o horário pelo portal/.test(m2) && /portal\.html/.test(m2);
+    ambiente.id = orgO; cloud.config = cfgO;
     return out;
   });
   const falhas = Object.keys(r).filter(k => !r[k]);
