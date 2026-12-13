@@ -332,7 +332,9 @@ const meuPaciente = {
         else if (mod === 'financeiro') det = [d.procedimento, d.status].filter(Boolean).join(' · ');
         else if (mod === 'agenda') det = [d.hora, d.tipo, d.procedimento, d.status].filter(Boolean).join(' · ');
         else if (mod === 'consulta') det = d.queixa || d.hipotese || '';
-        ev.push({ mod, tipo, id: d._id, data: meuPaciente._data(mod, d), det: String(det || '').slice(0, 90),
+        let tcle = '';
+        if (mod === 'termo') { try { tcle = portalPaciente.htmlTcleLinha(d); if (!det) det = d.procedimento || ''; } catch (e) {} }
+        ev.push({ tcle, mod, tipo, id: d._id, data: meuPaciente._data(mod, d), det: String(det || '').slice(0, 90),
           estado: mod === 'financeiro' || mod === 'agenda' ? '' : (d._finalizado ? 'finalizado' : 'em aberto'),
           retif: !!(d._adendos && d._adendos.length) || !!d._retificacaoDe });
       });
@@ -359,7 +361,7 @@ const meuPaciente = {
           '<span class="mp-tempo-ic">' + tt[0] + '</span><div><b>' + e(tt[1]) + '</b> <small>' + e(x.data ? utils.formatarData(x.data) : 'sem data') + '</small>' +
           (x.estado ? ' <span class="mp-tempo-estado' + (x.estado === 'em aberto' ? ' aberto' : '') + '">' + e(x.estado) + '</span>' : '') +
           (x.retif ? ' <span class="mp-tempo-estado">retificado</span>' : '') +
-          (x.det ? '<div class="mp-tempo-det">' + e(x.det) + '</div>' : '') + '</div></li>';
+          (x.det ? '<div class="mp-tempo-det">' + e(x.det) + '</div>' : '') + (x.tcle || '') + '</div></li>';
       }).join('') + '</ol>' : '<p class="mp-vazio">Nada registrado ainda para este paciente.</p>');
   },
 

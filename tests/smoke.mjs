@@ -28159,6 +28159,111 @@ await test('TCLE → portal: oferece ao salvar, avisa pelo WhatsApp, mostra 📲
   await page.close();
 });
 
+await test('TCLE no portal: PDF com assinaturas, criança sem CPF pelo responsável, assinatura por terceiro no prontuário, linha do tempo e Paciente conectado', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const W = ms => new Promise(res => setTimeout(res, ms));
+    const ate = async (fn, ms = 5000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { try { if (fn()) return true; } catch (e) {} await W(50); } return false; };
+    store.setList('termo', []); store.setList('agenda', []);
+    /* A: o PDF de texto traz o bloco de assinaturas (linha do paciente e carimbo) */
+    const J = window.jspdf.jsPDF;
+    const host = document.createElement('div');
+    const png = (() => { const c = document.createElement('canvas'); c.width = 60; c.height = 20; c.getContext('2d').fillRect(0, 0, 60, 20); return c.toDataURL('image/png'); })();
+    host.innerHTML = '<h2>Termo</h2><p>Texto do termo.</p><div class="pp-signature-area"><div class="pp-signature pp-signature-pac"><div class="pp-signature-img-slot"></div><div>Paciente Pdf Teste</div></div>' +
+      '<div class="pp-signature pp-signature-prof"><div class="pp-signature-img-slot"><img src="' + png + '"></div><div>Dr. Carimbo Teste\nCRM 12345</div></div></div>';
+    document.body.appendChild(host);
+    const docPdf = printPreview._gerarDocDeTexto(J, host);
+    const txt = docPdf.output();
+    out.pdfAssinaturas = /Paciente Pdf Teste/.test(txt) && /Dr\. Carimbo Teste/.test(txt) && /CRM 12345/.test(txt) && /\/Subtype \/Image/.test(txt);
+    host.remove();
+    /* B: criança sem CPF — entra com o CPF do responsável; nome e vínculo vão como sugestão */
+    store.save('pacientes', { nome: 'Crianca Sem Cpf Teste', nascimento: '2019-06-10', celular: '(73) 98888-1111' });
+    const dispO = cloudRel.disponivel; cloudRel.disponivel = () => true;
+    const orgO = ambiente.id; ambiente.id = () => 'org-tcle2';
+    const gO = cloud._garantirToken, sO = cloud.session, cO = cloud.config;
+    cloud._garantirToken = async () => true; cloud.session = () => ({ access_token: 'jwt', user: { id: 'u' } });
+    cloud.config = () => ({ url: 'https://smoke.supabase.co', anonKey: 'k' });
+    const chamadas = []; const fO = window.fetch;
+    window.fetch = async (url, o) => { if (/functions\/v1\/portal/.test(String(url))) { chamadas.push(JSON.parse(o.body)); return new Response(JSON.stringify({ id: 'doc-c' }), { status: 200 }); } return fO(url, o); };
+    window.confirm = () => true;
+    ui.navegar('termo'); await W(300);
+    try { termo._zerar(); } catch (e) {}
+    const f = document.getElementById('form-termo');
+    f.querySelector('[name="nome"]').value = 'Crianca Sem Cpf Teste';
+    const chk = f.querySelector('[name="tem_responsavel"]'); chk.checked = true; try { termo.toggleResponsavel(chk); } catch (e) {}
+    f.querySelector('[name="resp_nome"]').value = 'Ana Mae Teste';
+    f.querySelector('[name="resp_documento"]').value = '529.982.247-25';
+    f.querySelector('[name="resp_vinculo"]').value = 'mãe';
+    termo.salvar();
+    out.enviaComCpfDoResponsavel = await ate(() => chamadas.length === 1) && chamadas[0].cpf === '52998224725' && chamadas[0].nascimento === '2019-06-10' &&
+      chamadas[0].responsavel && chamadas[0].responsavel.nome === 'Ana Mae Teste' && chamadas[0].responsavel.vinculo === 'mãe' && !('resp_documento' in chamadas[0]);
+    out.pdfComLinhaDoPortal = !!chamadas[0] && /Assinatura eletr/.test(atob(chamadas[0].pdf));
+    out.avisoAoResponsavel = await ate(() => /Ana Mae Teste/.test(document.getElementById('modal-body').textContent) && /CPF do responsável/.test(document.getElementById('modal-body').textContent)) &&
+      /^Olá, Ana/.test(document.getElementById('tcle-msg').value);
+    try { modal.close(); } catch (e) {}
+    const id = f.querySelector('[name="_id"]').value;
+    /* finaliza; a assinatura volta feita por terceiro */
+    store.save('termo', Object.assign({}, store.getById('termo', id), { _finalizado: true }));
+    const rpcO = nuvemReq.rpc; nuvemReq.rpc = async () => true;
+    const reqO = nuvemReq.req;
+    nuvemReq.req = async p => /portal_documentos/.test(p) ? [{ id: 'doc-c', tipo: 'tcle', ref: id, status: 'assinado', metodo: 'soft', assinado_em: '2026-12-13T14:30:00Z', assinado_path: 'org-tcle2/docs/doc-c-assinado.pdf',
+      evidencias: { codigo: 'XYZ987ABCD', nome: 'Ana Mae Teste', papel: 'terceiro', vinculo: 'mãe' } }] : (/portal_/.test(p) ? [] : reqO(p));
+    window.fetch = async () => new Response('[]', { status: 200 });
+    try { await portalPaciente.sincronizar({ silencioso: true }); } catch (e) {}
+    nuvemReq.req = reqO; nuvemReq.rpc = rpcO;
+    const t = store.getById('termo', id);
+    out.adendoComQuemAssinou = (t._adendos || []).some(a => a.motivo === 'assinatura_portal' && /assinado por Ana Mae Teste \(mãe\)/.test(JSON.stringify(a)));
+    const linha = portalPaciente.htmlTcleLinha(t);
+    out.linhaAssinado = /Assinado por Ana Mae Teste \(mãe\)/.test(linha) && /XYZ987ABCD/.test(linha) && /Termo assinado/.test(linha);
+    /* C: prontuário (resumo + linha do tempo) */
+    const pac0 = (store.list('pacientes') || []).find(p => p.nome === 'Crianca Sem Cpf Teste');
+    const lt = store.list('termo'); lt.forEach(x => { if (x._id === id) x._patientRef = pac0._patientRef || pac0._id; }); store.setList('termo', lt);
+    historico._prontContext = { nome: pac0.nome, patientRef: pac0._patientRef || pac0._id, identityKey: '' };
+    const pront = historico._prontRender('Crianca Sem Cpf');
+    historico._prontContext = null;
+    out.prontuarioResumo = /TCLE no portal:.*assinado/.test(pront);
+    out.prontuarioLinhaDoTempo = /assinado no portal/.test(pront) && /Assinado por Ana Mae Teste/.test(pront) && /data-tcle-id/.test(pront);
+    /* baixar o termo assinado pela linha do tempo */
+    let baixou = ''; const bO = portalPaciente.baixarArquivo; portalPaciente.baixarArquivo = (p) => { baixou = p; };
+    const d0 = document.createElement('div'); d0.innerHTML = pront; document.body.appendChild(d0);
+    const bt = d0.querySelector('[data-tcle-id]');
+    const bA = portalPaciente.baixarTermoAssinado; let pediu = '';
+    portalPaciente.baixarTermoAssinado = x => { pediu = x; };
+    bt.click(); d0.remove();
+    portalPaciente.baixarTermoAssinado = bA; portalPaciente.baixarArquivo = bO;
+    out.botaoBaixa = pediu === id;
+    /* Meu paciente: linha do tempo lateral */
+    const pac = (store.list('pacientes') || []).find(p => p.nome === 'Crianca Sem Cpf Teste');
+    meuPaciente._pac = pac;
+    const ev = meuPaciente.eventos().find(x => x.mod === 'termo');
+    out.meuPacienteTempo = !!ev && /Assinado por Ana Mae Teste/.test(ev.tcle);
+    meuPaciente._pac = null;
+    /* D: Paciente conectado → 📲 TCLE no portal */
+    store.save('termo', { nome: 'Outro Pendente Teste', procedimento: 'Hernia', _portal: { docId: 'p1', status: 'pendente', enviadoEm: '2026-12-12T10:00:00Z' } });
+    ui.navegar('conectado'); await W(200);
+    pacienteConectado.aba('tcle'); await W(100);
+    const cx = () => document.getElementById('cx-conteudo').textContent;
+    out.abaPendentes = /TCLE no portal/.test(cx()) && /Outro Pendente Teste/.test(cx()) && !/Crianca Sem Cpf Teste/.test(cx());
+    document.querySelector('[data-tcle-filtro="assinados"]').click(); await W(50);
+    out.abaAssinados = /Crianca Sem Cpf Teste/.test(cx()) && !/Outro Pendente Teste/.test(cx()) && /Ana Mae Teste \(mãe\)/.test(cx());
+    document.querySelector('[data-tcle-filtro="todos"]').click(); await W(50);
+    out.abaTodos = /Crianca Sem Cpf Teste/.test(cx()) && /Outro Pendente Teste/.test(cx());
+    const bsc = document.getElementById('cx-busca'); bsc.value = 'hernia'; bsc.dispatchEvent(new Event('input', { bubbles: true })); await W(400);
+    out.abaBusca = /Outro Pendente Teste/.test(cx()) && !/Crianca Sem Cpf Teste/.test(cx());
+    bsc.value = ''; document.getElementById('cx-busca').value = ''; document.getElementById('cx-busca').dispatchEvent(new Event('input', { bubbles: true })); await W(400);
+    document.querySelector('[data-tcle-ver="' + id + '"]').click(); await W(400);
+    out.verAbreTermo = state.currentModule === 'termo' && document.querySelector('#form-termo [name="_id"]').value === id;
+    window.fetch = fO; cloudRel.disponivel = dispO; ambiente.id = orgO; cloud._garantirToken = gO; cloud.session = sO; cloud.config = cO;
+    try { modal.close(); } catch (e) {}
+    store.setList('termo', []); store.setList('pacientes', []);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
 await test('Agenda online: slot por tipo em cada faixa, selecionar vários e bloquear período', async () => {
   const page = await novaPagina();
   const r = await page.evaluate(async () => {
@@ -28988,6 +29093,13 @@ await test('Portal do paciente (portal.html): agenda só nos horários livres, e
     await page.waitForFunction(() => !document.querySelector('.pt-check input').disabled);
     await page.check('.pt-check input');
     await page.click('text=Assinar aqui');
+    /* quem assina: "Terceiro / responsável" pede CPF, nascimento e vínculo de quem assina */
+    out.escolheQuem = !!(await page.$('text=Eu mesmo (sou o paciente)')) && !!(await page.$('text=Terceiro / responsável'));
+    out.terceiroOculto = await page.$eval('.pt-terceiro', e => e.classList.contains('pt-oculto'));
+    await page.click('text=Terceiro / responsável');
+    out.terceiroPedeDados = !(await page.$eval('.pt-terceiro', e => e.classList.contains('pt-oculto'))) && /Grau de parentesco/.test(await page.textContent('.pt-terceiro')) &&
+      /de quem assina/.test(await page.textContent('.pt-terceiro'));
+    await page.click('text=Eu mesmo (sou o paciente)');
     const q = await page.$('.pt-quadro'); const bb = await q.boundingBox();
     await page.mouse.move(bb.x + 20, bb.y + 40); await page.mouse.down();
     for (let i = 0; i < 20; i++) await page.mouse.move(bb.x + 20 + i * 10, bb.y + 40 + (i % 2) * 30);

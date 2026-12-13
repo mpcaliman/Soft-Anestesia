@@ -1082,7 +1082,7 @@ ${TAG_CLOSE_HTML}`;
     };
 
     /* Percorre os nós relevantes do preview em ordem */
-    const nodes = ppp.querySelectorAll('.pp-versao-original, h1, h2, h3, .pp-doc-title, .pp-field, .pp-block, .pp-lab-item, .pp-check, .pp-table, p, .pp-prof-nome, .pp-prof-reg, .pp-quebra, .pp-capitulo, img.pp-grafico-img, .pp-retificacao-bloco, .pp-retificacao-nota');
+    const nodes = ppp.querySelectorAll('.pp-versao-original, h1, h2, h3, .pp-doc-title, .pp-field, .pp-block, .pp-lab-item, .pp-check, .pp-table, p, .pp-prof-nome, .pp-prof-reg, .pp-quebra, .pp-capitulo, img.pp-grafico-img, .pp-retificacao-bloco, .pp-retificacao-nota, .pp-signature-area');
     /* CADA TEXTO UMA VEZ SÓ.
        `querySelectorAll` devolve ancestral E descendente quando os dois batem
        com a lista — e `.pp-doc-title` É uma div que contém um h1, `.pp-block`
@@ -1113,6 +1113,40 @@ ${TAG_CLOSE_HTML}`;
             y += h + 4;
           }
         } catch (e) { /* imagem inválida — segue só com as tabelas */ }
+        return;
+      }
+      /* ASSINATURAS: o PDF saía sem o bloco de assinaturas (carimbo do
+         profissional, linha do paciente) — no termo enviado ao portal e no
+         backup do finalizado. Lado a lado, como na folha. */
+      if (cls.includes('pp-signature-area')) {
+        const caixas = Array.from(node.querySelectorAll('.pp-signature')).filter(b => !b.parentElement.closest('.pp-signature'));
+        if (!caixas.length) return;
+        const larg = contentW / caixas.length, hImg = 16;
+        const linhasDe = b => String(b.innerText || b.textContent || '').split('\n').map(l => l.trim()).filter(Boolean);
+        const maxLinhas = Math.max(...caixas.map(b => linhasDe(b).length), 1);
+        novaPaginaSePreciso(hImg + 8 + maxLinhas * 4.2);
+        y += 4;
+        const y0 = y;
+        caixas.forEach((b, i) => {
+          const cx = M + larg * i + larg / 2;
+          try {
+            const img = b.querySelector('img');
+            const src = img ? img.getAttribute('src') || '' : '';
+            if (src.startsWith('data:image')) {
+              const nw = img.naturalWidth || 400, nh = img.naturalHeight || 120;
+              const w = Math.min(larg - 10, 60, hImg * nw / Math.max(1, nh)), h = Math.min(hImg, w * nh / Math.max(1, nw));
+              doc.addImage(src, src.indexOf('image/jpeg') > 0 ? 'JPEG' : 'PNG', cx - w / 2, y0 + hImg - h, w, h);
+            }
+          } catch (e) {}
+          doc.setDrawColor(60); doc.line(cx - Math.min(35, larg / 2 - 5), y0 + hImg + 1, cx + Math.min(35, larg / 2 - 5), y0 + hImg + 1);
+          let yy = y0 + hImg + 5;
+          linhasDe(b).forEach((l, k) => {
+            doc.setFont('helvetica', k === 0 ? 'bold' : 'normal'); doc.setFontSize(k === 0 ? 9 : 7.5); doc.setTextColor(k === 0 ? 20 : 80);
+            doc.splitTextToSize(l, larg - 6).forEach(p => { doc.text(p, cx, yy, { align: 'center' }); yy += k === 0 ? 4.2 : 3.4; });
+          });
+        });
+        doc.setTextColor(0);
+        y = y0 + hImg + 5 + maxLinhas * 4.2 + 2;
         return;
       }
       if (!txt) return;

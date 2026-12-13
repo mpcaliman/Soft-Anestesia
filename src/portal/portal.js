@@ -602,18 +602,33 @@
   function assinarSoft(d, hash) {
     const q = quadroAssinatura();
     const nome = el('input', { type: 'text', maxlength: '120', autocomplete: 'name' });
-    const souResp = el('input', { type: 'checkbox' });
+    /* QUEM ASSINA: o próprio paciente, ou um terceiro / responsável (paciente
+       com dificuldade com o celular, menor de idade…) que se identifica aqui */
+    const euMesmo = el('input', { type: 'radio', name: 'pt-quem', value: 'paciente' });
+    const terceiro = el('input', { type: 'radio', name: 'pt-quem', value: 'terceiro' });
     const respCpf = mascaraCpf(el('input', { type: 'text', inputmode: 'numeric', maxlength: '14' }));
-    const blocoResp = el('div', { class: 'pt-oculto' }, campo('CPF do responsável', respCpf));
+    const tNasc = campoData();
+    const vinculo = el('input', { type: 'text', maxlength: '60', placeholder: 'Ex.: filha, esposo, mãe, cuidadora' });
+    const blocoResp = el('div', { class: 'pt-oculto pt-terceiro' },
+      el('p', { class: 'pt-meta', text: 'Preencha com os SEUS dados (de quem está assinando pelo paciente).' }),
+      campo('CPF de quem assina', respCpf, true), campo('Data de nascimento de quem assina', tNasc, true),
+      campo('Grau de parentesco / vínculo com o paciente', vinculo, true));
+    const sug = d.responsavel && d.responsavel.nome ? d.responsavel : null;
+    if (sug) { terceiro.checked = true; nome.value = sug.nome; vinculo.value = sug.vinculo || ''; } else euMesmo.checked = true;
     const foto = el('input', { type: 'file', accept: 'image/*', capture: 'user' });
     const previa = el('img', { class: 'pt-selfie pt-oculto', alt: 'Selfie' });
     let selfie = '';
     const erro = msg('pt-erro pt-oculto', '');
     const btn = botao('Assinar', enviar); btn.disabled = true;
-    const atualizar = () => { blocoResp.classList.toggle('pt-oculto', !souResp.checked);
-      btn.disabled = q.vazio() || !selfie || nome.value.trim().split(/\s+/).length < 2 || (souResp.checked && !cpfValido(respCpf.value)); };
-    [nome, souResp, respCpf].forEach(i => { i.addEventListener('input', atualizar); i.addEventListener('change', atualizar); });
+    const ehTerceiro = () => terceiro.checked;
+    const atualizar = () => { blocoResp.classList.toggle('pt-oculto', !ehTerceiro());
+      rotNome.textContent = ehTerceiro() ? 'Seu nome completo (de quem assina)' : 'Nome completo do paciente';
+      btn.disabled = q.vazio() || !selfie || nome.value.trim().split(/\s+/).length < 2 ||
+        (ehTerceiro() && (!cpfValido(respCpf.value) || !tNasc.iso || vinculo.value.replace(/[^A-Za-zÀ-ÿ]/g, '').length < 3)); };
+    const campoNome = campo('Nome completo do paciente', nome, true), rotNome = campoNome.querySelector('label').firstChild;
+    [nome, euMesmo, terceiro, respCpf, tNasc, vinculo].forEach(i => { i.addEventListener('input', atualizar); i.addEventListener('change', atualizar); });
     q.c.addEventListener('assinou', atualizar);
+    try { atualizar(); } catch (e) {}
     foto.addEventListener('change', async () => {
       const arq = foto.files && foto.files[0]; if (!arq) return;
       try { selfie = await reduzirFoto(arq); previa.src = selfie; previa.classList.remove('pt-oculto'); } catch (e) { selfie = ''; erro.textContent = e.message; erro.classList.remove('pt-oculto'); }
@@ -622,8 +637,9 @@
     async function enviar() {
       btn.disabled = true; btn.textContent = 'Assinando…'; erro.classList.add('pt-oculto');
       try {
-        const r = await chamar('assinar', { sessao: estado.sessao, id: d.id, hash_visto: hash, concordo: true, nome: nome.value, responsavel: souResp.checked,
-          responsavel_cpf: respCpf.value, assinatura: q.png(), selfie: selfie.split(',')[1] });
+        const r = await chamar('assinar', { sessao: estado.sessao, id: d.id, hash_visto: hash, concordo: true, nome: nome.value,
+          quem: ehTerceiro() ? 'terceiro' : 'paciente', responsavel: ehTerceiro(), responsavel_cpf: ehTerceiro() ? respCpf.value : '',
+          terceiro_nascimento: ehTerceiro() ? tNasc.iso : '', vinculo: ehTerceiro() ? vinculo.value : '', assinatura: q.png(), selfie: selfie.split(',')[1] });
         tela(card('Termo assinado ✅', msg('pt-ok', 'Assinatura registrada. Código de verificação: ' + r.codigo),
           botao('⬇️ Baixar minha cópia', () => baixar(r.pdf, 'termo_assinado_' + r.codigo + '.pdf')),
           el('p'), botao('Voltar', recarregarArea, 'pt-sec')));
@@ -631,8 +647,10 @@
     }
     tela(voltar(() => abrirTermo(d)),
       card('1. Assine no quadro', q.c, botao('Limpar', () => { q.limpar(); atualizar(); }, 'pt-sec pt-peq')),
-      card('2. Quem assina', campo('Nome completo de quem assina', nome),
-        el('label', { class: 'pt-check' }, souResp, el('span', { text: 'Sou o responsável legal pelo paciente' })), blocoResp),
+      card('2. Quem assina',
+        el('label', { class: 'pt-check' }, euMesmo, el('span', { text: '✍️ Eu mesmo (sou o paciente)' })),
+        el('label', { class: 'pt-check' }, terceiro, el('span', { text: '👥 Terceiro / responsável — vou assinar pelo paciente' })),
+        campoNome, blocoResp),
       card('3. Selfie de confirmação', el('p', { class: 'pt-meta', text: 'Tire uma foto do rosto de quem está assinando. A foto fica guardada só como comprovação desta assinatura e não aparece no documento.' }), foto, previa),
       erro, btn);
     setTimeout(q.preparar, 50);

@@ -220,11 +220,11 @@ window.pacienteConectado = (() => {
      📇 Contatos — o que foi enviado a cada paciente e o que ele respondeu;
      ✏️ Textos — o que o paciente lê no portal e as mensagens prontas;
      ⚙️ Configurações — portal, WhatsApp, e-mail, agenda online. */
-  let abaAtual = 'novidades', busca = '';
+  let abaAtual = 'novidades', busca = '', tcleFiltro = 'pendentes';
   const quando = iso => { const d = Date.parse(iso || ''); return d ? new Date(d).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''; };
   const pp = () => window.portalPaciente || null;
   function aba(nome) {
-    abaAtual = ['novidades', 'contatos', 'textos', 'config'].indexOf(nome) >= 0 ? nome : 'novidades';
+    abaAtual = ['novidades', 'contatos', 'tcle', 'textos', 'config'].indexOf(nome) >= 0 ? nome : 'novidades';
     render();
   }
   /* contatos feitos: WhatsApp da clínica, e-mail, mensagens pelo aparelho e as respostas */
@@ -257,9 +257,6 @@ window.pacienteConectado = (() => {
     if (resp.length) out.push('<h3 class="at-tit">💬 Respostas do WhatsApp (7 dias)</h3>' + resp.map(a => '<div class="cx-item"><span><b>' + esc(a.paciente || '') + '</b> · ' + esc(dataBR(a.data)) + ' ' + esc(String(a.hora || '').slice(0, 5)) +
       ' → ' + esc(a._wa.resposta) + (a._wa.pediuRemarcar ? ' <b style="color:#b26a00">pediu para remarcar</b>' : '') + '</span><button type="button" class="btn btn-xs" data-cx-ag="' + esc(a._id) + '">Abrir</button>' +
       '<button type="button" class="btn btn-xs" data-cx-msg="' + esc(a._id) + '">💬</button></div>').join(''));
-    /* termos enviados que ainda não voltaram assinados */
-    const pend = (store.list('termo') || []).filter(t => t && t._portal && t._portal.status === 'pendente');
-    if (pend.length) out.push('<h3 class="at-tit">📝 Termos aguardando assinatura (' + pend.length + ')</h3>' + pend.map(t => '<div class="cx-item"><span><b>' + esc(t.nome || t.paciente_nome || '') + '</b> · enviado ' + esc(quando(t._portal.enviadoEm)) + '</span></div>').join(''));
     const html = out.filter(Boolean).join('');
     return html || '<p class="at-vazio">Nada novo. Quando o paciente agendar, remarcar, desmarcar, entrar na lista de espera, assinar o termo ou responder o WhatsApp, aparece aqui.</p>';
   }
@@ -382,10 +379,12 @@ window.pacienteConectado = (() => {
       host.innerHTML = '';
       const cp = document.getElementById('cx-config-portal'); if (cp) { cp.innerHTML = htmlConfigPortal(); ligar(cp); }
     } else {
+      const P0 = pp();
       host.innerHTML = abaAtual === 'contatos' ? htmlContatos() : abaAtual === 'textos' ? htmlTextos()
+        : abaAtual === 'tcle' ? (P0 && P0.htmlTclePortal ? P0.htmlTclePortal(tcleFiltro, busca) : '')
         : '<section class="card no-collapse"><div class="card-body"><div id="cx-alertas-host">' + novidades() + '</div></div></section>';
       ligar(host);
-      try { const P = pp(); if (P && abaAtual === 'novidades') { P.ligarAlertas(host); P.ligarEspera(host); if (P.ligarTclePendentes) P.ligarTclePendentes(host); } } catch (e) {}
+      try { const P = pp(); if (P && abaAtual === 'novidades') { P.ligarAlertas(host); P.ligarEspera(host); } if (P && P.ligarTclePendentes && (abaAtual === 'novidades' || abaAtual === 'tcle')) P.ligarTclePendentes(host); } catch (e) {}
     }
     try { if (pp() && !render._esperaLida) { render._esperaLida = true; pp().carregarEspera().then(l => { if (l && l.length) render(); }); } } catch (e) {}
     try { if (pp() && !pp().cfg() && !render._cfgPedida) { render._cfgPedida = true; pp().carregarConfig().then(c => { if (c) render(); }); } } catch (e) {}
@@ -402,6 +401,7 @@ window.pacienteConectado = (() => {
       const mp = ev.target.closest('[data-cx-msg]'); if (mp) { msgProntas.escolher(mp.dataset.cxMsg); return; }
       const pc = ev.target.closest('[data-cx-pac]'); if (pc) { try { ui.navegar('pacientes'); pacientes.editar(pc.dataset.cxPac); } catch (e) {} return; }
       const ag = ev.target.closest('[data-cx-ag]'); if (ag) { try { ui.navegar('agenda'); agenda.editar(ag.dataset.cxAg); } catch (e) {} return; }
+      const tf = ev.target.closest('[data-tcle-filtro]'); if (tf) { tcleFiltro = tf.dataset.tcleFiltro; render(); return; }
       if (ev.target.closest('[data-cx-salvar-textos]')) { salvarTextos(host).then(() => render()); return; }
       if (ev.target.closest('[data-cx-msgs]')) { msgProntas.editar(); return; }
       if (ev.target.closest('[data-cx-horarios]')) { portalPaciente.editarHorarios(); return; }

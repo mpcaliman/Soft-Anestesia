@@ -311,7 +311,13 @@ export function createPortalHandler({ env, getUser, db, storage, pdf, agora = ()
     return { id: p.id, protocolo: p.protocolo, tipo: (t && t.rot) || p.tipo, data: doDia(ini), hora: daHora(ini), local: p.local || '',
       status: p.status, podeAlterar: ATIVOS.includes(p.status) && ini - agora() >= prazo };
   };
-  const resumoDoc = (d) => ({ id: d.id, tipo: d.tipo, titulo: d.titulo, status: d.status, assinado: d.status === 'assinado' || d.status === 'assinado_govbr' });
+  /* responsavel: nome e vínculo do responsável que a equipe anotou no termo —
+     o portal já abre "Terceiro / responsável" com eles preenchidos */
+  const resumoDoc = (d) => {
+    const sug = d.status === 'pendente' && d.evidencias && d.evidencias.responsavel_sugerido;
+    return { id: d.id, tipo: d.tipo, titulo: d.titulo, status: d.status, assinado: d.status === 'assinado' || d.status === 'assinado_govbr',
+      responsavel: sug && sug.nome ? { nome: texto(sug.nome, 120), vinculo: texto(sug.vinculo, 60) } : null };
+  };
 
   async function meus(org, s) {
     const cfg = await db.config(org) || {};
@@ -495,11 +501,22 @@ export function createPortalHandler({ env, getUser, db, storage, pdf, agora = ()
       if (d.status !== 'pendente') return json({ erro: 'Este termo já foi assinado.' }, 409);
       if (c.concordo !== true) return json({ erro: 'Marque "Li, compreendi e concordo".' }, 400);
       if (c.hash_visto !== d.pdf_hash) return json({ erro: 'O termo mudou. Abra de novo antes de assinar.' }, 409);
-      const nome = texto(c.nome, 120);
+      /* a folha de assinatura usa a fonte padrão do PDF (Latin-1): emoji e
+         outros símbolos sairiam como erro na hora de gerar o arquivo */
+      const latin1 = (t) => String(t || '').replace(/[^\x20-\x7E\u00A0-\u00FF]/g, '').replace(/\s+/g, ' ').trim();
+      const nome = latin1(texto(c.nome, 120));
       if (nome.split(' ').filter(Boolean).length < 2) return json({ erro: 'Digite o nome completo de quem assina.' }, 400);
-      const resp = c.responsavel === true;
+      /* quem assina: o próprio paciente, ou um terceiro / responsável que se
+         identifica no portal (nome, CPF, nascimento e vínculo escrito por ele) */
+      const terceiro = c.quem === 'terceiro';
+      const resp = terceiro || c.responsavel === true;
       const respCpf = digitos(c.responsavel_cpf);
-      if (resp && !cpfValido(respCpf)) return json({ erro: 'CPF do responsável inválido.' }, 400);
+      if (resp && !cpfValido(respCpf)) return json({ erro: terceiro ? 'CPF de quem assina inválido.' : 'CPF do responsável inválido.' }, 400);
+      const tNasc = terceiro ? texto(c.terceiro_nascimento, 10) : '';
+      const vinculo = terceiro ? latin1(texto(c.vinculo, 60)) : '';
+      if (terceiro && (!dataValida(tNasc) || Date.parse(tNasc + 'T12:00:00Z') > agora())) return json({ erro: 'Data de nascimento de quem assina inválida.' }, 400);
+      if (terceiro && vinculo.replace(/[^A-Za-zÀ-ÿ]/g, '').length < 3) return json({ erro: 'Escreva o grau de parentesco ou o vínculo com o paciente.' }, 400);
+      const papel = terceiro ? 'Terceiro / responsável' : (resp ? 'Responsável legal' : 'Paciente');
       const assin = deB64(c.assinatura), selfie = deB64(c.selfie);
       if (!assin || tipoDoArquivo(assin) !== 'image/png' || assin.length > 400 * 1024) return json({ erro: 'Assinatura inválida. Assine de novo no quadro.' }, 400);
       if (!selfie || !/^image\/(jpeg|png)$/.test(tipoDoArquivo(selfie)) || selfie.length > 3 * 1024 * 1024) return json({ erro: 'Selfie inválida. Tire a foto de novo.' }, 400);
@@ -511,11 +528,12 @@ export function createPortalHandler({ env, getUser, db, storage, pdf, agora = ()
       await storage.put(base + '-assinatura.png', assin, 'image/png');
       await storage.put(base + '-selfie.' + (tipoDoArquivo(selfie) === 'image/png' ? 'png' : 'jpg'), selfie, tipoDoArquivo(selfie));
       const original = await storage.get(d.pdf_path);
-      const assinado = await pdf.assinar(original, { assinaturaPng: assin, nome, papel: resp ? 'Responsável legal' : 'Paciente',
-        cpf: cpfMascarado(resp ? respCpf : ''), quando, pdfHash: d.pdf_hash, hashAssinatura, codigo, selfieRegistro: codigo });
+      const assinado = await pdf.assinar(original, { assinaturaPng: assin, nome, papel,
+        cpf: cpfMascarado(resp ? respCpf : ''), nascimento: tNasc ? tNasc.split('-').reverse().join('/') : '', vinculo, quando, pdfHash: d.pdf_hash, hashAssinatura, codigo, selfieRegistro: codigo });
       await storage.put(base + '-assinado.pdf', assinado, 'application/pdf');
       await db.atualizarDocumento(d.id, { status: 'assinado', metodo: 'soft', assinado_path: base + '-assinado.pdf', assinado_em: quando, processado_em: null,
-        evidencias: { em: quando, nome, papel: resp ? 'responsavel' : 'paciente', responsavel_cpf_hash: resp ? await sha256(respCpf) : null,
+        evidencias: { em: quando, nome, papel: terceiro ? 'terceiro' : (resp ? 'responsavel' : 'paciente'), responsavel_cpf_hash: resp ? await sha256(respCpf) : null,
+          vinculo: vinculo || null, terceiro_nascimento: tNasc || null,
           pdf_hash_visto: c.hash_visto, hash_assinatura: hashAssinatura, codigo, assinatura_sha256: hAssin, selfie_sha256: hSelfie,
           assinatura_path: base + '-assinatura.png', selfie_path: base + '-selfie.' + (tipoDoArquivo(selfie) === 'image/png' ? 'png' : 'jpg'),
           rede_hash: await sha256(c.org + '|' + ipDe(req)), navegador: texto(req.headers.get('user-agent'), 200) } });
@@ -596,13 +614,15 @@ export function createPortalHandler({ env, getUser, db, storage, pdf, agora = ()
       const bytes = deB64(c.pdf);
       if (!bytes || tipoDoArquivo(bytes) !== 'application/pdf' || bytes.length > 8 * 1024 * 1024) return json({ erro: 'PDF inválido.' }, 400);
       const ref = texto(c.ref, 120) || null;
+      const sug = c.responsavel && typeof c.responsavel === 'object' ? { nome: texto(c.responsavel.nome, 120), vinculo: texto(c.responsavel.vinculo, 60) } : null;
       if (ref && tipo === 'tcle') await db.cancelarDocumentosRef(c.org, ref);
       const id = crypto.randomUUID();
       const path = c.org + '/docs/' + id + '.pdf';
       await storage.put(path, bytes, 'application/pdf');
       await db.inserirDocumento({ id, organization_id: c.org, tipo, titulo: texto(c.titulo, 120) || (tipo === 'tcle' ? 'Termo de consentimento' : 'Documento'),
         ref, cpf_hash: await cpfHash(c.org, v.cpf), nascimento: v.nascimento, primeiro_nome: primeiroNome(c.nome),
-        pdf_path: path, pdf_hash: await sha256(bytes), status: tipo === 'tcle' ? 'pendente' : 'disponivel', criado_por: u.id });
+        pdf_path: path, pdf_hash: await sha256(bytes), status: tipo === 'tcle' ? 'pendente' : 'disponivel', criado_por: u.id,
+        evidencias: sug && sug.nome ? { responsavel_sugerido: sug } : {} });
       return json({ ok: true, id });
     },
     async staff_arquivo(c) {

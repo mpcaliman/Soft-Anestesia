@@ -658,6 +658,15 @@ const historico = {
        não dizia desde quando o paciente existe aqui nem QUAL cobrança está em
        aberto, que é o que se quer saber ao abrir a história dele. */
     const cadastroHtml = historico._prontCadastro(nq, norm, contexto);
+    /* resumo: TCLE enviados ao portal — pendentes e assinados */
+    let tcleResumo = '';
+    try {
+      const sts = eventos.filter(ev => ev.mod === 'termo').map(ev => portalPaciente.statusTcle(ev.it)).filter(Boolean);
+      const np = sts.filter(x => x === 'aguardando').length, na = sts.filter(x => x === 'assinado').length;
+      if (sts.length) tcleResumo = '<div class="pront-tcle-resumo" style="font-size:.78rem;margin-top:6px">📲 TCLE no portal: ' +
+        (np ? '<b style="color:#8a5a00">' + np + ' com assinatura pendente</b>' : '') + (np && na ? ' · ' : '') +
+        (na ? '<b style="color:#1e7a3c">' + na + ' assinado(s) ✅</b>' : '') + '</div>';
+    } catch (e) {}
     const financeiroHtml = historico._prontFinanceiro(eventos);
     /* Anexos de todos os registros */
     let anexosHtml = '';
@@ -684,6 +693,7 @@ const historico = {
         <span style="font-size:.76rem;color:var(--text-mute)"> — ${eventos.length} registro(s)</span>
         <div style="margin-top:4px">${chips}</div>
         ${resumoFin}
+        ${tcleResumo}
         ${cadastroHtml}
       </div>
       ${financeiroHtml}
@@ -768,6 +778,10 @@ const historico = {
       cor = '#8a6d00';
     }
     const anexos = (ev.it._docs && ev.it._docs.length) ? ' 📎' + ev.it._docs.length : '';
+    /* TCLE no portal: pendente ou assinado, no próprio chip */
+    if (ev.mod === 'termo') {
+      try { const st = portalPaciente.statusTcle(ev.it); if (st === 'aguardando') extra += ' · 📲 assinatura pendente'; else if (st === 'assinado') extra += ' · ✅ assinado no portal'; } catch (e) {}
+    }
     const det = historico._detalheItem(ev.mod, ev.it) || '';
     return '<button type="button" class="pront-chip" ' +
       'style="border-color:' + cor + '" ' +
@@ -795,6 +809,7 @@ const historico = {
       html += '<div class="pront-bloco">' +
         '<div class="pront-bloco-tit">' + titulo + '</div>' +
         '<div class="pront-bloco-chips">' + g.itens.map(historico._prontChip).join('') + '</div>' +
+        g.itens.filter(x => x.mod === 'termo').map(x => { try { return portalPaciente.htmlTcleLinha(x.it); } catch (e) { return ''; } }).join('') +
         '</div>';
     });
     return html;

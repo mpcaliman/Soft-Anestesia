@@ -5,7 +5,7 @@ O portal é uma página simples (`portal.html`) que o paciente abre pelo link ge
 - agenda nos horários que você liberou;
 - entra na lista de espera quando não há vaga;
 - remarca ou desmarca a consulta;
-- assina o termo de consentimento (TCLE) e baixa documentos.
+- assina o termo de consentimento (TCLE) — só o termo: pré e prontuário nunca vão ao portal.
 
 Para remarcar, desmarcar ou ver os documentos, entra com o **CPF e a data de nascimento**.
 
@@ -61,6 +61,15 @@ O `--no-verify-jwt` é necessário porque o paciente não tem login. Mesmo assim
 ## 2e. Nova versão da função (slots por tipo e bloqueio de período — 11/12)
 
 Sem migração. Em **Edge Functions → portal → Code**, troque o `index.ts` pelo arquivo novo e clique em **Deploy** (Verify JWT desligado). Até esse passo, o portal continua usando a duração de cada tipo e ignora os períodos bloqueados (os horários bloqueados um a um já valem).
+
+## 2f. Nova versão da função (TCLE por terceiro / responsável — 13/12)
+
+Sem migração. Troque o `index.ts` da função **portal** pelo arquivo novo e clique em **Deploy** (Verify JWT desligado).
+
+- Ao assinar, o portal pergunta **quem assina**: o próprio paciente, ou **terceiro / responsável**. O terceiro preenche o próprio nome, CPF, data de nascimento e escreve o grau de parentesco ou vínculo. Depois faz o mesmo de sempre: desenho e selfie.
+- A folha de assinatura do PDF registra nome, CPF mascarado, nascimento e vínculo de quem assinou. Nas evidências, o CPF fica só como hash.
+- Se o termo tiver **responsável legal** marcado, o portal já abre em "terceiro / responsável" com o nome e o vínculo preenchidos.
+- Criança sem CPF: o portal abre com o **CPF do responsável** (campo Documento do responsável no termo) + a **data de nascimento da criança**.
 
 ## 3. Horários (Agenda)
 
