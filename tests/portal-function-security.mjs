@@ -234,6 +234,27 @@ assert.equal(tipoDoArquivo(PDF), 'application/pdf'); assert.equal(tipoDoArquivo(
   assert.equal((await call(h, 'govbr', { sessao: e.d.sessao, id: ult.id, pdf: pdfAssinado.toString('base64') })).status, 200);
   assert.equal(ult.status, 'assinado_govbr');
   ok('gov.br: só PDF com assinatura digital; reenvio cancela o termo pendente anterior');
+  /* terceiro / responsável: identifica-se no portal (nome, CPF, nascimento, vínculo) */
+  {
+    const { h: h3, t: t3 } = montar();
+        const env3 = await call(h3, 'staff_documento', { tipo: 'tcle', ref: 'termo-3', nome: 'Joao Sintetico', cpf: CPF, nascimento: '1980-05-01', pdf: PDF.toString('base64'),
+      responsavel: { nome: 'Ana Responsavel Teste', vinculo: 'filha' } }, { jwt: 'jwt-ok' });
+    const e3 = await call(h3, 'entrar', { cpf: CPF, nascimento: '1980-05-01' });
+    assert.deepEqual(e3.d.documentos[0].responsavel, { nome: 'Ana Responsavel Teste', vinculo: 'filha' }, 'o portal recebe só nome e vínculo sugeridos');
+    const d3 = await call(h3, 'documento', { sessao: e3.d.sessao, id: env3.d.id });
+    const b3 = { sessao: e3.d.sessao, id: env3.d.id, hash_visto: d3.d.hash, nome: 'Ana Responsavel Teste 😀', concordo: true, assinatura: PNG.toString('base64'), selfie: JPG.toString('base64'),
+      quem: 'terceiro', responsavel: true, responsavel_cpf: CPF2, terceiro_nascimento: '1975-03-02', vinculo: 'filha' };
+    assert.equal((await call(h3, 'assinar', Object.assign({}, b3, { responsavel_cpf: '11111111111' }))).status, 400, 'CPF de quem assina válido');
+    assert.equal((await call(h3, 'assinar', Object.assign({}, b3, { terceiro_nascimento: '2099-01-01' }))).status, 400, 'nascimento válido');
+    assert.equal((await call(h3, 'assinar', Object.assign({}, b3, { vinculo: ' ' }))).status, 400, 'vínculo escrito');
+    const a3 = await call(h3, 'assinar', b3);
+    assert.equal(a3.status, 200);
+    const x3 = t3.docs.find(d => d.id === env3.d.id);
+    assert.equal(x3.evidencias.papel, 'terceiro'); assert.equal(x3.evidencias.vinculo, 'filha'); assert.equal(x3.evidencias.terceiro_nascimento, '1975-03-02');
+    assert.equal(x3.evidencias.nome, 'Ana Responsavel Teste', 'emoji sai do nome (fonte do PDF)');
+    assert.ok(!JSON.stringify(x3.evidencias).includes(CPF2), 'CPF de quem assina só como hash');
+    ok('TCLE por terceiro / responsável: CPF, nascimento e vínculo obrigatórios; evidência com papel e vínculo; CPF só como hash');
+  }
   /* arquivos só da própria clínica */
   assert.equal((await call(h, 'staff_arquivo', { path: OUTRA + '/docs/x.pdf' }, { jwt: 'jwt-ok' })).status, 403);
   assert.equal((await call(h, 'staff_arquivo', { path: d0.assinado_path }, { jwt: 'jwt-ok' })).status, 200);

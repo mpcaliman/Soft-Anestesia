@@ -903,7 +903,9 @@ window.portalPaciente = (() => {
   function enviados() { try { const x = JSON.parse(localStorage.getItem(ENV_KEY()) || '{}'); return x && typeof x === 'object' ? x : {}; } catch (e) { return {}; } }
   function marcarEnviado(id, info) {
     if (!id) return;
-    try { const m = enviados(); m[id] = Object.assign({}, m[id] || {}, { docId: info.docId, status: info.status, em: info.enviadoEm || info.em || m[id] && m[id].em || new Date().toISOString(), path: info.path || (m[id] || {}).path || '' });
+    try { const m = enviados(); const ant = m[id] || {};
+      m[id] = Object.assign({}, ant, { docId: info.docId, status: info.status, em: info.enviadoEm || info.em || ant.em || new Date().toISOString(), path: info.path || ant.path || '',
+        enviadoEm: info.enviadoEm || ant.enviadoEm || ant.em || '', assinadoEm: info.assinadoEm || ant.assinadoEm || '', assinante: info.assinante || ant.assinante || null, codigo: info.codigo || ant.codigo || '' });
       const ks = Object.keys(m); if (ks.length > 500) ks.sort((x, y) => String(m[x].em).localeCompare(String(m[y].em))).slice(0, ks.length - 500).forEach(k => delete m[k]);
       localStorage.setItem(ENV_KEY(), JSON.stringify(m)); } catch (e) {}
   }
@@ -948,8 +950,11 @@ window.portalPaciente = (() => {
     const t = store.getById('termo', termoId);
     const nome = (ide && ide.nome) || (t && t.nome) || '';
     const cel = (ide && ide.celular) || '';
-    const txt = msgTcle(nome);
-    modal.open('📲 TCLE enviado ao portal', '<p style="font-size:.9rem;margin:0 0 8px">O termo de <b>' + esc(nome) + '</b> já está no portal. Avise o paciente:</p>' +
+    const resp = (ide && ide.responsavel) || responsavelDoTermo(t);
+    const txt = msgTcle(resp ? resp.nome : nome);
+    modal.open('📲 TCLE enviado ao portal', '<p style="font-size:.9rem;margin:0 0 8px">O termo de <b>' + esc(nome) + '</b> já está no portal. Avise ' +
+      (resp ? 'o responsável, <b>' + esc(resp.nome) + '</b>' + (resp.vinculo ? ' (' + esc(resp.vinculo) + ')' : '') : 'o paciente') + ':</p>' +
+      (ide && ide.cpfDoResponsavel ? '<p style="font-size:.8rem;margin:0 0 6px;color:#8a5a00">Para abrir o portal: CPF do responsável + data de nascimento do paciente.</p>' : '') +
       '<textarea id="tcle-msg" rows="7" style="width:100%">' + esc(txt) + '</textarea>' +
       (cel ? '' : '<p style="font-size:.8rem;color:var(--text-mute);margin:6px 0 0">Sem celular no cadastro: copie a mensagem e envie pelo seu WhatsApp.</p>'),
       (cel ? '<button type="button" class="btn btn-success" data-tcle-op="wa">💬 Enviar pelo WhatsApp</button>' : '') +
@@ -1000,6 +1005,65 @@ window.portalPaciente = (() => {
     }
     return enviarTermoParaAssinatura({ jaConfirmado: true, depois: fim });
   }
+  /* tudo o que se sabe do TCLE no portal: envio, assinatura, quem assinou */
+  function infoTcle(t) {
+    const st = statusTcle(t); if (!st) return null;
+    const p = t._portal || {}, m = enviados()[t._id] || {};
+    const ad = (t._adendos || []).slice().reverse().find(a => a && a.motivo === 'assinatura_portal') || {};
+    return { status: st, enviadoEm: p.enviadoEm || m.enviadoEm || (st === 'aguardando' ? m.em : '') || '',
+      assinadoEm: st === 'assinado' ? (p.assinadoEm || ad._portalEm || m.assinadoEm || (p.status !== 'pendente' ? p.em : '') || '') : '',
+      assinante: p.assinante || ad._portalAssinante || m.assinante || null, codigo: p.codigo || ad._portalCodigo || m.codigo || '',
+      path: p.path || ad._portalPath || m.path || '' };
+  }
+  const quandoBR = iso => { const d = Date.parse(iso || ''); return d ? new Date(d).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''; };
+  function quemAssinou(a) {
+    if (!a || !a.nome) return '';
+    if (a.papel === 'paciente') return 'pelo paciente';
+    if (a.papel === 'govbr') return 'pelo gov.br';
+    return 'por ' + a.nome + (a.vinculo ? ' (' + a.vinculo + ')' : a.papel === 'responsavel' ? ' (responsável legal)' : '');
+  }
+  /* uma linha para o prontuário e a linha do tempo: enviado / assinado, e o
+     botão para baixar o termo assinado */
+  function htmlTcleLinha(t) {
+    const i = t && infoTcle(t); if (!i) return '';
+    const partes = [];
+    if (i.enviadoEm) partes.push('📲 Enviado ao portal em ' + quandoBR(i.enviadoEm));
+    if (i.status === 'assinado') partes.push('✍️ Assinado ' + (quemAssinou(i.assinante) || 'no portal') + (i.assinadoEm ? ' em ' + quandoBR(i.assinadoEm) : '') + (i.codigo ? ' · código ' + i.codigo : ''));
+    else partes.push('⏳ assinatura pendente no portal');
+    return '<div class="tcle-linha" style="font-size:.76rem;margin-top:3px;color:' + (i.status === 'assinado' ? '#1e7a3c' : '#8a5a00') + '">' + esc(partes.join(' · ')) +
+      (i.status === 'assinado' && i.path ? ' <button type="button" class="btn btn-xs" data-tcle-id="' + esc(t._id) + '" onclick="event.stopPropagation(); portalPaciente.baixarTermoAssinado(this.getAttribute(\'data-tcle-id\'))">⬇️ Termo assinado</button>' : '') + '</div>';
+  }
+  /* Paciente conectado → 📲 TCLE no portal: todos os termos enviados */
+  function listaTcle(filtro, busca) {
+    const n = x => utils.semAcento(String(x || '')).toLowerCase();
+    const q = n(busca).trim();
+    return (store.list('termo') || []).map(t => ({ t, i: t && infoTcle(t) })).filter(x => x.i &&
+      (filtro === 'pendentes' ? x.i.status === 'aguardando' : filtro === 'assinados' ? x.i.status === 'assinado' : true) &&
+      (!q || n(x.t.nome).indexOf(q) >= 0 || n(x.t.procedimento).indexOf(q) >= 0))
+      .sort((a, b) => String(b.i.assinadoEm || b.i.enviadoEm || '').localeCompare(String(a.i.assinadoEm || a.i.enviadoEm || '')));
+  }
+  function htmlTclePortal(filtro, busca) {
+    filtro = filtro || 'pendentes';
+    const todos = listaTcle('todos', '');
+    const conta = f => todos.filter(x => f === 'todos' || (f === 'pendentes' ? x.i.status === 'aguardando' : x.i.status === 'assinado')).length;
+    const l = listaTcle(filtro, busca);
+    const bt = (f, rot) => '<button type="button" class="btn btn-xs' + (filtro === f ? ' btn-primary' : '') + '" data-tcle-filtro="' + f + '">' + rot + ' (' + conta(f) + ')</button>';
+    return '<section class="card no-collapse"><div class="card-body"><h3 class="at-tit">📲 TCLE no portal</h3>' +
+      '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px">' + bt('pendentes', '⏳ Pendentes') + bt('assinados', '✅ Assinados') + bt('todos', 'Todos') +
+      '<input type="search" id="cx-busca" placeholder="Buscar paciente ou procedimento" value="' + esc(busca || '') + '" style="flex:1;min-width:180px"></div>' +
+      (l.length ? l.map(({ t, i }) => '<div class="cx-item" data-tcle-item="' + esc(t._id) + '"><span style="flex:1;min-width:220px"><b>' + esc(t.nome || '') + '</b>' +
+        (t.procedimento ? ' · ' + esc(t.procedimento) : '') + ' <small style="font-weight:600;color:' + (i.status === 'assinado' ? '#1e7a3c' : '#8a5a00') + '">' +
+        (i.status === 'assinado' ? '✅ assinado' : '⏳ pendente') + '</small>' + htmlTcleLinha(t) + '</span>' +
+        '<button type="button" class="btn btn-xs" data-tcle-ver="' + esc(t._id) + '">👁 Ver termo</button>' +
+        (i.status === 'aguardando' ? '<button type="button" class="btn btn-xs" data-tcle-avisar="' + esc(t._id) + '">💬 Avisar de novo</button>' : '') + '</div>').join('')
+        : '<p class="at-vazio">' + (filtro === 'pendentes' ? 'Nenhum termo esperando assinatura.' : 'Nenhum termo encontrado.') + '</p>') +
+      '<p style="font-size:.76rem;color:var(--text-mute);margin:8px 0 0">O termo vai ao portal quando você salva ou finaliza o TCLE e confirma o envio. O paciente — ou um terceiro / responsável que se identifica — assina com CPF + data de nascimento do paciente.</p>' +
+      '</div></section>';
+  }
+  function verTermo(id) {
+    const t = store.getById('termo', id); if (!t) return;
+    try { ui.navegar('termo'); termo.carregar(t); } catch (e) {}
+  }
   /* Paciente conectado → Novidades: termos esperando a assinatura */
   function htmlTclePendentes() {
     const l = (store.list('termo') || []).filter(t => t && statusTcle(t) === 'aguardando');
@@ -1009,14 +1073,18 @@ window.portalPaciente = (() => {
   }
   function ligarTclePendentes(host) {
     if (!host || host._tcleLigado) return; host._tcleLigado = true;
-    host.addEventListener('click', ev => { const b = ev.target.closest('[data-tcle-avisar]'); if (!b) return;
+    host.addEventListener('click', ev => {
+      const v = ev.target.closest('[data-tcle-ver]'); if (v) { verTermo(v.dataset.tcleVer); return; }
+      const b = ev.target.closest('[data-tcle-avisar]'); if (!b) return;
       const t = store.getById('termo', b.dataset.tcleAvisar); if (t) avisarPaciente(t._id, identidade('termo', t, true)); });
   }
   function aplicarAssinatura(d) {
     if (d.tipo !== 'tcle' || !d.ref) return;
     const t = store.getById('termo', d.ref);
     if (!t) return;
-    const info = { docId: d.id, status: d.status, metodo: d.metodo, em: d.assinado_em, path: d.assinado_path, codigo: (d.evidencias || {}).codigo || '' };
+    const ev = d.evidencias || {};
+    const assinante = { nome: String(ev.nome || '').slice(0, 120), papel: ev.papel || (d.metodo === 'govbr' ? 'govbr' : 'paciente'), vinculo: String(ev.vinculo || '').slice(0, 60) };
+    const info = { docId: d.id, status: d.status, metodo: d.metodo, em: d.assinado_em, assinadoEm: d.assinado_em, path: d.assinado_path, codigo: ev.codigo || '', assinante };
     marcarEnviado(t._id, info);
     if (t._finalizado) {
       /* finalizado não se reescreve: a assinatura entra como complemento
@@ -1025,10 +1093,12 @@ window.portalPaciente = (() => {
         const quando = d.assinado_em ? new Date(d.assinado_em).toLocaleString('pt-BR') : '';
         if (!(t._adendos || []).some(a => a && a._portalDoc === d.id)) {
           const ad = adendos.registrarTexto('termo', t._id, '✍️ Termo assinado pelo paciente no portal' + (quando ? ' em ' + quando : '') +
+            (assinante.nome && assinante.papel !== 'paciente' ? ' — assinado por ' + assinante.nome + (assinante.vinculo ? ' (' + assinante.vinculo + ')' : assinante.papel === 'responsavel' ? ' (responsável legal)' : '') : '') +
             (d.metodo === 'govbr' || d.status === 'assinado_govbr' ? ' (assinatura gov.br)' : ' (assinatura eletrônica com selfie)') +
             (info.codigo ? ' · código ' + info.codigo : '') + '. O PDF assinado está guardado no portal.', 'assinatura_portal');
           if (ad) { const l = store.list('termo'); const r = l.find(x => x._id === t._id);
-            const a2 = r && (r._adendos || []).find(x => x.id === ad.id); if (a2) { a2._portalDoc = d.id; a2._portalPath = d.assinado_path || ''; store.setList('termo', l); } }
+            const a2 = r && (r._adendos || []).find(x => x.id === ad.id); if (a2) { a2._portalDoc = d.id; a2._portalPath = d.assinado_path || ''; a2._portalEm = d.assinado_em || '';
+              a2._portalAssinante = assinante; a2._portalCodigo = info.codigo; store.setList('termo', l); } }
         }
       } catch (e) {}
       return;
@@ -1149,19 +1219,37 @@ window.portalPaciente = (() => {
     const cad = (ref && lst.find(p => p && (p._id === ref || p._patientRef === ref))) || lst.find(p => p && utils.semAcento(String(p.nome || '')).toLowerCase().trim() === n) || {};
     let cpf = digitos((rec && rec.cpf) || cad.cpf);
     let nasc = String((rec && (rec.nascimento || rec.nasc)) || cad.nascimento || '').slice(0, 10);
-    if (semPerguntar) return { nome, cpf, nascimento: nasc, celular: digitos(cad.celular || cad.telefone || cad.whatsapp) };
-    if (cpf.length !== 11) { cpf = digitos(window.prompt('CPF do paciente ' + nome + ' (o portal pede CPF + nascimento para abrir o documento):', '') || ''); }
+    /* criança (ou paciente) sem CPF: entra com o CPF do responsável anotado
+       no termo + a data de nascimento do paciente */
+    const resp = responsavelDoTermo(mod === 'termo' ? rec : null);
+    let cpfDoResponsavel = false;
+    if (cpf.length !== 11 && resp && resp.cpf.length === 11) { cpf = resp.cpf; cpfDoResponsavel = true; }
+    if (semPerguntar) return { nome, cpf, nascimento: nasc, celular: digitos(cad.celular || cad.telefone || cad.whatsapp), responsavel: resp, cpfDoResponsavel };
+    if (cpf.length !== 11) { cpf = digitos(window.prompt('CPF do paciente ' + nome + ' (o portal pede CPF + nascimento para abrir o documento; criança sem CPF: o do responsável):', '') || ''); }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(nasc)) {
       const t = window.prompt('Data de nascimento de ' + nome + ' (dd/mm/aaaa):', '') || '';
       const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(t.trim()); nasc = m ? m[3] + '-' + m[2] + '-' + m[1] : '';
     }
-    return { nome, cpf, nascimento: nasc, celular: digitos(cad.celular || cad.telefone || cad.whatsapp) };
+    return { nome, cpf, nascimento: nasc, celular: digitos(cad.celular || cad.telefone || cad.whatsapp), responsavel: resp, cpfDoResponsavel };
+  }
+  /* o responsável legal anotado no termo (quando marcado) */
+  function responsavelDoTermo(t) {
+    if (!t) return null;
+    const marcado = t.tem_responsavel === true || t.tem_responsavel === 'on' || t.tem_responsavel === '1' || t.tem_responsavel === 'true' || t.tem_responsavel === 1;
+    const nome = String(t.resp_nome || '').trim();
+    if (!marcado || !nome) return null;
+    return { nome, vinculo: String(t.resp_vinculo || '').trim(), cpf: digitos(t.resp_documento) };
   }
   function pdfDaPrevia() {
     const J = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
     const ppp = document.getElementById('ppp');
     if (!J || !ppp) throw new Error('Abra a pré-visualização do documento primeiro.');
-    const doc = printPreview._gerarDocDeTexto(J, ppp);
+    /* na linha do paciente: a assinatura vem na página final, pelo portal */
+    const pac = ppp.querySelector('.pp-signature-pac');
+    let marca = null;
+    if (pac) { marca = document.createElement('div'); marca.textContent = 'Assinatura eletrônica no portal (página final)'; pac.appendChild(marca); }
+    let doc;
+    try { doc = printPreview._gerarDocDeTexto(J, ppp); } finally { if (marca) marca.remove(); }
     return String(doc.output('datauristring')).split(',')[1];
   }
   /* da pré-visualização: TCLE vai para assinatura; outro documento, para baixar */
@@ -1185,7 +1273,9 @@ window.portalPaciente = (() => {
     if (!opcoes.jaConfirmado && !window.confirm('Enviar este TCLE para o paciente assinar no portal?' +
       '\n\nO PDF vai para o celular do paciente, que o abre com CPF + data de nascimento.')) return null;
     try {
-      const r = await chamarFuncao('staff_documento', { tipo, titulo, ref: id, nome: ide.nome, cpf: ide.cpf, nascimento: ide.nascimento, pdf: pdfDaPrevia() });
+      const corpo = { tipo, titulo, ref: id, nome: ide.nome, cpf: ide.cpf, nascimento: ide.nascimento, pdf: pdfDaPrevia() };
+      if (ide.responsavel) corpo.responsavel = { nome: ide.responsavel.nome, vinculo: ide.responsavel.vinculo };
+      const r = await chamarFuncao('staff_documento', corpo);
       const info = { docId: r.id, status: 'pendente', enviadoEm: new Date().toISOString() };
       if (rec && !rec._finalizado) store.save(mod, Object.assign({}, rec, { _portal: info }));
       marcarEnviado(id, info);
@@ -1260,6 +1350,6 @@ window.portalPaciente = (() => {
     Object.keys(mud || {}).forEach(k => { if (mud[k] === undefined) delete novo[k]; });
     store.save('pacientes', novo); return true;
   }
-  return { statusTcle, tcleDoPaciente, msgTcle, avisarPaciente, deveOferecerTcle, oferecerTcle, pintarStatusTermo, htmlTclePendentes, ligarTclePendentes, msgVaga, definirBloqueios, duracaoSlot, periodosBloqueados, enviarCadastros, cadastrosParaPortal, TEXTOS_PADRAO, textos, locais, salvarTextos, abrirEspera, pintarBotaoEspera, gradeOnline, slotsPeriodo, opcoesNaAgenda, abrirGrade, liberarExtra, removerExtra, formExtra, alternarBloqueio, definirBloqueio, acaoHorario, acaoDia, bloqueadoNoPortal, enviarIdentidade, reduzirLogo, hashesRestritos, enviarRestritos, atualizarCadastro, carregarEspera, listaEspera, htmlEspera, ligarEspera, decidirEspera, TIPOS, link, carregarConfig, salvarConfig, editarHorarios, renderAjustes, podeEditar, sincronizar, aplicarPedido, alertas, htmlAlertas, ligarAlertas, pintarAlertas,
+  return { infoTcle, htmlTcleLinha, htmlTclePortal, listaTcle, verTermo, responsavelDoTermo, statusTcle, tcleDoPaciente, msgTcle, avisarPaciente, deveOferecerTcle, oferecerTcle, pintarStatusTermo, htmlTclePendentes, ligarTclePendentes, msgVaga, definirBloqueios, duracaoSlot, periodosBloqueados, enviarCadastros, cadastrosParaPortal, TEXTOS_PADRAO, textos, locais, salvarTextos, abrirEspera, pintarBotaoEspera, gradeOnline, slotsPeriodo, opcoesNaAgenda, abrirGrade, liberarExtra, removerExtra, formExtra, alternarBloqueio, definirBloqueio, acaoHorario, acaoDia, bloqueadoNoPortal, enviarIdentidade, reduzirLogo, hashesRestritos, enviarRestritos, atualizarCadastro, carregarEspera, listaEspera, htmlEspera, ligarEspera, decidirEspera, TIPOS, link, carregarConfig, salvarConfig, editarHorarios, renderAjustes, podeEditar, sincronizar, aplicarPedido, alertas, htmlAlertas, ligarAlertas, pintarAlertas,
     decidir, visto, whatsapp, waLink, enviarDaPrevia, enviarTermoParaAssinatura, baixarArquivo, baixarTermoAssinado, qrHTML, identidade, cfg: () => cfg, _set: c => { cfg = c; } };
 })();

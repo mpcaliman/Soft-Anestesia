@@ -26,6 +26,8 @@ async function assinarPdf(original: Uint8Array, i: Record<string, unknown>) {
   linha("REGISTRO DE ASSINATURA ELETRÔNICA", bold, 13); y -= 6;
   linha("Assinado por: " + String(i.nome) + " (" + String(i.papel) + ")");
   if (i.cpf) linha("CPF: " + String(i.cpf));
+  if (i.nascimento) linha("Data de nascimento: " + String(i.nascimento));
+  if (i.vinculo) linha("Grau de parentesco / vínculo com o paciente (declarado): " + String(i.vinculo));
   linha("Data e hora: " + new Date(String(i.quando)).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }));
   y -= 4;
   const png = await doc.embedPng(i.assinaturaPng as Uint8Array);
