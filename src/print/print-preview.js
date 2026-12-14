@@ -943,6 +943,10 @@ const printPreview = {
         .pp-table tfoot { display: table-footer-group; }
         .pp-table tbody { display: table-row-group; }
         .pp-table th, .pp-table td { border: 1px solid #c5cad2; padding: 2px 4px; text-align: left; }
+        .pp-fx-tit { font-size: 8pt; font-weight: 700; margin: 6px 0 2px; }
+        table.pp-table.pp-fx { font-size: 7.5pt; margin-bottom: 4px; width: auto; max-width: 100%; }
+        table.pp-table.pp-fx th, table.pp-table.pp-fx td { padding: 1px 3px; text-align: center; }
+        table.pp-table.pp-fx tbody th { text-align: left; font-weight: 600; }
         .pp-table th { background: #f2f4f7; font-size: 8.5pt; text-transform: uppercase; letter-spacing: .4px; color: #5a6472; }
         .pp-checks { display: flex; flex-wrap: wrap; gap: 3px 8px; font-size: 10pt; margin-bottom: 5px; }
         .pp-check { background: #2a3441; color: #fff; padding: 1px 7px; border-radius: 10px; font-size: 10pt; }
@@ -2783,6 +2787,14 @@ ${TAG_CLOSE_HTML}`;
         if (dataURL) {
           graficoHTML = `<div style="margin-bottom:8px; text-align:center"><img class="pp-grafico-img" src="${dataURL}" style="max-width:100%; max-height:280px; border:1px solid #888"></div>`;
         }
+        /* faixa de gases/agente/infusões desenhada no mesmo redesenho */
+        try {
+          const fx = document.getElementById('fluxos-chart');
+          if (dataURL && fx && fx.style.display !== 'none' && fx.width > 10 && fx.height > 10) {
+            const fxURL = fx.toDataURL('image/png');
+            if (fxURL && fxURL.length > 100) graficoHTML = graficoHTML.replace('</div>', `<img class="pp-grafico-img" src="${fxURL}" style="max-width:100%; border:1px solid #888; border-top:0; display:block; margin:0 auto"></div>`);
+          }
+        } catch (e) {}
       } catch (e) { /* canvas vazio ou sem suporte — ignora */ }
 
       /* Legenda de medicações e eventos do gráfico (M1, M2... e E1, E2...) */
@@ -2878,7 +2890,9 @@ ${TAG_CLOSE_HTML}`;
             colsOpcionais.map(c => '<td>' + utils.escapeHTML(v[c.k] || '') + '</td>').join('') +
             (temObs ? '<td>' + utils.escapeHTML(v.observacao || '') + '</td>' : '') +
             '</tr>';
-        }).join('') + '</tbody></table>'
+        }).join('') + '</tbody></table>' +
+        /* gases e infusões: duas tabelinhas, valores só onde mudam */
+        (() => { try { return window.gradeFluxos ? gradeFluxos.htmlImpressao(d.fluxos_grade, d) : ''; } catch (e) { return ''; } })()
       );
     }
     /* Exames intraoperatórios — os eventos que são exame, em tabela: os

@@ -29258,6 +29258,123 @@ await test('Portal do paciente (portal.html): agenda só nos horários livres, e
   } finally { await ctx.close(); server.close(); }
 });
 
+await test('Grade: gases, agente e infusões nas colunas dos vitais — continua o anterior, totais por trecho, balanço, salvar/abrir, impressão e trazer', async () => {
+  const page = await novaPagina();
+  await page.setViewportSize({ width: 1200, height: 900 });
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const W = ms => new Promise(res => setTimeout(res, ms));
+    /* modal aberto por outra rotina (aviso, rascunho) não pode engolir o da infusão */
+    const abrir = async (id) => {
+      for (let i = 0; i < 30; i++) {
+        try { modal.close(); } catch (e) {}
+        await W(60);
+        gradeFluxos.abrirInfusao(id);
+        for (let k = 0; k < 10; k++) { await W(50); if (document.getElementById('fx-inf-nome') && document.getElementById('fx-inf-taxa')) return true; }
+      }
+      return false;
+    };
+    location.hash = '#anestesia'; await W(400);
+    anestesia.limparSilencioso();
+    ui.expandirTodos('anestesia');
+    const f = document.getElementById('form-anestesia');
+    const set = (n, v) => { const el = f.querySelector('[name="' + n + '"]'); if (el) el.value = v; };
+    set('paciente_peso', '70'); set('paciente_idade', '40 anos'); set('hora_inicio', '08:00'); set('hora_fim', '09:00');
+    set('hora_sala_entrada', '07:50'); set('hora_sala_saida', '09:10');
+    anestesia.graficoUI._contexto = 'anestesia';
+    anestesia.vitais.add(false, { hora: '08:00', pas: '120', pad: '80', fc: '70' });
+    anestesia.vitais.add(false, { hora: '08:30', pas: '110', pad: '70', fc: '65' });
+    anestesia.vitais.atualizarGrafico(); await W(100);
+    const grade = () => document.getElementById('vitais-grade');
+    out.doisBlocos = grade().querySelectorAll('tr.vg-bloco').length === 2;
+    const cel = (k, h) => grade().querySelector('input.vg-fx[data-k="' + k + '"][data-hora="' + h + '"]');
+    const digita = (el, v) => { el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); };
+    digita(cel('o2', '08:00'), '2');
+    out.continua = cel('o2', '08:30').placeholder === '2' && cel('o2', '08:30').value === '';
+    out.fgf = grade().querySelector('[data-fxd="fgf"][data-hora="08:30"]').textContent === '2';
+    digita(cel('o2', '08:30'), '1');
+    out.litrosO2 = Math.round(gradeFluxos.totaisGases().o2) === 90;      /* 2×30 + 1×30 */
+    gradeFluxos.agente('sevo'); await W(50);
+    digita(cel('vap', '08:00'), '2');
+    digita(cel('et', '08:00'), '1');
+    out.halog = Math.abs(gradeFluxos.totaisGases().halog - 1800 / 183) < 0.05;
+    out.cam = grade().querySelector('[data-fxd="cam"][data-hora="08:30"]').textContent === '0,49';
+    /* propofol por ficha: diluição lida sozinha, mcg/kg/min */
+    out.modalAbriu = (await abrir()) && (out.modalAbriu !== false);
+    document.getElementById('fx-inf-nome').value = 'Propofol';
+    gradeFluxos._sugerirCategoria();
+    const dil = document.getElementById('fx-inf-dil'); dil.value = '500 mg em 50 mL'; gradeFluxos._lerDiluicao();
+    out.concLida = document.getElementById('fx-inf-conc').value === '10' && document.getElementById('fx-inf-concun').value === 'mg/mL';
+    document.getElementById('fx-inf-un').value = 'mcg/kg/min';
+    document.getElementById('fx-inf-taxa').value = '100';
+    document.getElementById('fx-inf-hora').value = '08:00';
+    gradeFluxos.salvarInfusao(); await W(100);
+    const prop = gradeFluxos._estado().infusoes[0];
+    const tp = gradeFluxos.totaisInfusao(prop.id);
+    out.propofol = Math.round(tp.dose) === 420000 && Math.round(tp.vol) === 42;   /* 100×70×60 mcg; ÷10 mg/mL */
+    /* soro a 500 mL/h, parado na última coluna */
+    out.modalAbriu = (await abrir()) && (out.modalAbriu !== false);
+    document.getElementById('fx-inf-nome').value = 'SF 0,9%';
+    gradeFluxos._sugerirCategoria();
+    out.categoriaSoro = document.getElementById('fx-inf-cat').value === 'cristaloide';
+    document.getElementById('fx-inf-un').value = 'mL/h';
+    document.getElementById('fx-inf-taxa').value = '500';
+    document.getElementById('fx-inf-hora').value = '08:00';
+    gradeFluxos.salvarInfusao(); await W(100);
+    const sf = gradeFluxos._estado().infusoes[1];
+    gradeFluxos.parar(sf.id); await W(100);
+    out.soro = Math.round(gradeFluxos.totaisInfusao(sf.id).vol) === 250;
+    out.balanco = f.querySelector('[name="cristaloides"]').value === '250' && f.querySelector('[name="drogas_dil"]').value === '42';
+    out.linhasInfusao = grade().querySelectorAll('tr.vg-inf').length === 2;
+    anestesia.vitais.atualizarGrafico(); await W(50);
+    const fx = document.getElementById('fluxos-chart');
+    out.faixa = fx.style.display === 'block' && fx.clientHeight > 30;
+    /* horário da coluna muda → os valores vão junto */
+    const hIn = grade().querySelector('input.vg-hora[value="08:30"]');
+    hIn.value = '08:40'; anestesia.vitais._gradeHora(hIn); await W(50);
+    out.renomeou = gradeFluxos._estado().gases.o2['08:40'] === '1' && !('08:30' in gradeFluxos._estado().gases.o2);
+    /* salvar e abrir de novo */
+    const d = anestesia.coletarEstruturado();
+    out.salvo = !!d.fluxos_grade && d.fluxos_grade.infusoes.length === 2 && d.fluxos_grade.agente === 'sevo';
+    anestesia.limparSilencioso();
+    out.limpou = !gradeFluxos.temDados();
+    anestesia.restaurarEstruturado(JSON.parse(JSON.stringify(d))); await W(100);
+    out.reabriu = gradeFluxos._estado().infusoes.length === 2 && grade().querySelectorAll('tr.vg-inf').length === 2 &&
+      cel('o2', '08:00') && cel('o2', '08:00').value === '2';
+    /* impressão: duas tabelinhas, só onde muda */
+    const html = printPreview._buildAnestesia();
+    const div = document.createElement('div'); div.innerHTML = html;
+    const tabs = div.querySelectorAll('table.pp-fx');
+    out.impressao = tabs.length === 2 && /Gases e agentes/.test(html) && /Infusões e hidratação/.test(html) && /Propofol/.test(html) && /⏹/.test(html);
+    const linhaO2 = Array.from(tabs[0].querySelectorAll('tbody tr')).find(tr => /O₂/.test(tr.textContent));
+    out.soMudanca = !!linhaO2 && /100 L/.test(linhaO2.textContent);   /* 2×40 + 1×20 após mover a coluna */
+    /* 📥 trazer de Medicações */
+    anestesia.limparSilencioso();
+    set('hora_inicio', '10:00'); set('hora_fim', '11:00');
+    anestesia.graficoUI._contexto = 'anestesia';
+    anestesia.vitais.add(false, { hora: '10:00', fc: '70' });
+    anestesia.meds.add({ hora: '10:00', nome: 'Oxigênio (O₂)', dose: '3', unidade: 'L/min', via: 'Inalatória', tipo: 'Inalatório', horaFim: '10:45' });
+    anestesia.meds.add({ hora: '10:05', nome: 'Noradrenalina', dose: '', unidade: 'mcg/min', tipo: 'Infusão contínua (bomba)', velocidade: '5', diluicao: '4 mg/250 mL (16 mcg/mL)' });
+    anestesia.meds.add({ hora: '10:01', nome: 'Fentanil', dose: '100', unidade: 'mcg', via: 'EV', tipo: 'Bolus' });
+    anestesia.vitais.atualizarGrafico();
+    gradeFluxos.trazer(); await W(100);
+    gradeFluxos._confirmarTrazer(); await W(100);
+    const st = gradeFluxos._estado();
+    out.trouxeO2 = st.gases.o2['10:00'] === '3' && st.gases.o2['10:45'] === '0';
+    out.trouxeNora = st.infusoes.length === 1 && st.infusoes[0].nome === 'Noradrenalina' && st.infusoes[0].valores['10:05'] === '5' && st.infusoes[0].conc === '16' && st.infusoes[0].concUn === 'mcg/mL';
+    const nomes = Array.from(document.querySelectorAll('#medicacoes-body [name="med_nome[]"]')).map(e => e.value);
+    out.bolusFicou = nomes.length === 1 && nomes[0] === 'Fentanil';
+    const horas = Array.from(document.querySelectorAll('#vitais-body [name="vit_hora[]"]')).map(e => e.value).sort();
+    out.colunasCriadas = horas.join(',') === '10:00,10:05,10:45';
+    try { modal.close(); } catch (e) {}
+    anestesia.limparSilencioso();
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
 await browser.close();
 
 /* Resumo */
