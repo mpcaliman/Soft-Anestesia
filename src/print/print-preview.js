@@ -719,15 +719,30 @@ const printPreview = {
       if (!J) { toast('Biblioteca de PDF não carregada', 'error'); return false; }
       const ppp = document.getElementById('ppp');
       if (!ppp) { toast('Conteúdo de preview não encontrado', 'error'); return false; }
-      if (btn) btn.disabled = true;
-      const doc = printPreview._gerarDocDeTexto(J, ppp);
+      if (btn) { btn.disabled = true; btn.dataset.rot = btn.dataset.rot || btn.innerHTML; btn.textContent = '⏳ Gerando PDF…'; }
+      /* O MESMO LAYOUT DA IMPRESSÃO: a folha é fotografada página a página no
+         próprio aparelho (sem internet). O PDF de texto ficava diferente do
+         que sai no Imprimir; ele continua só como reserva. */
+      let doc;
+      try { doc = await printPreview._pdfIgualImpressao(J, ppp); }
+      catch (e) { console.warn('PDF igual à impressão falhou; vai o de texto', e); doc = printPreview._gerarDocDeTexto(J, ppp); }
       const nomeArq = printPreview._gerarNomeArquivo().replace(/[^\w.\-]+/g, '_') + '.pdf';
       const blob = doc.output('blob');
       let file = null;
       try { file = new File([blob], nomeArq, { type: 'application/pdf' }); } catch (e) {}
       if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
         try { await navigator.share({ files: [file], title: nomeArq }); return true; }
-        catch (e) { if (e && e.name === 'AbortError') return true; }
+        catch (e) {
+          if (e && e.name === 'AbortError') return true;
+          /* gerar leva alguns segundos e o celular pode exigir um toque novo
+             para abrir o Compartilhar: o PDF fica pronto à espera do toque */
+          if (e && e.name === 'NotAllowedError') {
+            printPreview._pdfPronto = file;
+            modal.open('📄 PDF pronto', '<p style="margin:0">O PDF de <b>' + utils.escapeHTML(nomeArq) + '</b> está pronto. Toque para compartilhar (WhatsApp, Arquivos, Imprimir…).</p>',
+              '<button type="button" class="btn btn-primary" onclick="printPreview._compartilharPronto()">📤 Compartilhar</button><button type="button" class="btn" onclick="modal.close()">Fechar</button>');
+            return true;
+          }
+        }
       }
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -738,7 +753,107 @@ const printPreview = {
     } catch (e) {
       toast('Não consegui gerar o PDF: ' + (e.message || ''), 'error');
       return false;
-    } finally { if (btn) btn.disabled = false; }
+    } finally { if (btn) { btn.disabled = false; if (btn.dataset.rot) btn.innerHTML = btn.dataset.rot; } }
+  },
+  _pdfPronto: null,
+  async _compartilharPronto() {
+    const file = printPreview._pdfPronto;
+    if (!file) { modal.close(); return; }
+    try { await navigator.share({ files: [file], title: file.name }); printPreview._pdfPronto = null; modal.close(); }
+    catch (e) {
+      if (e && e.name === 'AbortError') return;
+      const url = URL.createObjectURL(file), a = document.createElement('a');
+      a.href = url; a.download = file.name; document.body.appendChild(a); a.click();
+      setTimeout(() => { try { a.remove(); URL.revokeObjectURL(url); } catch (er) {} }, 1500);
+      modal.close();
+    }
+  },
+  /* biblioteca local (vendor/), carregada só quando alguém pede o PDF */
+  _h2c: null,
+  _carregarHtml2canvas() {
+    if (window.html2canvas) return Promise.resolve(window.html2canvas);
+    if (printPreview._h2c) return printPreview._h2c;
+    printPreview._h2c = new Promise((ok, falha) => {
+      const sc = document.createElement('script');
+      sc.src = 'vendor/html2canvas.min.js';
+      sc.onload = () => window.html2canvas ? ok(window.html2canvas) : falha(new Error('biblioteca de imagem não carregou'));
+      sc.onerror = () => { printPreview._h2c = null; falha(new Error('biblioteca de imagem não carregou')); };
+      document.head.appendChild(sc);
+    });
+    return printPreview._h2c;
+  },
+  /* PDF COM O LAYOUT DA IMPRESSÃO.
+     A folha (sem o que é só da tela) é montada fora da vista na largura do
+     A4, com a mesma folha de estilo da visualização; vira imagem e é
+     cortada em páginas A4 com as margens da impressão (11 mm nas laterais,
+     12 mm em cima e embaixo). O corte cai ENTRE blocos — linha, campo,
+     título, assinatura — nunca no meio de um texto, e "capítulo novo"
+     (ficha + SRPA) começa em página nova, como no Imprimir. */
+  async _pdfIgualImpressao(J, pppTela) {
+    const h2c = await printPreview._carregarHtml2canvas();
+    const PX_MM = 96 / 25.4, ML = 11, MT = 12, PW = 210, PH = 297;
+    const largMm = PW - ML * 2, altMm = PH - MT * 2;
+    const largPx = Math.round(largMm * PX_MM), altPx = Math.floor(altMm * PX_MM);
+    const folha = printPreview._folhaSemTela(pppTela);
+    folha.removeAttribute('id');
+    folha.classList.add('print-preview-paper', 'pp-pdf-foto');
+    folha.style.cssText = 'width:' + largPx + 'px;max-width:none;min-height:0;padding:0;margin:0;box-shadow:none;background:#fff';
+    /* a imagem é desenhada palavra a palavra sem os números de largura fixa
+       (tabular-nums) que o app usa: medidos com eles, sobrava espaço depois
+       de cada número ("14 /12 /2026") */
+    folha.style.fontVariantNumeric = 'normal';
+    const caixa = document.createElement('div');
+    caixa.style.cssText = 'position:fixed;left:-30000px;top:0;width:' + largPx + 'px;background:#fff;pointer-events:none';
+    caixa.appendChild(folha);
+    document.body.appendChild(caixa);
+    try {
+      await Promise.all(Array.from(folha.querySelectorAll('img')).map(im => im.complete ? null : new Promise(r => { im.onload = im.onerror = r; setTimeout(r, 3000); })));
+      /* o corte é medido no clone que vira imagem: a largura do clone é a da
+         folha impressa, e as mesmas regras de estilo do papel valem nele */
+      const medir = (el) => {
+        const topo = el.getBoundingClientRect().top;
+        const altTotal = Math.ceil(el.scrollHeight);
+        const cortes = new Set();
+        el.querySelectorAll('p, h1, h2, h3, .pp-header, .pp-doc-title, .pp-grid > *, .pp-field, .pp-block, .pp-lab-item, .pp-checks, tr, li, img, .pp-signature-area, .pp-footer, .pp-capitulo, .pp-retificacao-bloco, .pp-versao-original, table')
+          .forEach(x => { const y = Math.round(x.getBoundingClientRect().top - topo); if (y > 0) cortes.add(y); });
+        const forcados = Array.from(el.querySelectorAll('.pp-quebra')).map(x => Math.round(x.getBoundingClientRect().top - topo)).filter(y => y > 0).sort((x, y) => x - y);
+        const lista = Array.from(cortes).sort((x, y) => x - y);
+        const paginas = [];
+        let ini = 0;
+        while (ini < altTotal - 2) {
+          let fim = Math.min(altTotal, ini + altPx);
+          const forc = forcados.find(y => y > ini + 4 && y < fim);
+          if (forc) fim = forc;
+          else if (fim < altTotal) {
+            const bom = lista.filter(y => y > ini + altPx * 0.35 && y <= fim).pop();
+            if (bom) fim = bom;
+          }
+          paginas.push([ini, fim]);
+          ini = fim;
+        }
+        return { altTotal, paginas };
+      };
+      let med = medir(folha);
+      /* iPhone recusa canvas grande demais (folha some em branco): a escala
+         baixa só quando o documento é muito longo */
+      const escala = Math.max(1, Math.min(2, Math.sqrt(15e6 / Math.max(1, largPx * med.altTotal * 1.3))));
+      const canvas = await h2c(folha, { scale: escala, backgroundColor: '#ffffff', logging: false, useCORS: true, windowWidth: largPx,
+        onclone: (d) => { try { const c = d.querySelector('.pp-pdf-foto'); if (c) med = medir(c); } catch (e) {} } });
+      const { altTotal, paginas } = med;
+      const doc = new J({ unit: 'mm', format: 'a4' });
+      const k = canvas.height / altTotal;
+      paginas.forEach(([a, b], i) => {
+        if (i) doc.addPage();
+        const h = Math.max(1, Math.round((b - a) * k));
+        const pg = document.createElement('canvas');
+        pg.width = canvas.width; pg.height = h;
+        const g = pg.getContext('2d');
+        g.fillStyle = '#fff'; g.fillRect(0, 0, pg.width, h);
+        g.drawImage(canvas, 0, Math.round(a * k), canvas.width, h, 0, 0, pg.width, h);
+        doc.addImage(pg.toDataURL('image/jpeg', 0.9), 'JPEG', ML, MT, largMm, (b - a) / PX_MM, undefined, 'FAST');
+      });
+      return doc;
+    } finally { caixa.remove(); }
   },
   imprimir() {
     try {

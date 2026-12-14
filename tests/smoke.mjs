@@ -28264,6 +28264,103 @@ await test('TCLE no portal: PDF com assinaturas, criança sem CPF pelo responsá
   await page.close();
 });
 
+await test('PDF / Compartilhar sai com o layout da impressão (folha fotografada, páginas A4, corte entre blocos)', async () => {
+  const page = await novaPagina();
+  await page.setViewportSize({ width: 390, height: 800 });
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const W = ms => new Promise(res => setTimeout(res, ms));
+    ui.navegar('termo'); await W(300);
+    try { termo._zerar(); } catch (e) {}
+    const f = document.getElementById('form-termo');
+    f.querySelector('[name="nome"]').value = 'Paciente Pdf Layout';
+    const tx = f.querySelector('[name="texto"]');
+    tx.value = Array.from({ length: 40 }, (_, i) => 'Parágrafo ' + (i + 1) + ' do termo, com texto suficiente para ocupar mais de uma linha da folha impressa e forçar a quebra de página no lugar certo.').join('\n');
+    termo.salvar({ _semPortal: true }); await W(200);
+    printPreview.abrir(); await W(500);
+    let feito = null; const orig = printPreview._pdfIgualImpressao;
+    printPreview._pdfIgualImpressao = async (J, ppp) => { feito = await orig.call(printPreview, J, ppp); return feito; };
+    const cs = navigator.canShare; navigator.canShare = () => false;
+    let baixou = ''; const ac = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.download) baixou = this.download; else ac.call(this); };
+    const ok = await printPreview.compartilharPDF();
+    HTMLAnchorElement.prototype.click = ac; navigator.canShare = cs; printPreview._pdfIgualImpressao = orig;
+    out.gerou = ok === true && !!feito && /\.pdf$/.test(baixou);
+    const txt = feito ? feito.output() : '';
+    out.variasPaginas = !!feito && feito.getNumberOfPages() >= 2;
+    out.ehImagem = /\/Subtype \/Image/.test(txt) && /DCTDecode/.test(txt) && !/Gerado em/.test(txt);
+    out.semSobra = !document.querySelector('.pp-pdf-foto');
+    out.botaoVolta = /PDF \/ Compartilhar/.test(document.getElementById('ppt-share-btn').textContent) && !document.getElementById('ppt-share-btn').disabled;
+    /* as páginas, como imagem, para conferir o corte */
+    out._pags = feito ? feito.getNumberOfPages() : 0;
+    try { printPreview.fechar(); } catch (e) {}
+    store.setList('termo', []);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => k[0] !== '_' && !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Agenda online: configuração com slots fixos (rotina) e slots extras por dia — faixa, só um horário, editar, remover e dia bloqueado', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const W = ms => new Promise(res => setTimeout(res, ms));
+    const d = new Date(); d.setDate(d.getDate() + 4); d.setHours(12, 0, 0, 0);
+    const data = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    const d2 = new Date(d); d2.setDate(d2.getDate() + 1);
+    const data2 = d2.getFullYear() + '-' + String(d2.getMonth() + 1).padStart(2, '0') + '-' + String(d2.getDate()).padStart(2, '0');
+    const base = { ativo: true, antecedencia_h: 1, editores: [''], tipos: [{ k: 'pre', duracao: 30 }, { k: 'dor', duracao: 60 }],
+      regras: [{ dias: [d.getDay()], inicio: '08:00', fim: '10:00', local: 'A' }, { datas: [data2], inicio: '14:00', fim: '15:00', local: 'B', tipos: [] }], bloqueios: [data] };
+    portalPaciente._set(JSON.parse(JSON.stringify(base)));
+    const rpcO = nuvemReq.rpc; let salvo = null; nuvemReq.rpc = async (n, b) => { if (b && b.p_cfg) salvo = b.p_cfg; return true; };
+    const reqO = nuvemReq.req; nuvemReq.req = async p => /portal_config/.test(p) ? [portalPaciente.cfg()] : reqO(p);
+    const dispO = cloudRel.disponivel; cloudRel.disponivel = () => true;
+    const orgO = ambiente.id; ambiente.id = () => 'org-teste';
+    await portalPaciente.editarHorarios(); await W(50);
+    const corpo = () => document.getElementById('modal-body').textContent;
+    out.duasSecoes = /Slots fixos — rotina/.test(corpo()) && /Slots extras — dia específico/.test(corpo());
+    out.extraDaGradeListado = /14:00 às 15:00 · B/.test(document.getElementById('pp-extras').textContent);
+    const q = s => document.querySelector(s);
+    /* faixa com tempo por tipo, num dia bloqueado */
+    q('#pp-x-data').value = data; q('#pp-x-ini').value = '17:00'; q('#pp-x-fim').value = '18:00'; q('#pp-x-local').value = 'C';
+    q('[data-x-tipo="pre"]').checked = true; q('[data-x-slot="pre"]').value = '20';
+    q('#pp-x-add').click(); await W(20);
+    /* só um horário */
+    q('[name="pp-x-modo"][value="unico"]').checked = true; q('[name="pp-x-modo"][value="unico"]').dispatchEvent(new Event('change'));
+    out.unicoEscondeFim = q('#pp-x-caixa-fim').style.display === 'none' && q('#pp-x-caixa-dur').style.display !== 'none';
+    q('#pp-x-data').value = data2; q('#pp-x-ini').value = '18:00'; q('#pp-x-dur').value = '30'; q('[data-x-tipo="pre"]').checked = false;
+    q('#pp-x-add').click(); await W(20);
+    const lista = () => document.getElementById('pp-extras').textContent;
+    out.listaTres = /17:00 às 18:00 · C · pré-anestésica 20 min/i.test(lista()) && /só às 18:00 \(30 min\)/.test(lista());
+    /* editar o da grade (local B → D) e remover nada; depois remover o único */
+    const idxB = Array.from(document.querySelectorAll('#pp-extras [data-x-editar]')).find(b => /· B ·/.test(b.parentElement.textContent));
+    idxB.click(); await W(20);
+    out.editarCarrega = q('#pp-x-ini').value === '14:00' && q('#pp-x-local').value === 'B' && /Salvar alteração/.test(q('#pp-x-add').textContent);
+    q('[name="pp-x-modo"][value="faixa"]').checked = true; q('#pp-x-local').value = 'D'; q('#pp-x-add').click(); await W(20);
+    out.editou = /14:00 às 15:00 · D/.test(lista()) && !/· B ·/.test(lista());
+    const tirar = Array.from(document.querySelectorAll('#pp-extras [data-x-tirar]')).find(b => /só às 18:00/.test(b.parentElement.textContent));
+    tirar.click(); await W(20);
+    out.removeu = !/só às 18:00/.test(lista());
+    document.querySelector('[data-pp-ok]').click(); await W(150);
+    const ex = (salvo && salvo.regras || []).filter(x => x.datas);
+    out.salvaExtras = ex.length === 2 && ex.some(x => x.datas[0] === data && x.inicio === '17:00' && x.slots && x.slots.pre === 20 && x.tipos.join() === 'pre') &&
+      ex.some(x => x.datas[0] === data2 && x.local === 'D') && salvo.regras.some(x => x.dias && x.inicio === '08:00');
+    out.diaBloqueadoViraPeriodos = !!salvo && salvo.bloqueios.indexOf(data) < 0 && salvo.bloqueios.indexOf(data + ' 00:00-17:00') >= 0 && salvo.bloqueios.indexOf(data + ' 18:00-23:59') >= 0;
+    /* na grade: o dia bloqueado mostra só o extra (17:00, 17:20, 17:40 para o pré) */
+    portalPaciente._set(Object.assign({}, salvo, { editores: [''] }));
+    const dia = portalPaciente.gradeOnline(10).dias.find(x => x.data === data);
+    out.gradeSoExtra = !!dia && dia.slots.filter(s => s.estado === 'livre').map(s => s.hora).join(',') === '17:00,17:20,17:40';
+    out._dia = dia && dia.slots.map(s => s.hora + ':' + s.estado).join(',');
+    nuvemReq.rpc = rpcO; nuvemReq.req = reqO; cloudRel.disponivel = dispO; ambiente.id = orgO;
+    try { modal.close(); } catch (e) {}
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => k[0] !== '_' && !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
 await test('Agenda online: slot por tipo em cada faixa, selecionar vários e bloquear período', async () => {
   const page = await novaPagina();
   const r = await page.evaluate(async () => {
