@@ -952,6 +952,27 @@ table.vitais-grade .vg-hora {
 }
 table.vitais-grade .vg-hora:hover { border-color: var(--primary-light, #9cc4e4); background: #fff; }
 table.vitais-grade .vg-hora:focus { border-color: var(--primary); background: #fff; outline: none; }
+/* Gases, agentes e infusões na grade dos vitais */
+table.vitais-grade tr.vg-bloco th { background: #e8f1ec; color: #14532d; font-size: .74rem; text-align: left; padding: 5px 8px; border-top: 2px solid #9cc9ac; }
+table.vitais-grade tr.vg-bloco .vg-bloco-tit { font-weight: 800; margin-right: 6px; }
+table.vitais-grade tr.vg-bloco .vg-bloco-dica { font-weight: 400; color: var(--text-mute); margin-left: 8px; font-size: .68rem; }
+table.vitais-grade tr.vg-bloco select.vg-ag { width: auto; font-size: .74rem; padding: 1px 4px; }
+table.vitais-grade tr.vg-bloco .btn { padding: 1px 8px; font-size: .72rem; }
+table.vitais-grade tr.vg-fxl th small { font-weight: 400; color: var(--text-mute); font-size: .64rem; }
+table.vitais-grade tr.vg-fxl th .vg-tot { display: block; color: #0f766e; font-weight: 700; font-size: .64rem; }
+table.vitais-grade tr.vg-fxl th .vg-tot:empty { display: none; }
+table.vitais-grade .vg-fx::placeholder { color: #a3aebb; font-style: italic; }
+table.vitais-grade tr.vg-calc td { color: var(--text-soft); font-size: .72rem; font-weight: 600; }
+table.vitais-grade tr.vg-inf th { white-space: normal; max-width: 190px; min-width: 130px; }
+table.vitais-grade .vg-inf-nome { font-weight: 800; }
+table.vitais-grade .vg-inf-acoes { float: right; }
+table.vitais-grade .vg-mini { border: 1px solid var(--border); background: #fff; border-radius: 4px; font-size: .68rem; padding: 0 4px; margin-left: 2px; cursor: pointer; }
+table.vitais-grade td.vg-vazio { text-align: left; color: var(--text-mute); font-size: .72rem; padding: 6px 8px; }
+canvas.fluxos-chart { display: none; width: 100%; height: 0; margin-top: 2px; }
+.print-preview-paper .pp-fx-tit, .pp-fx-tit { font-size: 8pt; font-weight: 700; margin: 6px 0 2px; }
+.print-preview-paper table.pp-table.pp-fx { font-size: 7.5pt; margin-bottom: 4px; width: auto; max-width: 100%; }
+.print-preview-paper table.pp-table.pp-fx th, .print-preview-paper table.pp-table.pp-fx td { padding: 1px 3px; text-align: center; }
+.print-preview-paper table.pp-table.pp-fx tbody th { text-align: left; font-weight: 600; }
 .vg-hora-wrap { display: flex; align-items: center; justify-content: center; gap: 2px; }
 .vg-rm {
   border: 1px solid var(--border); background: #fff; color: #b3392a;
@@ -5139,7 +5160,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-14a</b><br>
+    v7.1 · build <b id="build-tag">2026-12-15a</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -7344,6 +7365,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
             <canvas id="vitals-chart"></canvas>
             <div class="graph-overlay-hint" id="graph-overlay-hint"></div>
           </div>
+          <canvas id="fluxos-chart" class="fluxos-chart" aria-label="Gases, agente e infusões ao longo do tempo"></canvas>
           <div id="grafico-legenda-eventos" style="margin-top:10px;padding:8px;background:var(--surface-alt);border-radius:var(--radius-sm);font-size:.78rem;line-height:1.6;display:none">
             <strong style="color:var(--primary-darker)">Legenda dos eventos:</strong>
             <div id="grafico-legenda-eventos-list" style="margin-top:4px"></div>
@@ -41740,6 +41762,8 @@ const anestesia = {
         });
         html += '</tr>';
       }
+      /* GASES, AGENTES E INFUSÕES — mesmas colunas de horário (src/ui/anesthesia-flow-grid.js) */
+      try { if (window.gradeFluxos) html += gradeFluxos.linhasHTML(); } catch (e) {}
       html += '</tbody></table>';
       host.innerHTML = html;
     },
@@ -41777,7 +41801,10 @@ const anestesia = {
       const tr = tbody.querySelectorAll('tr')[+input.dataset.rowidx];
       if (!tr) return;
       const el = tr.querySelector('[name="vit_hora[]"]');
+      const horaAntes = el ? el.value : '';
       if (el) { el.value = input.value; try { anestesia.graficoUI.validarHoraInput(el); } catch (e) {} }
+      /* gases e infusões da coluna acompanham o novo horário */
+      try { if (window.gradeFluxos && el) gradeFluxos.renomearHora(horaAntes, el.value); } catch (e) {}
       anestesia.vitais.atualizarGrafico();   /* re-renderiza a grade com a nova ordem */
       try { markDirty(); } catch (e) {}
     },
@@ -41799,6 +41826,7 @@ const anestesia = {
       const hora = (tr.querySelector('[name="vit_hora[]"]') || {}).value || 'este horário';
       if (!confirm('Remover a coluna de ' + hora + ' e todos os seus valores?')) return;
       tr.remove();
+      try { if (window.gradeFluxos) gradeFluxos.removerHora(hora); } catch (e) {}
       anestesia.vitais.atualizarGrafico();   /* re-renderiza grade + gráfico */
       try { markDirty(); } catch (e) {}
     },
@@ -42537,8 +42565,10 @@ const anestesia = {
       markDirty();
     },
     limparTabela() {
-      if (!confirm('Apagar todos os sinais vitais?')) return;
+      const comFluxos = !!(window.gradeFluxos && gradeFluxos.temDados());
+      if (!confirm(comFluxos ? 'Apagar todos os sinais vitais, gases e infusões da grade?' : 'Apagar todos os sinais vitais?')) return;
       document.getElementById('vitais-body').innerHTML = '';
+      if (comFluxos) { gradeFluxos.limpar(); try { anestesia.hidra.recalc(); } catch (e) {} }
       anestesia.vitais.atualizarGrafico();
       markDirty();
     },
@@ -43018,6 +43048,8 @@ const anestesia = {
       plotEscalado('dc', 10);
       plot('scvo2');
       plotEscalado('cam', 100);
+      /* Faixa de gases/agente/infusões logo abaixo, no mesmo eixo de tempo */
+      if (ids.vitaisBody === 'vitais-body') { try { if (window.gradeFluxos) gradeFluxos.desenharFaixa(xOf, tMin, tMax, padL, w, cssW); } catch (e) {} }
 
       function plotEscalado(field, fator) {
         const S = anestesia.graficoUI.SERIES[field] || {};
@@ -43395,15 +43427,32 @@ const anestesia = {
           hemoText.push(v);
         }
       });
+      /* Soluções e drogas em infusão na GRADE (volume = velocidade × tempo, trecho a trecho) */
+      let grade = null;
+      try { if (window.gradeFluxos) grade = gradeFluxos.totaisBalanco(); } catch (e) {}
+      if (grade && grade.total > 0) {
+        cris += grade.cristaloide; col += grade.coloide; hemo += grade.hemocomponente;
+        hemoText = hemoText.concat(grade.itensHemo);
+        total += grade.total;
+      }
       const f = document.getElementById('form-anestesia');
       if (!f) return;
+      const temGrade = !!(grade && grade.total > 0);
       const setIfHasTable = (name, val) => {
         const el = f.querySelector(`[name="${name}"]`);
         if (!el) return;
         /* Se tem tabela com pelo menos uma linha, sobrescreve;
            se a tabela está vazia, deixa o usuário preencher manualmente */
-        if (linhas.length > 0) el.value = val;
+        if (linhas.length > 0 || temGrade) el.value = val;
       };
+      /* drogas diluídas da grade: preenche enquanto o campo for "da grade";
+         um valor digitado à mão não é sobrescrito */
+      const dd = f.querySelector('[name="drogas_dil"]');
+      if (dd && (dd.dataset.grade === '1' || !String(dd.value || '').trim())) {
+        const vDrogas = grade ? grade.droga : 0;
+        if (vDrogas > 0) { dd.value = vDrogas; dd.dataset.grade = '1'; dd.title = 'Somado das infusões da grade'; }
+        else if (dd.dataset.grade === '1') { dd.value = ''; delete dd.dataset.grade; dd.title = ''; }
+      }
       setIfHasTable('cristaloides', cris > 0 ? cris : '');
       setIfHasTable('coloides', col > 0 ? col : '');
       /* Hemocomponentes: só sobrescreve se houver itens de hemo na tabela */
@@ -44053,6 +44102,8 @@ const anestesia = {
         observacoes: v('fluidos_obs')
       },
       sinais_vitais: anestesia.vitais.coletar(),
+      /* gases, agente e infusões por horário (grade dos vitais) */
+      fluxos_grade: (window.gradeFluxos ? gradeFluxos.coletar() : null),
       intercorrencias: {
         eventos: arr('intercorrencias'),
         descricao: v('intercorrencias_desc'),
@@ -44291,6 +44342,7 @@ const anestesia = {
     h.value = d._id || '';
 
     anestesia.calc.idade(); anestesia.calc.imc();
+    try { if (window.gradeFluxos) { gradeFluxos.restaurar(d && d.fluxos_grade); anestesia.hidra.recalc(); } } catch (e) {}
     anestesia.calc.duracao(); anestesia.calc.balanco();
     anestesia.vitais.atualizarGrafico();
     try { anestesia.vitais.aplicarMonitores(); } catch (e) {}
@@ -44995,6 +45047,7 @@ const anestesia = {
     try { anestesia.tecnicaDet.limpar(); } catch (e) {}
     try { anestesia.tecnicaDet.fecharJanelaBloqueio(); } catch (e) {}
     try { prontuario.limpar('anestesia'); } catch (e) {}
+    try { if (window.gradeFluxos) gradeFluxos.limpar(); } catch (e) {}
     document.getElementById('medicacoes-body').innerHTML = '';
     document.getElementById('vitais-body').innerHTML = '';
     const hb = document.getElementById('hidra-body');
@@ -45102,6 +45155,7 @@ const anestesia = {
     if (!h) { h = document.createElement('input'); h.type = 'hidden'; h.name = '_id'; f.appendChild(h); }
     h.value = (d && d._id) || '';
     anestesia.calc.idade(); anestesia.calc.imc();
+    try { if (window.gradeFluxos) { gradeFluxos.restaurar(d && d.fluxos_grade); anestesia.hidra.recalc(); } } catch (e) {}
     anestesia.calc.duracao(); anestesia.calc.balanco();
     anestesia.vitais.atualizarGrafico();
   }
@@ -57531,6 +57585,7 @@ const agenda = {
   </div>
 </div>
 <script src="src/ui/anesthesia-vitals-panel.js"></script>
+<script src="src/ui/anesthesia-flow-grid.js"></script>
 
 <div class="gs-overlay" id="gs-overlay">
   <div class="gs-box" onclick="event.stopPropagation()">
