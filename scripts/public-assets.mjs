@@ -11,6 +11,8 @@ export const publicAssets = Object.freeze([
   'medicamentos-base.js',
   'sw.js',
   'vendor/jspdf.umd.min.js',
+  /* PDF / Compartilhar igual à impressão: a folha vira imagem no aparelho */
+  'vendor/html2canvas.min.js',
   'vendor/pdfjs/pdf.min.mjs',
   'vendor/pdfjs/pdf.worker.min.mjs',
   /* leitura da carteirinha por foto no aparelho do paciente (portal) */

@@ -471,6 +471,8 @@ window.portalPaciente = (() => {
   }
 
   /* ---------------- horários e regras (Agenda) ---------------- */
+  const minDe = h => { const m = /^(\d{2}):(\d{2})$/.exec(String(h || '')); return m ? Number(m[1]) * 60 + Number(m[2]) : 0; };
+  const hm = n => String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0');
   async function editarHorarios() {
     if (!disponivel()) { toast('Entre na nuvem da clínica para configurar o agendamento online.', 'warn'); return; }
     await carregarConfig();
@@ -498,8 +500,24 @@ window.portalPaciente = (() => {
       '<div class="field col-12"><label>Tipos de consulta oferecidos</label>' + tiposAtivos.map(t => '<div style="display:flex;gap:10px;align-items:center;margin:3px 0"><label class="check" style="display:inline-flex;min-width:210px"><input type="checkbox" data-tipo-ativo="' + t.k + '"' + (t.ativo ? ' checked' : '') + '> <span>' + esc(t.rot) + '</span></label>' +
         '<span style="font-size:.82rem">slot padrão <input type="number" min="10" max="240" step="5" data-tipo-dur="' + t.k + '" value="' + t.duracao + '" style="width:70px"> min</span></div>').join('') +
         '<small style="color:var(--text-mute)">O slot padrão de cada tipo vale em todas as faixas; numa faixa você pode dar outro tempo ao tipo (coluna Tipos). Faixas diferentes no mesmo turno podem ter tempos diferentes.</small></div>' +
-      '<div class="field col-12"><label>Dias e horários de atendimento</label><div class="dyn-table-wrap"><table class="dash-detail-table" id="pp-regras"><thead><tr><th>Dias</th><th>Das</th><th>Até</th><th>Local</th><th>Tipos</th><th></th></tr></thead><tbody>' +
+      '<div class="field col-12"><label>🔁 Slots fixos — rotina (valem toda semana)</label><div class="dyn-table-wrap"><table class="dash-detail-table" id="pp-regras"><thead><tr><th>Dias</th><th>Das</th><th>Até</th><th>Local</th><th>Tipos</th><th></th></tr></thead><tbody>' +
         (c.regras || []).filter(r => !ehExtra(r)).map(linhaRegra).join('') + '</tbody></table></div><button type="button" class="btn btn-sm" id="pp-mais">+ Faixa de horário</button></div>' +
+      '<div class="field col-12"><label>➕ Slots extras — dia específico (além da rotina)</label><div id="pp-extras"></div>' +
+        '<div id="pp-x-form" style="border:1px dashed var(--border);border-radius:8px;padding:8px 10px;margin-top:6px">' +
+        '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end">' +
+        '<label style="font-size:.8rem">Data<br><input type="date" id="pp-x-data" min="' + isoLocal(new Date()) + '"></label>' +
+        '<span style="font-size:.8rem"><label class="check" style="display:inline-flex"><input type="radio" name="pp-x-modo" value="faixa" checked> <span>Faixa (vários slots)</span></label> ' +
+        '<label class="check" style="display:inline-flex"><input type="radio" name="pp-x-modo" value="unico"> <span>Só um horário</span></label></span></div>' +
+        '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:6px">' +
+        '<label style="font-size:.8rem"><span id="pp-x-rot-ini">Das</span><br><input type="time" id="pp-x-ini" value="08:00"></label>' +
+        '<label style="font-size:.8rem" id="pp-x-caixa-fim">Até<br><input type="time" id="pp-x-fim" value="12:00"></label>' +
+        '<label style="font-size:.8rem;display:none" id="pp-x-caixa-dur">Duração (min)<br><input type="number" id="pp-x-dur" min="5" max="240" step="5" value="30" style="width:80px"></label>' +
+        '<label style="font-size:.8rem;flex:1;min-width:160px">Local<br><input type="text" id="pp-x-local" placeholder="Consultório…"></label></div>' +
+        '<div id="pp-x-tipos" style="margin-top:6px">' + TIPOS.map(t => '<div style="display:flex;align-items:center;gap:4px;margin:2px 0;white-space:nowrap"><label class="check" style="display:inline-flex;font-size:.74rem;min-width:150px"><input type="checkbox" data-x-tipo="' + t.k + '"><span>' + esc(t.rot) + '</span></label>' +
+          '<input type="number" min="5" max="240" step="5" data-x-slot="' + t.k + '" placeholder="padrão" style="width:66px;font-size:.78rem"><small>min</small></div>').join('') +
+          '<small style="color:var(--text-mute)">sem tipo marcado, vale para todos os tipos · min = tempo do slot (em branco = padrão do tipo)</small></div>' +
+        '<button type="button" class="btn btn-sm btn-success" id="pp-x-add" style="margin-top:6px">➕ Adicionar extra</button></div>' +
+        '<small style="color:var(--text-mute)">Extras valem só na data escolhida. Extra num dia bloqueado libera só a faixa do extra. Os extras criados pela 🗓️ Agenda online também aparecem aqui.</small></div>' +
       '<p class="field col-12" style="font-size:.8rem;color:var(--text-mute);margin:0">📍 Endereço de cada local, WhatsApp da equipe e as mensagens que o paciente lê: <b>Paciente conectado → ✏️ Textos</b>.</p>' +
       '<div class="field col-12"><label>Datas bloqueadas (férias, feriados) — uma por linha, dd/mm/aaaa</label><textarea id="pp-bloq" rows="3">' + esc((c.bloqueios || []).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(String(d))).map(d => d.split('-').reverse().join('/')).join('\n')) + '</textarea></div>' +
       '<div class="field col-12"><label>Aviso de LGPD que o paciente aceita</label><textarea id="pp-lgpd" rows="5">' + esc(c.lgpd_texto || LGPD_PADRAO) + '</textarea></div>' +
@@ -511,6 +529,62 @@ window.portalPaciente = (() => {
     const tbody = raiz.querySelector('#pp-regras tbody');
     raiz.querySelector('#pp-mais').addEventListener('click', () => { tbody.insertAdjacentHTML('beforeend', linhaRegra({ dias: [1, 2, 3, 4, 5], inicio: '08:00', fim: '12:00' }, tbody.children.length)); });
     tbody.addEventListener('click', ev => { const b = ev.target.closest('[data-tirar]'); if (b) b.closest('tr').remove(); });
+    /* SLOTS EXTRAS: lista de trabalho; só grava ao Salvar */
+    const hojeX = isoLocal(new Date());
+    let extras = (c.regras || []).filter(r => ehExtra(r) && r.datas[0] >= hojeX).map(r => JSON.parse(JSON.stringify(r)));
+    const extrasPassados = (c.regras || []).filter(r => ehExtra(r) && r.datas[0] < hojeX);
+    const rotTipo = k => ((TIPOS.find(t => t.k === k) || {}).rot || k).replace('Consulta ', '');
+    const descExtra = r => {
+      const unico = r.slot && (minDe(r.fim) - minDe(r.inicio)) === Number(r.slot);
+      const tipos = (r.tipos || []).length ? r.tipos.map(k => rotTipo(k) + (r.slots && r.slots[k] ? ' ' + r.slots[k] + ' min' : '')).join(', ') : 'todos os tipos';
+      return fmtChave(r.datas[0]).replace(' (dia inteiro)', '') + ' · ' + (unico ? 'só às ' + r.inicio + ' (' + r.slot + ' min)' : 'das ' + r.inicio + ' às ' + r.fim + (r.slot ? ' · slot ' + r.slot + ' min' : '')) +
+        (r.local ? ' · ' + r.local : '') + ' · ' + tipos;
+    };
+    const hostX = raiz.querySelector('#pp-extras');
+    const pintarExtras = () => {
+      extras.sort((a, b) => chaveExtra(a).localeCompare(chaveExtra(b)));
+      hostX.innerHTML = extras.length ? extras.map((r, i) => '<div style="display:flex;align-items:center;gap:6px;padding:4px 0;border-top:1px solid var(--border);font-size:.84rem"><span style="flex:1">' + esc(descExtra(r)) + '</span>' +
+        '<button type="button" class="btn btn-xs" data-x-editar="' + i + '">✏️ Editar</button><button type="button" class="btn btn-xs btn-danger" data-x-tirar="' + i + '">✕</button></div>').join('')
+        : '<p style="font-size:.8rem;color:var(--text-mute);margin:2px 0">Nenhum extra marcado.</p>';
+    };
+    const formX = id => raiz.querySelector('#' + id);
+    const modoX = () => ((raiz.querySelector('[name="pp-x-modo"]:checked') || {}).value || 'faixa');
+    const ajustarModo = () => { const u = modoX() === 'unico'; formX('pp-x-caixa-fim').style.display = u ? 'none' : ''; formX('pp-x-caixa-dur').style.display = u ? '' : 'none'; formX('pp-x-rot-ini').textContent = u ? 'Horário' : 'Das'; };
+    raiz.querySelectorAll('[name="pp-x-modo"]').forEach(x => x.addEventListener('change', ajustarModo));
+    hostX.addEventListener('click', ev => {
+      const t = ev.target.closest('[data-x-tirar]'); if (t) { extras.splice(Number(t.dataset.xTirar), 1); pintarExtras(); return; }
+      const e = ev.target.closest('[data-x-editar]'); if (!e) return;
+      const r = extras.splice(Number(e.dataset.xEditar), 1)[0]; pintarExtras();
+      const unico = r.slot && (minDe(r.fim) - minDe(r.inicio)) === Number(r.slot);
+      formX('pp-x-data').value = r.datas[0]; formX('pp-x-ini').value = r.inicio; formX('pp-x-fim').value = r.fim; formX('pp-x-dur').value = r.slot || 30; formX('pp-x-local').value = r.local || '';
+      raiz.querySelector('[name="pp-x-modo"][value="' + (unico ? 'unico' : 'faixa') + '"]').checked = true; ajustarModo();
+      raiz.querySelectorAll('[data-x-tipo]').forEach(x => { x.checked = (r.tipos || []).indexOf(x.dataset.xTipo) >= 0; });
+      raiz.querySelectorAll('[data-x-slot]').forEach(x => { x.value = (r.slots && r.slots[x.dataset.xSlot]) || ''; });
+      formX('pp-x-add').textContent = '💾 Salvar alteração do extra';
+      formX('pp-x-form').scrollIntoView({ block: 'nearest' });
+    });
+    formX('pp-x-add').addEventListener('click', () => {
+      const dia = formX('pp-x-data').value, ini = formX('pp-x-ini').value;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dia) || dia < hojeX) { toast('Escolha a data do extra (de hoje em diante).', 'warn'); return; }
+      if (!/^\d{2}:\d{2}$/.test(ini)) { toast('Confira o horário do extra.', 'warn'); return; }
+      const r = { datas: [dia], inicio: ini, fim: formX('pp-x-fim').value, local: formX('pp-x-local').value.trim().slice(0, 120),
+        tipos: Array.from(raiz.querySelectorAll('[data-x-tipo]')).filter(x => x.checked).map(x => x.dataset.xTipo) };
+      if (modoX() === 'unico') {
+        const dur = Math.round(Number(formX('pp-x-dur').value));
+        if (!(dur >= 5 && dur <= 240)) { toast('Duração do horário: de 5 a 240 minutos.', 'warn'); return; }
+        const f = minDe(ini) + dur; if (f > 24 * 60 - 1) { toast('O horário passa da meia-noite.', 'warn'); return; }
+        r.fim = String(Math.floor(f / 60)).padStart(2, '0') + ':' + String(f % 60).padStart(2, '0'); r.slot = dur;
+      } else {
+        if (!/^\d{2}:\d{2}$/.test(r.fim) || r.inicio >= r.fim) { toast('Confira a faixa: o início precisa ser antes do fim.', 'warn'); return; }
+        const sl = {}; raiz.querySelectorAll('[data-x-slot]').forEach(x => { const n = Math.round(Number(x.value)); if (n >= 5 && n <= 240) sl[x.dataset.xSlot] = n; });
+        if (Object.keys(sl).length) r.slots = sl;
+      }
+      extras = extras.filter(x => chaveExtra(x) !== chaveExtra(r)).concat([r]);
+      pintarExtras();
+      formX('pp-x-add').textContent = '➕ Adicionar extra';
+      toast('➕ Extra incluído — clique em Salvar para valer no portal', 'info');
+    });
+    pintarExtras();
     raiz.querySelector('[data-pp-x]').addEventListener('click', () => modal.close());
     raiz.querySelector('[data-pp-ok]').addEventListener('click', async () => {
       const v = id => (raiz.querySelector('#' + id) || {}).value || '';
@@ -523,11 +597,21 @@ window.portalPaciente = (() => {
         tipos: Array.from(tr.querySelectorAll('[data-tipo]')).filter(x => x.checked).map(x => x.dataset.tipo),
         slots: Array.from(tr.querySelectorAll('[data-slot]')).reduce((o, x) => { const n = Math.round(Number(x.value)); if (n >= 5 && n <= 240) o[x.dataset.slot] = n; return o; }, {})
       })).map(r => { if (!Object.keys(r.slots).length) delete r.slots; return r; }).filter(r => r.dias.length && /^\d{2}:\d{2}$/.test(r.inicio) && /^\d{2}:\d{2}$/.test(r.fim) && r.inicio < r.fim)
-        /* liberações extras (dias específicos, feitas na 🗓️ Agenda online) não aparecem aqui e continuam valendo */
-        .concat((c.regras || []).filter(ehExtra));
+        /* slots extras: a lista desta tela (inclui os criados na 🗓️ Agenda online) e os de datas passadas */
+        .concat(extras, extrasPassados);
       const bloqueios = v('pp-bloq').split(/\s*[\n,;]\s*/).map(s => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s.trim()); return m ? m[3] + '-' + m[2] + '-' + m[1] : ''; }).filter(Boolean)
         /* horários bloqueados na 🗓️ Agenda online não aparecem aqui e continuam valendo */
         .concat((c.bloqueios || []).map(String).filter(x => / \d{2}:\d{2}$/.test(x) || RE_PERIODO.test(x)));
+      /* extra num dia bloqueado: o dia inteiro vira bloqueio de períodos, menos as faixas dos extras */
+      const bloqFinal = [];
+      bloqueios.forEach(b => {
+        const ex = /^\d{4}-\d{2}-\d{2}$/.test(b) ? extras.filter(r => r.datas[0] === b) : [];
+        if (!ex.length) { bloqFinal.push(b); return; }
+        let ini = 0;
+        ex.map(r => [minDe(r.inicio), minDe(r.fim)]).sort((x, y) => x[0] - y[0]).forEach(([a, z]) => { if (a > ini) bloqFinal.push(b + ' ' + hm(ini) + '-' + hm(a)); ini = Math.max(ini, z); });
+        if (ini < 24 * 60 - 1) bloqFinal.push(b + ' ' + hm(ini) + '-23:59');
+      });
+      bloqueios.length = 0; Array.prototype.push.apply(bloqueios, Array.from(new Set(bloqFinal)));
       const novo = { ativo: !!(raiz.querySelector('#pp-ativo') || {}).checked, nome_exibicao: v('pp-nome').trim(), confirmacao: v('pp-conf') === 'auto' ? 'auto' : 'aprovacao',
         antecedencia_h: Math.max(0, Number(v('pp-antec')) || 0), janela_dias: Math.max(1, Number(v('pp-janela')) || 60), prazo_alteracao_h: Math.max(0, Number(v('pp-prazo')) || 0),
         tipos, regras, bloqueios, lgpd_texto: v('pp-lgpd').trim() };
