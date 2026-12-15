@@ -5160,7 +5160,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-15a</b><br>
+    v7.1 · build <b id="build-tag">2026-12-15c</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -9079,6 +9079,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     <button class="btn" onclick="importUnimed.abrir()" title="Importar o pacote da conciliação catálogo × Unimed (.zip) e revisar os vínculos"><span class="icon">🧾</span> Conciliação Unimed</button>
     <button class="btn" onclick="juntarFin.abrir()" title="Mesmo paciente, mesmo dia e mesmo hospital em lançamentos separados: junta num lançamento só, com todos os códigos"><span class="icon">🔗</span> Juntar atendimentos</button>
     <button class="btn btn-primary" onclick="extratoConc.abrir()" title="Lê o PDF de pagamento da Coopanest ou da Unimed neste aparelho e concilia com os lançamentos"><span class="icon">📑</span> Conciliar extrato (PDF)</button>
+    <button class="btn" onclick="extratoConc.abrirDuplicados()" title="Lançamentos que a conciliação do extrato criou como novos, mas que já existiam no Soft: junta o pagamento no lançamento original"><span class="icon">🧹</span> Duplicados do extrato</button>
     <button class="btn" onclick="extratoConc.abrirValores()" title="Quanto cada convênio pagou por código: porte cirúrgico × porte anestésico × valor — e usar no Gerar financeiro"><span class="icon">📈</span> Valores pagos</button>
     <!-- UM RELATÓRIO SÓ. "Relatório do período" e "Relatório mensal" faziam a
          mesma coisa com menos opções (e o mensal sem o plano). O relatório

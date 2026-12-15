@@ -1199,20 +1199,27 @@ window.portalPaciente = (() => {
     const ag = (store.list('agenda') || []).filter(a => a && a._portalAlerta);
     const vs = new Set(vistos());
     const te = (store.list('termo') || []).filter(t => t && t._portalAlerta && !vs.has(t._id));
-    return ag.map(a => ({ mod: 'agenda', id: a._id, tipo: a._portalAlerta, nome: a.paciente, quando: a.data ? utils.formatarData(a.data) + ' ' + (a.hora || '') : '', aguardando: a._portal && a._portal.status === 'aguardando', celular: a._portal && a._portal.celular }))
+    return ag.map(a => ({ mod: 'agenda', id: a._id, tipo: a._portalAlerta, nome: a.paciente, quando: a.data ? utils.formatarData(a.data) + ' ' + (a.hora || '') : '', aguardando: a._portal && a._portal.status === 'aguardando', celular: a._portal && a._portal.celular, ref: a._patientRef || '', convenio: a.convenio || '' }))
       .concat(te.map(t => ({ mod: 'termo', id: t._id, tipo: t._portalAlerta, nome: t.nome, quando: '' })))
       .concat(espera.filter(e => !vs.has('espera_' + e.id)).map(e => ({ mod: 'espera', id: 'espera_' + e.id, tipo: 'espera', nome: e.nome,
         quando: e.urgente ? '🗓️ cirurgia prevista para a próxima semana' : '', celular: e.celular })));
   }
+  /* "Checar dados" no próprio aviso: abre a conferência do cadastro (a mesma
+     da tela de Pacientes), com a carteirinha e os anexos que o paciente
+     mandou à vista — sem precisar sair da Agenda para procurar. */
+  function temCadastro(a) { return !!(a.ref && store.getById('pacientes', a.ref)); }
   function htmlAlertas() {
     const lst = alertas();
     if (!lst.length) return '';
+    lst.forEach(a => { a._env = a.mod === 'agenda' && temCadastro(a); });
     return '<div class="card no-collapse" style="border-left:4px solid var(--primary);margin-bottom:12px"><div class="card-body" style="padding:10px 12px">' +
       '<b>📲 Portal do paciente</b>' + lst.map(a => '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 0;border-top:1px solid var(--border);margin-top:6px">' +
-        '<span style="flex:1;min-width:200px">' + esc(ROT_ALERTA[a.tipo] || a.tipo) + ': <b>' + esc(a.nome || '') + '</b> ' + esc(a.quando) + (a.aguardando ? ' <small style="color:#b26a00">aguardando aprovação</small>' : '') + '</span>' +
+        '<span style="flex:1;min-width:200px">' + esc(ROT_ALERTA[a.tipo] || a.tipo) + ': <b>' + esc(a.nome || '') + '</b> ' + esc(a.quando) + (a.aguardando ? ' <small style="color:#b26a00">aguardando aprovação</small>' : '') +
+'</span>' +
         (a.aguardando ? '<button type="button" class="btn btn-xs btn-success" data-pp-acao="confirmar" data-pp-id="' + esc(a.id) + '">✔ Confirmar</button><button type="button" class="btn btn-xs btn-danger" data-pp-acao="recusar" data-pp-id="' + esc(a.id) + '">Recusar</button>' : '') +
         (a.celular && a.mod !== 'espera' ? '<button type="button" class="btn btn-xs" data-pp-acao="whats" data-pp-id="' + esc(a.id) + '">💬 WhatsApp</button>' : '') +
         (a.mod === 'termo' ? '<button type="button" class="btn btn-xs" data-pp-acao="baixar" data-pp-id="' + esc(a.id) + '">⬇️ Termo assinado</button>' : '') +
+        (a._env ? '<button type="button" class="btn btn-xs" data-pp-acao="checar" data-pp-id="' + esc(a.id) + '" title="Dados e documentos que o paciente enviou: conferir e aplicar ao cadastro">🔎 Checar dados</button>' : '') +
         '<button type="button" class="btn btn-xs" data-pp-acao="ok" data-pp-mod="' + a.mod + '" data-pp-id="' + esc(a.id) + '">OK, visto</button></div>').join('') + '</div></div>';
   }
   function ligarAlertas(host) {
@@ -1225,6 +1232,12 @@ window.portalPaciente = (() => {
       else if (a === 'recusar') decidir(id, 'recusado');
       else if (a === 'whats') whatsapp(id);
       else if (a === 'baixar') baixarTermoAssinado(id);
+      else if (a === 'checar') {
+        const ag = store.getById('agenda', id);
+        const cad = ag && ag._patientRef ? store.getById('pacientes', ag._patientRef) : null;
+        if (!cad) { toast('Cadastro do paciente não encontrado', 'warn'); return; }
+        try { patientsView.conferirPortal(cad._id); } catch (e) { toast('Não consegui abrir os dados do paciente', 'error'); }
+      }
       else if (a === 'ok') visto(b.dataset.ppMod || 'agenda', id);
     });
   }
@@ -1388,6 +1401,13 @@ window.portalPaciente = (() => {
       return r;
     } catch (e) { toast(e.message, 'error'); return null; }
   }
+  /* o anexo como endereço local (blob), para ver a imagem na própria janela */
+  async function urlArquivo(path) {
+    const r = await chamarFuncao('staff_arquivo', { path });
+    const bin = atob(r.base64), u = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    return { url: URL.createObjectURL(new Blob([u], { type: r.tipo || 'application/octet-stream' })), tipo: r.tipo || '' };
+  }
   async function baixarArquivo(path, nome) {
     try {
       const r = await chamarFuncao('staff_arquivo', { path });
@@ -1435,5 +1455,5 @@ window.portalPaciente = (() => {
     store.save('pacientes', novo); return true;
   }
   return { infoTcle, htmlTcleLinha, htmlTclePortal, listaTcle, verTermo, responsavelDoTermo, statusTcle, tcleDoPaciente, msgTcle, avisarPaciente, deveOferecerTcle, oferecerTcle, pintarStatusTermo, htmlTclePendentes, ligarTclePendentes, msgVaga, definirBloqueios, duracaoSlot, periodosBloqueados, enviarCadastros, cadastrosParaPortal, TEXTOS_PADRAO, textos, locais, salvarTextos, abrirEspera, pintarBotaoEspera, gradeOnline, slotsPeriodo, opcoesNaAgenda, abrirGrade, liberarExtra, removerExtra, formExtra, alternarBloqueio, definirBloqueio, acaoHorario, acaoDia, bloqueadoNoPortal, enviarIdentidade, reduzirLogo, hashesRestritos, enviarRestritos, atualizarCadastro, carregarEspera, listaEspera, htmlEspera, ligarEspera, decidirEspera, TIPOS, link, carregarConfig, salvarConfig, editarHorarios, renderAjustes, podeEditar, sincronizar, aplicarPedido, alertas, htmlAlertas, ligarAlertas, pintarAlertas,
-    decidir, visto, whatsapp, waLink, enviarDaPrevia, enviarTermoParaAssinatura, baixarArquivo, baixarTermoAssinado, qrHTML, identidade, cfg: () => cfg, _set: c => { cfg = c; } };
+    decidir, visto, whatsapp, waLink, urlArquivo, enviarDaPrevia, enviarTermoParaAssinatura, baixarArquivo, baixarTermoAssinado, qrHTML, identidade, cfg: () => cfg, _set: c => { cfg = c; } };
 })();

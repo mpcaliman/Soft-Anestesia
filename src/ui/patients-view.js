@@ -118,7 +118,9 @@ const patientsView = {
     const esc = utils.escapeHTML, sug = p._atualizacaoSugerida || null;
     const ROT = { telefone: 'Celular', plano: 'Plano', carteirinha: 'Carteirinha', cpf: 'CPF' };
     const linhasSug = sug ? Object.keys(ROT).filter(k => sug[k]).map(k => '<tr><td>' + ROT[k] + '</td><td>' + esc(p[k] || '—') + '</td><td><b>' + esc(sug[k]) + '</b></td></tr>').join('') : '';
-    const anexos = (p._anexosPortal || []).map((a, i) => '<li>' + esc(a.nome || ('documento ' + (i + 1))) + ' <button type="button" class="btn btn-xs" data-pp-anexo="' + i + '">⬇️ Baixar</button></li>').join('');
+    /* o anexo aparece na própria janela (imagem); PDF e HEIC ficam no Baixar */
+    const anexos = (p._anexosPortal || []).map((a, i) => '<li style="margin-bottom:8px">' + esc(a.nome || ('documento ' + (i + 1))) + ' <button type="button" class="btn btn-xs" data-pp-anexo="' + i + '">⬇️ Baixar</button>' +
+      (/^image\/(jpeg|png|webp)$/.test(String(a.tipo || '')) ? '<div class="pp-anexo-prev" data-pp-prev="' + i + '" style="font-size:.76rem;color:var(--text-mute);margin-top:4px">carregando a imagem…</div>' : '') + '</li>').join('');
     modal.open('📲 Dados enviados pelo paciente — ' + esc(p.nome || ''),
       (p._conferir ? '<p style="font-size:.86rem;margin:0 0 8px">Cadastro <b>criado pelo portal</b>. Confira nome, CPF, nascimento e plano; corrija em <b>Editar</b> se precisar.</p>' : '') +
       (p._carteirinhaPorFoto ? '<p style="font-size:.84rem;margin:0 0 8px">📷 A carteirinha veio <b>por foto</b> — confira o número na imagem (Documentos do paciente) e complete em <b>Editar</b>.</p>' : '') +
@@ -131,8 +133,18 @@ const patientsView = {
       (p._conferir ? '<button type="button" class="btn btn-success" data-pp-conferido>✔ Conferido</button>' : '') +
       '<button type="button" class="btn" data-pp-fechar>Fechar</button>');
     const raiz = document.getElementById('modal') || document;
-    const salvar = (mud) => { portalPaciente.atualizarCadastro(id, mud); modal.close(); pacientes.render(); };
+    const salvar = (mud) => { portalPaciente.atualizarCadastro(id, mud); modal.close(); pacientes.render(); try { portalPaciente.pintarAlertas(); } catch (e) {} };
     raiz.querySelectorAll('[data-pp-anexo]').forEach(b => b.addEventListener('click', () => { const a = (p._anexosPortal || [])[Number(b.dataset.ppAnexo)]; if (a) portalPaciente.baixarArquivo(a.path, a.nome || 'documento'); }));
+    raiz.querySelectorAll('[data-pp-prev]').forEach(box => {
+      const a = (p._anexosPortal || [])[Number(box.dataset.ppPrev)]; if (!a) return;
+      portalPaciente.urlArquivo(a.path).then(r => {
+        if (!box.isConnected) { URL.revokeObjectURL(r.url); return; }
+        const img = document.createElement('img');
+        img.src = r.url; img.alt = a.nome || 'documento';
+        img.style.maxWidth = '100%'; img.style.maxHeight = '360px'; img.style.border = '1px solid var(--border)'; img.style.borderRadius = '6px'; img.style.display = 'block';
+        box.textContent = ''; box.appendChild(img);
+      }).catch(() => { box.textContent = 'Não consegui mostrar a imagem — use ⬇️ Baixar.'; });
+    });
     const on = (sel, fn) => { const b = raiz.querySelector(sel); if (b) b.addEventListener('click', fn); };
     on('[data-pp-aplicar]', () => { const mud = { _atualizacaoSugerida: undefined }; Object.keys(ROT).forEach(k => { if (sug[k]) mud[k] = sug[k]; }); salvar(mud); toast('Cadastro atualizado com os dados do paciente', 'success'); });
     on('[data-pp-ignorar]', () => salvar({ _atualizacaoSugerida: undefined }));
