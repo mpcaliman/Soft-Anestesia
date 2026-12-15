@@ -102,10 +102,20 @@ const extratoConc = {
         alvos.forEach(([k, cx]) => { const dd = Math.abs(cx - x); if (dd < d) { d = dd; melhor = k; } });
         return melhor;
       };
+      /* SÓ O CORPO DA TABELA. O que está acima da linha de títulos (cabeçalho
+         da cooperativa) e o rodapé (endereço, telefone, CEP, página) não são
+         dados — e eram colados ao nome do último paciente da folha anterior:
+         "REBECA … COOPERATIVA MEDICOS ANESTESIOLOGISTAS … SALVADOR/BA", e o
+         próprio título "PACIENTE". */
+      const iHead = rows.indexOf(head);
+      const RODAPE = /COOPERATIVA\s+M[EÉ]DICOS|CEP\s*:|Tel\.?\s*:|P[ÁA]GINA\s+\d|SALVADOR\s*\/\s*BA/i;
+      let fimCorpo = rows.length;
+      for (let k = iHead + 1; k < rows.length; k++) { if (RODAPE.test(extratoConc._texto(rows[k]))) { fimCorpo = k; break; } }
       rows.forEach((r, idx) => {
         const txt = extratoConc._texto(r);
         const m = txt.match(/^(\d{2})-(\d{4})$/);
         if (m && !competencia) competencia = m[2] + '-' + m[1];
+        if (idx === iHead || idx >= fimCorpo) return;
         /* cabeçalho de seção: CONVÊNIO (linha sozinha à esquerda, seguida de PROCEDIMENTO/CONSULTA) */
         if (r.its.length === 1 && r.its[0].x < col.pac - 20) {
           const s = r.its[0].s;
@@ -113,6 +123,8 @@ const extratoConc = {
           const prox = rows[idx + 1];
           if (prox && prox.its.length === 1 && /^(PROCEDIMENTO|CONSULTA)$/i.test(prox.its[0].s)) { convenio = s; return; }
         }
+        /* acima dos títulos só valem competência e seção (convênio/tipo) */
+        if (idx < iHead) return;
         const primeiro = r.its[0];
         const novo = primeiro && /^\d{7,11}$/.test(primeiro.s) && primeiro.x < col.pac - 5;
         if (!novo && !atual) return;
@@ -152,7 +164,10 @@ const extratoConc = {
         }
       });
     });
-    regs.forEach(r => { r.paciente = r.paciente.replace(/\s+/g, ' ').trim(); r.hospital = r.hospital.replace(/\s+/g, ' ').trim(); });
+    /* e, por garantia, o que ainda vier grudado ao nome sai aqui */
+    const limparNome = v => String(v || '').replace(/\s+/g, ' ')
+      .replace(/\s*\bCOOPERATIVA\s+M[EÉ]DICOS\b.*$/i, '').replace(/(\s+\b(PACIENTE|HOSPITAL|BOLETINS)\b)+\s*$/i, '').trim();
+    regs.forEach(r => { r.paciente = limparNome(r.paciente); r.hospital = r.hospital.replace(/\s+/g, ' ').replace(/\s*\bCOOPERATIVA\s+M[EÉ]DICOS\b.*$/i, '').trim(); });
     /* um boletim pode ter vários códigos e um só "pago": divide pelo valor de cada código */
     const linhas = [];
     regs.forEach(r => {
@@ -365,6 +380,27 @@ const extratoConc = {
     return Number.isFinite(da) && Number.isFinite(db) ? Math.abs(da - db) / 864e5 : 99;
   },
   _chaveConc(ext) { return ext.fonte + '|' + (ext.competencia || ''); },
+  /* IMPRESSÃO DE CADA LINHA PAGA. Convênio + competência dizem de QUE extrato
+     se trata, mas não distinguem o mesmo arquivo importado de novo de um
+     segundo extrato da mesma competência (pagamento complementar, recurso de
+     glosa). A linha — guia, código, data, valor — distingue. */
+  _fpLinha(l) {
+    const n = v => utils.semAcento(String(v || '')).toLowerCase().replace(/\s+/g, ' ').trim();
+    return [n(l.fonte), n(l.ref), String(l.codigo || '').replace(/\D/g, ''), l.data || '', (Math.round((Number(l.pago) || 0) * 100) / 100).toFixed(2), n(l.paciente)].join('|');
+  },
+  /* 'mesmo' = estas linhas já foram aplicadas; 'complementar' = a competência
+     já teve pagamento, mas com outras linhas; null = nunca conciliado */
+  _jaConciliado(f, chave, linhas) {
+    const cs = (f && f._conciliacoes || []).filter(c => c && c.chave === chave);
+    if (!cs.length) return null;
+    const fps = (linhas || []).map(extratoConc._fpLinha);
+    const pago = Math.round((linhas || []).reduce((t, l) => t + (Number(l.pago) || 0), 0) * 100) / 100;
+    const mesmo = cs.some(c => Array.isArray(c.linhas)
+      ? fps.length > 0 && fps.every(x => c.linhas.indexOf(x) >= 0)
+      /* conciliação antiga, sem as impressões: o mesmo valor é o mesmo extrato */
+      : Math.abs((Number(c.valor) || 0) - pago) <= 0.05);
+    return mesmo ? 'mesmo' : 'complementar';
+  },
   /* lançamento sem data do procedimento recebe a data de realização do
      extrato; o que já tem data não é tocado */
   _completarData(f, linhas, ext) {
@@ -380,15 +416,19 @@ const extratoConc = {
     const resultado = { confere: [], diferenca: [], jaAplicado: [], semLancamento: [], naoVeio: [] };
     const usados = new Map();   /* id do lançamento → linhas */
     const chave = extratoConc._chaveConc(ext);
+    const convDe = v => extratoConc._norm(v).split(' ')[0];
     ext.linhas.forEach(l => {
-      let melhor = null, nota = 0;
+      let melhor = null, nota = 0, segunda = 0;
+      const convLinha = convDe(l.convenio || ext.fonte);
       fins.forEach(f => {
         /* LANÇAMENTO SEM DATA: não dá para comparar dia — só casa pela senha,
            guia ou carteirinha (identidade do atendimento), nunca só pelo nome.
            É assim que ele recebe a data do extrato ao aplicar. */
         const semData = !String(f.data_proc || '').trim();
         const dd = semData ? 99 : extratoConc._diaDif(String(f.data_proc || '').slice(0, 10), l.data);
-        if (!semData && dd > 1) return;
+        /* até 7 dias: é o prazo que os planos têm para trocar o código, e a
+           data do extrato pode ser a da nova guia, não a da cirurgia */
+        if (!semData && dd > 7) return;
         const dig = v => String(v || '').replace(/\D/g, '');
         /* senha / nº da guia identificam o atendimento sem depender do nome */
         const alvos = [dig(l.senha), dig(l.guia)].filter(Boolean);
@@ -398,11 +438,20 @@ const extratoConc = {
         let sim = extratoConc._semelhanca(l.paciente, f.paciente);
         if (mesmaCarteira) sim = Math.max(sim, 1);
         if (sim < 0.6 && !mesmaSenha) return;
+        const mesmoConv = !!convLinha && convDe(f.convenio || f.tipo_pagamento) === convLinha;
+        /* mais de 1 dia de diferença: só com nome bem parecido e o mesmo
+           convênio (ou a mesma senha/guia/carteirinha) */
+        if (!semData && dd > 1 && !mesmaSenha && !mesmaCarteira && !(sim >= 0.85 && mesmoConv)) return;
         const cods = extratoConc._codigosDe(f);
-        let n = sim + (mesmaSenha ? 1.5 : 0) + (dd === 0 ? 0.3 : 0) + (cods.has(l.codigo) ? 0.6 : (cods.size ? -0.2 : 0));
-        if (n > nota) { nota = n; melhor = f; }
+        /* o código só SOMA quando bate: o extrato traz o código da anestesia
+           ou o código trocado, e o Soft o da cirurgia — não é outro paciente */
+        let n = sim + (mesmaSenha ? 1.5 : 0) + (dd === 0 ? 0.4 : dd <= 1 ? 0.25 : dd <= 3 ? 0.1 : 0) +
+          (cods.has(l.codigo) ? 0.6 : 0) + (mesmoConv ? 0.1 : 0);
+        if (n > nota) { segunda = nota; nota = n; melhor = f; } else if (n > segunda) segunda = n;
       });
-      if (!melhor || nota < 0.95) { resultado.semLancamento.push({ linha: l }); return; }
+      /* dois lançamentos quase empatados: não casa sozinho — vai para a
+         lista de prováveis, para a escolha ser sua */
+      if (!melhor || nota < 0.95 || (segunda >= 0.95 && nota - segunda < 0.15)) { resultado.semLancamento.push({ linha: l }); return; }
       if (!usados.has(melhor._id)) usados.set(melhor._id, []);
       usados.get(melhor._id).push(l);
       l._finId = melhor._id;
@@ -413,7 +462,28 @@ const extratoConc = {
       const glosa = Math.round(linhas.reduce((s, l) => s + (l.glosa || 0), 0) * 100) / 100;
       const previsto = Number(f.valor_previsto) || 0;
       const item = { fin: f, linhas, pago, glosa, previsto, dif: Math.round((pago - previsto) * 100) / 100 };
-      if ((f._conciliacoes || []).some(c => c.chave === chave)) resultado.jaAplicado.push(item);
+      const ja = extratoConc._jaConciliado(f, chave, linhas);
+      if (ja === 'complementar') {
+        /* segundo pagamento da mesma competência: soma ao que já entrou */
+        item.complementar = true;
+        item.jaRecebido = Math.round((Number(f.valor_recebido) || 0) * 100) / 100;
+        item.dif = Math.round((pago + item.jaRecebido - previsto) * 100) / 100;
+      }
+      /* GLOSA DE MÊS ANTERIOR PAGA AGORA (recurso): o lançamento já passou por
+         outro extrato, com glosa ou pagamento parcial. O que vem agora soma ao
+         que já entrou — a diferença é contra o total, não contra zero. */
+      const anteriores = (f._conciliacoes || []).filter(c => c && c.chave !== chave);
+      if (ja === null && (anteriores.length || (Number(f.glosa) || 0) > 0.005)) {
+        item.recurso = true;
+        item.jaRecebido = Math.round((Number(f.valor_recebido) || 0) * 100) / 100;
+        item.glosaAnterior = Math.round((Number(f.glosa) || 0) * 100) / 100;
+        item.compAnterior = Array.from(new Set(anteriores.map(c => c.competencia).filter(Boolean))).join(', ');
+        item.dif = Math.round((pago + item.jaRecebido - previsto) * 100) / 100;
+      }
+      if (ja === 'mesmo') {
+        resultado.jaAplicado.push(item);
+        (f._conciliacoes || []).forEach(c => { if (c && c.chave === chave && c.em && (!resultado.conciliadoEm || c.em < resultado.conciliadoEm)) resultado.conciliadoEm = c.em; });
+      }
       else if (!previsto || Math.abs(item.dif) <= 0.05) resultado.confere.push(item);
       else resultado.diferenca.push(item);
     });
@@ -432,7 +502,48 @@ const extratoConc = {
         resultado.naoVeio.push({ fin: f });
       });
     }
+    /* o que não casou sozinho ganha os PROVÁVEIS lançamentos do Soft, para a
+       decisão ser dele — associar ou não —, na própria janela */
+    resultado.semLancamento.forEach(sl => {
+      sl.candidatos = extratoConc._candidatos(sl.linha, fins, chave, usados);
+      /* UM SÓ EVENTO DESTE PACIENTE EM 15 DIAS = o mesmo atendimento (troca de
+         senha ou de código): a associação já vem marcada, para aceitar ou não.
+         Dois ou mais: nada vem marcado — a escolha é sua. */
+      const doPaciente = sl.candidatos.filter(c => extratoConc._mesmoPaciente(sl.linha, c));
+      sl.sugerido = doPaciente.length === 1 ? doPaciente[0].fin._id : '';
+    });
     return resultado;
+  },
+  /* PROVÁVEIS LANÇAMENTOS PARA UMA LINHA SEM PAR. Critério mais largo que o
+     casamento automático (nome parecido, até 15 dias, mesma senha/guia ou
+     carteirinha), mas nada é associado sozinho: só aparece para escolher.
+     Inclui o lançamento já casado com OUTRA linha deste extrato — é o caso do
+     código substituído, em que a linha glosada é do mesmo atendimento. */
+  _candidatos(l, fins, chave, usados) {
+    const dig = v => String(v || '').replace(/\D/g, '');
+    const alvos = [dig(l.senha), dig(l.guia)].filter(Boolean);
+    const conv = extratoConc._norm(l.convenio).split(' ')[0];
+    const out = [];
+    (fins || []).forEach(f => {
+      const sim = extratoConc._semelhanca(l.paciente, f.paciente);
+      const mesmaSenha = alvos.length > 0 && [f.senha, f.senha_nova, f.guia_operadora].concat(Array.isArray(f.senhas_extras) ? f.senhas_extras : []).some(x => dig(x) && alvos.indexOf(dig(x)) >= 0);
+      const mesmaCarteira = !!l.carteira && !!dig(f.carteirinha) && dig(f.carteirinha) === dig(l.carteira);
+      if (sim < 0.45 && !mesmaSenha && !mesmaCarteira) return;
+      const semData = !String(f.data_proc || '').trim();
+      const dias = semData || !l.data ? null : extratoConc._diaDif(String(f.data_proc).slice(0, 10), l.data);
+      if (dias != null && dias > 15) return;
+      if (extratoConc._jaConciliado(f, chave, [l]) === 'mesmo') return;
+      const mesmoCodigo = extratoConc._codigosDe(f).has(dig(l.codigo));
+      const mesmoConv = !!conv && extratoConc._norm(f.convenio || f.tipo_pagamento).split(' ')[0] === conv;
+      const nota = sim + (mesmaSenha ? 1 : 0) + (mesmaCarteira ? 0.8 : 0) + (dias === 0 ? 0.4 : dias != null && dias <= 3 ? 0.2 : 0) +
+        (mesmoCodigo ? 0.3 : 0) + (mesmoConv ? 0.1 : 0);
+      /* glosado antes e pago agora (recurso) é o caso mais comum de linha sem par */
+      const glosadoAntes = (Number(f.glosa) || 0) > 0.005 || f.status === 'glosado' || f.status === 'parcial';
+      const comps = Array.from(new Set((f._conciliacoes || []).filter(c => c && c.chave !== chave).map(c => c.competencia).filter(Boolean)));
+      out.push({ fin: f, nota: nota + (glosadoAntes && (l.pago || 0) > 0.005 ? 0.25 : 0), dias, mesmaSenha, mesmaCarteira, mesmoCodigo, glosadoAntes, comps,
+        casadoNoExtrato: !!(usados && usados.has(f._id)) });
+    });
+    return out.sort((a, b) => b.nota - a.nota).slice(0, 3);
   },
 
   /* -------------------------------------------------- valores aprendidos */
@@ -761,11 +872,22 @@ const extratoConc = {
       '<th>Paciente</th><th>Data</th><th>Extrato</th><th>Previsto</th><th>Pago</th><th>Dif.</th></tr></thead><tbody>' +
       lista.map((it, i) => '<tr>' + (comCheck ? '<td><input type="checkbox" class="extrato-aplicar" data-i="' + i + '" data-g="' + comCheck + '"' + (chkPadrao ? ' checked' : '') + '></td>' : '') +
         '<td>' + E(it.fin.paciente || '') + '</td><td>' + E(utils.formatarData(String(it.fin.data_proc || '').slice(0, 10))) + '</td>' +
-        '<td>' + linhasTxt(it.linhas) + '</td><td>R$ ' + F(it.previsto) + '</td><td><b>R$ ' + F(it.pago) + '</b></td>' +
+        '<td>' + linhasTxt(it.linhas) + (it.complementar ? '<br><small style="color:#1c64a9;font-weight:600">complementar — já recebido R$ ' + F(it.jaRecebido) + ' nesta competência; soma ao recebido</small>' : '') +
+        (it.recurso ? '<br><small style="color:#1c64a9;font-weight:600">' + (it.glosaAnterior > 0.005 ? 'provável pagamento de glosa anterior' : 'já teve pagamento em outro extrato') +
+          (it.compAnterior ? ' (competência ' + E(it.compAnterior) + ')' : '') + ' — já recebido R$ ' + F(it.jaRecebido) + (it.glosaAnterior > 0.005 ? ', glosado R$ ' + F(it.glosaAnterior) : '') + '; soma ao recebido</small>' : '') + '</td><td>R$ ' + F(it.previsto) + '</td><td><b>R$ ' + F(it.pago) + '</b></td>' +
         '<td style="color:' + (Math.abs(it.dif) > 0.05 ? '#a33' : 'inherit') + '">' + (it.dif ? (it.dif > 0 ? '+' : '') + F(it.dif) : '—') + '</td></tr>').join('') + '</tbody></table>';
     const glosaDe = l => (ext.glosas || []).filter(g => extratoConc._semelhanca(g.paciente, l.paciente) >= 0.6);
     let corpo = '<div style="font-size:.84rem;line-height:1.6"><b>' + E(ext.fonte) + '</b> · competência ' + E(ext.competencia || '—') +
       ' · ' + ext.linhas.length + ' linha(s) paga(s) · total R$ ' + F(total) + (ext.arquivo ? ' · ' + E(ext.arquivo) : '') + '</div>';
+    /* JÁ CONCILIADO: dito no topo, não numa frase cinza no fim da janela */
+    const novos = res.confere.length + res.diferenca.length + res.semLancamento.length;
+    const compl = res.confere.concat(res.diferenca).filter(it => it.complementar).length;
+    if (res.jaAplicado.length) corpo += '<div class="extrato-ja-conciliado" style="margin-top:10px;padding:10px 12px;border-radius:8px;background:#fff4e5;border:1px solid #f0c48a;color:#7a4300;font-size:.86rem;line-height:1.5">' +
+      '⚠️ <b>Este extrato já foi conciliado</b>' + (res.conciliadoEm ? ' em <b>' + E(utils.formatarData(String(res.conciliadoEm).slice(0, 10))) + '</b>' : '') +
+      ' — ' + res.jaAplicado.length + ' lançamento(s) já aplicado(s) ficam como estão.' +
+      (novos ? ' Há <b>' + novos + '</b> item(ns) novo(s) abaixo.' : ' <b>Nada novo para aplicar.</b>') + '</div>';
+    if (compl) corpo += '<div style="margin-top:8px;padding:8px 12px;border-radius:8px;background:#eef4fb;border:1px solid #b7cde6;color:#174a7c;font-size:.84rem">ℹ️ <b>' + compl +
+      '</b> lançamento(s) já tinham pagamento desta competência por <b>outro extrato</b> — tratado(s) como pagamento complementar: o valor soma ao já recebido.</div>';
     corpo += '<div class="field" style="margin-top:10px;max-width:260px"><label>Data do recebimento</label><input type="date" id="extrato-data" value="' +
       E(ext.dataPagamento || utils.hojeISO()) + '"></div>';
     /* marcar/desmarcar de uma vez: todos, ou só um grupo */
@@ -779,16 +901,18 @@ const extratoConc = {
       ? '<p style="font-size:.78rem;color:var(--text-soft);margin:2px 0 6px">Marcadas viram lançamentos <b>recebidos</b>. Linhas do <b>mesmo paciente, dia e hospital</b> entram num lançamento só, com todos os códigos. ' +
         'Depois de aplicar, abre uma tabela para completar de uma vez o que o extrato não traz (anestesista, cirurgião, hospital).</p>' + botoesMarcar('lancar') +
         '<table class="fase4-tab" style="width:100%;font-size:.8rem"><thead><tr><th>Lançar</th><th>Paciente</th><th>Data</th><th>Código</th><th>Pago</th></tr></thead><tbody>' +
-        res.semLancamento.map((s, i) => '<tr><td><input type="checkbox" class="extrato-lancar" data-i="' + i + '"></td><td>' + E(s.linha.paciente) +
+        res.semLancamento.map((s, i) => '<tr><td><input type="checkbox" class="extrato-lancar" data-i="' + i + '"' + (extratoConc._temProvavel(s) ? ' data-tem-provavel="1"' : '') + '></td><td>' + E(s.linha.paciente) +
+          (extratoConc._temProvavel(s) ? '<br><small data-extrato-tem-provavel="' + i + '" style="color:#174a7c;font-weight:600">🔎 já existe provável no Soft — associe em vez de lançar, para não duplicar</small>' : '') +
           (glosaDe(s.linha).length ? '<br><small style="color:#a33">glosa: ' + E(glosaDe(s.linha).map(g => g.motivo).join('; ')) + '</small>' +
             (glosaDe(s.linha).some(g => /substitui/i.test(g.motivo || '')) ? '<br><small data-extrato-substituido="' + i + '" style="color:#a35b00;font-weight:600">⚠️ provável código substituído — confira antes de lançar, para não contar o mesmo ato duas vezes</small>' : '') : '') + '</td><td>' + E(utils.formatarData(s.linha.data)) +
-          '</td><td>' + E(s.linha.codigo) + ' ' + E((s.linha.descricao || '').slice(0, 40)) + '</td><td>R$ ' + F(s.linha.pago) + '</td></tr>').join('') + '</tbody></table>'
+          '</td><td>' + E(s.linha.codigo) + ' ' + E((s.linha.descricao || '').slice(0, 40)) + '</td><td>R$ ' + F(s.linha.pago) + '</td></tr>' +
+          extratoConc._htmlCandidatos(s, i)).join('') + '</tbody></table>'
       : '<p style="font-size:.8rem;color:var(--text-mute)">—</p>');
     corpo += cab('⏳ Lançado no Soft, mas não pago neste extrato', res.naoVeio.length, '#6b6b6b') + (res.naoVeio.length
       ? '<ul style="font-size:.8rem;margin:0;padding-left:18px">' + res.naoVeio.map(n => '<li>' + E(n.fin.paciente || '') + ' · ' + E(utils.formatarData(String(n.fin.data_proc || '').slice(0, 10))) +
           ' · ' + E(n.fin.cbhpm_codigo || '') + ' · previsto R$ ' + F(n.fin.valor_previsto) + '</li>').join('') + '</ul>'
       : '<p style="font-size:.8rem;color:var(--text-mute)">—</p>');
-    if (res.jaAplicado.length) corpo += '<p style="font-size:.8rem;color:var(--text-mute);margin-top:10px">' + res.jaAplicado.length + ' lançamento(s) já tinham sido conciliados com este extrato — ficam como estão (só a data do procedimento, se faltar, é completada pelo extrato).</p>';
+    if (res.jaAplicado.length) corpo += '<p style="font-size:.8rem;color:var(--text-mute);margin-top:10px">Os ' + res.jaAplicado.length + ' lançamento(s) já conciliados com este extrato ficam como estão (só a data do procedimento, se faltar, é completada pelo extrato).</p>';
     if (ext.glosas && ext.glosas.length) corpo += cab('🚫 Glosas informadas no extrato', ext.glosas.length, '#a33') +
       '<ul style="font-size:.8rem;margin:0;padding-left:18px">' + ext.glosas.map(g => '<li>' + E(g.paciente) + ' · ' + E(utils.formatarData(g.data)) + ' · ' + E(g.motivo) + (g.situacao ? ' (' + E(g.situacao) + ')' : '') + '</li>').join('') + '</ul>';
     corpo += '<label style="display:flex;gap:8px;align-items:flex-start;margin-top:14px;font-size:.84rem"><input type="checkbox" id="extrato-aprender" checked> ' +
@@ -807,13 +931,67 @@ const extratoConc = {
         ev.preventDefault();
         extratoConc.marcar(b.dataset.extGrupo, b.dataset.extMarcar === '1');
       });
+      raiz.addEventListener('change', ev => {
+        const t = ev.target;
+        if (t.classList && t.classList.contains('extrato-assoc') && t.checked && t.value) {
+          const l = document.querySelector('.extrato-lancar[data-i="' + t.dataset.i + '"]'); if (l) l.checked = false;
+        } else if (t.classList && t.classList.contains('extrato-lancar') && t.checked) {
+          const nao = document.querySelector('.extrato-assoc[data-i="' + t.dataset.i + '"][value=""]'); if (nao) nao.checked = true;
+        }
+      });
     }
+  },
+  /* a decisão sobre os prováveis: os dados lado a lado, escolha manual */
+  _htmlCandidatos(s, i) {
+    const E = utils.escapeHTML, F = extratoConc._fmt;
+    const cs = s.candidatos || [];
+    if (!cs.length) return '<tr class="extrato-cand-row"><td></td><td colspan="4" style="font-size:.74rem;color:var(--text-mute)">Nenhum lançamento parecido no Soft (nome, data ±15 dias, senha/guia ou carteirinha).</td></tr>';
+    const STATUS = { recebido: 'recebido', parcial: 'parcial', glosado: 'glosado', pendente: 'pendente', faturado: 'faturado' };
+    const linha = c => {
+      const f = c.fin;
+      const cods = Array.from(extratoConc._codigosDe(f)).join(', ');
+      const pistas = [c.mesmaSenha ? 'mesma senha/guia' : '', c.mesmaCarteira ? 'mesma carteirinha' : '', c.mesmoCodigo ? 'mesmo código' : '',
+        c.dias == null ? 'lançamento sem data' : c.dias === 0 ? 'mesmo dia' : c.dias + ' dia(s) de diferença'].filter(Boolean).join(' · ');
+      return '<label class="extrato-cand" style="display:flex;gap:8px;align-items:flex-start;padding:6px 8px;border:1px solid var(--border);border-radius:6px;margin-top:4px;background:#fff;cursor:pointer">' +
+        '<input type="radio" class="extrato-assoc" name="extrato-assoc-' + i + '" data-i="' + i + '" value="' + E(f._id) + '"' + (s.sugerido === f._id ? ' checked' : '') + ' style="margin-top:3px">' +
+        '<span style="line-height:1.45"><b>' + E(f.paciente || '—') + '</b> · ' + E(utils.formatarData(String(f.data_proc || '').slice(0, 10)) || 'sem data') +
+        ' · ' + E(f.convenio || f.tipo_pagamento || '—') + '<br>' +
+        'Código ' + E(cods || '—') + (f.procedimento ? ' — ' + E(String(f.procedimento).slice(0, 50)) : '') + (f.hospital ? ' · ' + E(f.hospital) : '') + '<br>' +
+        'Previsto R$ ' + F(f.valor_previsto) + ' · recebido R$ ' + F(f.valor_recebido) + ' · ' + E(STATUS[f.status] || f.status || '—') +
+        (f.anestesista ? ' · ' + E(f.anestesista) : '') +
+        '<br><small style="color:#1c64a9">' + E(pistas) + '</small>' +
+        (s.sugerido === f._id ? '<br><small data-extrato-sugerido="' + i + '" style="color:#1e7a3c;font-weight:700">✨ Associação sugerida: é o único evento deste paciente no Soft em 15 dias — provável troca de senha ou de código. Já vem marcada; para não juntar, escolha "Não associar".</small>' : '') +
+        (c.glosadoAntes && (s.linha.pago || 0) > 0.005 ? '<br><small style="color:#1e7a3c;font-weight:600">glosado antes' + (c.comps.length ? ' (competência ' + E(c.comps.join(', ')) + ')' : '') +
+          ' — provável pagamento do recurso neste extrato</small>' : '') +
+        (c.casadoNoExtrato ? '<br><small style="color:#a35b00;font-weight:600">já casado com outra linha deste extrato — se for o mesmo atendimento (ex.: código substituído), associe para não lançar em dobro</small>' : '') +
+        '</span></label>';
+    };
+    return '<tr class="extrato-cand-row"><td></td><td colspan="4" style="background:#f5f8fc;padding:6px 8px">' +
+      '<div style="font-size:.76rem;font-weight:700;color:#174a7c">🔎 Prováveis no Soft — associar esta linha a um lançamento existente?</div>' +
+      ((s.linha.pago || 0) <= 0.005 && (s.linha.glosa || 0) > 0.005 ? '<div style="font-size:.74rem;color:#7a4300">Glosada neste extrato: associar registra a glosa no lançamento; o pagamento do recurso, quando vier num extrato seguinte, soma a ele.</div>' : '') +
+      '<label style="display:flex;gap:8px;align-items:center;font-size:.76rem;margin-top:4px;cursor:pointer"><input type="radio" class="extrato-assoc" name="extrato-assoc-' + i + '" data-i="' + i + '" value=""' + (s.sugerido ? '' : ' checked') + '> Não associar</label>' +
+      '<div style="font-size:.76rem">' + cs.map(linha).join('') + '</div></td></tr>';
+  },
+  _mesmoPaciente(l, c) {
+    return !!c && (c.mesmaSenha || c.mesmaCarteira || extratoConc._semelhanca(l.paciente, c.fin.paciente) >= 0.6);
+  },
+  /* provável forte = nome parecido, ou mesma senha/carteirinha */
+  _temProvavel(s) {
+    if (s && s.sugerido) return true;
+    return !!(s && Array.isArray(s.candidatos) && s.candidatos.some(c => c && !c.casadoNoExtrato && (c.mesmaSenha || c.mesmaCarteira || extratoConc._semelhanca(s.linha.paciente, c.fin.paciente) >= 0.6)));
   },
   /* grupo: confere | diferenca | lancar | todos */
   marcar(grupo, valor) {
     const sel = grupo === 'lancar' ? '.extrato-lancar' : grupo === 'todos' ? '.extrato-aplicar, .extrato-lancar' : '.extrato-aplicar[data-g="' + grupo + '"]';
     let n = 0;
-    document.querySelectorAll(sel).forEach(c => { if (!c.disabled) { c.checked = !!valor; n++; } });
+    document.querySelectorAll(sel).forEach(c => {
+      if (c.disabled) return;
+      /* o "marcar todos" não lança como novo o que tem provável no Soft */
+      if (valor && c.dataset && c.dataset.temProvavel) return;
+      c.checked = !!valor; n++;
+      /* lançar como novo e associar são escolhas excludentes */
+      if (valor && c.classList.contains('extrato-lancar')) { const nao = document.querySelector('.extrato-assoc[data-i="' + c.dataset.i + '"][value=""]'); if (nao) nao.checked = true; }
+    });
     return n;
   },
   aplicar() {
@@ -823,12 +1001,34 @@ const extratoConc = {
     const chave = extratoConc._chaveConc(ext);
     const marcados = g => Array.from(document.querySelectorAll('.extrato-aplicar[data-g="' + g + '"]:checked')).map(x => res[g][Number(x.dataset.i)]).filter(Boolean);
     const aprender = !!(document.getElementById('extrato-aprender') || {}).checked;
-    const lancar = Array.from(document.querySelectorAll('.extrato-lancar:checked')).map(x => res.semLancamento[Number(x.dataset.i)]).filter(Boolean);
+    /* linhas sem par que ele ASSOCIOU a um lançamento existente */
+    const assoc = Array.from(document.querySelectorAll('.extrato-assoc:checked')).filter(x => x.value)
+      .map(x => ({ i: Number(x.dataset.i), id: x.value })).filter(a => res.semLancamento[a.i]);
+    const associadas = new Set(assoc.map(a => a.i));
+    const lancar = Array.from(document.querySelectorAll('.extrato-lancar:checked')).filter(x => !associadas.has(Number(x.dataset.i)))
+      .map(x => res.semLancamento[Number(x.dataset.i)]).filter(Boolean);
     let atualizados = 0, criados = 0;
-    marcados('confere').concat(marcados('diferenca')).forEach(it => {
+    const itens = marcados('confere').concat(marcados('diferenca'));
+    assoc.forEach(a => {
+      const l = res.semLancamento[a.i].linha;
+      let it = itens.find(x => x.fin._id === a.id);
+      if (it) { it.linhas = it.linhas.concat([l]); it.pago = Math.round((it.pago + (l.pago || 0)) * 100) / 100; it.glosa = Math.round((it.glosa + (l.glosa || 0)) * 100) / 100; it.associado = true; return; }
+      const f = store.getById('financeiro', a.id); if (!f) return;
+      const previsto = Number(f.valor_previsto) || 0;
+      itens.push({ fin: f, linhas: [l], pago: l.pago || 0, glosa: l.glosa || 0, previsto, dif: Math.round(((l.pago || 0) - previsto) * 100) / 100, associado: true });
+    });
+    itens.forEach(it => {
       const f = store.getById('financeiro', it.fin._id);
-      if (!f || (f._conciliacoes || []).some(c => c.chave === chave)) return;
+      if (!f || extratoConc._jaConciliado(f, chave, it.linhas) === 'mesmo') return;
+      /* associada à mão a um lançamento glosado em outro extrato: também é recurso */
+      if (it.associado && !it.recurso && !it.complementar && (Number(f.glosa) || 0) > 0.005 && (f._conciliacoes || []).some(c => c && c.chave !== chave)) {
+        it.recurso = true;
+        it.glosaAnterior = Math.round((Number(f.glosa) || 0) * 100) / 100;
+        it.compAnterior = Array.from(new Set((f._conciliacoes || []).filter(c => c && c.chave !== chave).map(c => c.competencia).filter(Boolean))).join(', ');
+      }
       const recebido = Math.round(((Number(f.valor_recebido) || 0) + it.pago) * 100) / 100;
+      /* recurso: o que entra agora de um lançamento glosado antes é glosa recuperada */
+      if (it.recurso && it.glosaAnterior > 0.005 && it.pago > 0.005) f.glosa_recuperada = Math.round(((Number(f.glosa_recuperada) || 0) + Math.min(it.pago, it.glosaAnterior)) * 100) / 100;
       f.valor_recebido = recebido; f.valor_pago = recebido;
       f.data_pagamento = data; f.data_recebimento = data;
       if (it.glosa > 0) f.glosa = Math.round(((Number(f.glosa) || 0) + it.glosa) * 100) / 100;
@@ -840,10 +1040,11 @@ const extratoConc = {
       f.status = (!prev || recebido >= prev - 0.05) ? 'recebido' : (recebido <= 0.005 && it.glosa > 0.005 ? 'glosado' : 'parcial');
       try { f.pago = financeiro.ehQuitado(f.status); } catch (e) { f.pago = f.status === 'recebido'; }
       extratoConc._completarData(f, it.linhas, ext);
-      f._conciliacoes = (f._conciliacoes || []).concat([{ chave, fonte: ext.fonte, competencia: ext.competencia, refs: it.linhas.map(l => l.ref),
+      f._conciliacoes = (f._conciliacoes || []).concat([{ chave, fonte: ext.fonte, competencia: ext.competencia, refs: it.linhas.map(l => l.ref), linhas: it.linhas.map(extratoConc._fpLinha),
         valor: it.pago, glosa: it.glosa, data, datas: it.linhas.map(l => l.data).filter(Boolean), em: new Date().toISOString(), arquivo: ext.arquivo || '' }]);
       f.observacoes = [f.observacoes, 'Conciliado pelo extrato ' + ext.fonte + ' ' + (ext.competencia || '') + ': R$ ' + extratoConc._fmt(it.pago) +
-        (Math.abs(it.dif) > 0.05 ? ' (previsto R$ ' + extratoConc._fmt(prev) + ')' : '')].filter(Boolean).join(' · ');
+        (Math.abs(it.dif) > 0.05 ? ' (previsto R$ ' + extratoConc._fmt(prev) + ')' : '') + (it.associado ? ' — linha associada manualmente na conciliação' : '') +
+        (it.recurso && it.glosaAnterior > 0.005 && it.pago > 0.005 ? ' — pagamento de glosa anterior' + (it.compAnterior ? ' (competência ' + it.compAnterior + ')' : '') : '')].filter(Boolean).join(' · ');
       const salvo = store.save('financeiro', f);
       try { store.notificarNuvem(salvo, 'Conciliação ' + ext.fonte, { silencioso: true }); } catch (e) {}
       atualizados++;
@@ -872,7 +1073,7 @@ const extratoConc = {
           valor_unit: x.valorCheio || x.pago, valor_previsto: x.pago, valor_recebido: x.pago, glosa: '', status: 'recebido', observacao: '' })),
         valor_previsto: pagoTotal, valor_recebido: pagoTotal, valor_pago: pagoTotal, data_pagamento: data, data_recebimento: data,
         status: 'recebido', pago: true, _origemTipo: 'extrato',
-        _conciliacoes: [{ chave, fonte: ext.fonte, competencia: ext.competencia, refs: ls.map(x => x.ref), valor: pagoTotal, glosa: 0, data, em: new Date().toISOString(), arquivo: ext.arquivo || '' }],
+        _conciliacoes: [{ chave, fonte: ext.fonte, competencia: ext.competencia, refs: ls.map(x => x.ref), linhas: ls.map(extratoConc._fpLinha), valor: pagoTotal, glosa: 0, data, em: new Date().toISOString(), arquivo: ext.arquivo || '' }],
         observacoes: 'Lançado pela conciliação do extrato ' + ext.fonte + ' ' + (ext.competencia || '') + ' — ' + ls.map(x => x.ref).join(', ') +
           (ls.length > 1 ? ' · ' + ls.length + ' linhas do extrato juntadas (mesmo paciente, dia e hospital)' : '')
       };
@@ -900,7 +1101,9 @@ const extratoConc = {
     }
     modal.close();
     try { if (state.currentModule === 'financeiro') financeiro.render(); } catch (e) {}
-    toast('✅ Conciliação ' + ext.fonte + ': ' + atualizados + ' recebido(s), ' + criados + ' lançado(s)' + (datas ? ', ' + datas + ' data(s) completada(s)' : '') +
+    if (!atualizados && !criados && !datas && res.jaAplicado.length) {
+      toast('Nada novo para aplicar — este extrato ' + ext.fonte + (ext.competencia ? ' ' + ext.competencia : '') + ' já tinha sido conciliado', 'warn');
+    } else toast('✅ Conciliação ' + ext.fonte + ': ' + atualizados + ' recebido(s), ' + criados + ' lançado(s)' + (datas ? ', ' + datas + ' data(s) completada(s)' : '') +
       (aprender ? ' · ' + aprendidos + ' valor(es) aprendido(s), ' + usados + ' novo(s) no Gerar financeiro' : '') +
       (duvidas.length ? ' · ' + duvidas.length + ' dúvida(s) para você confirmar' : ''), 'success');
     extratoConc._ext = null; extratoConc._res = null;
@@ -1009,6 +1212,140 @@ const extratoConc = {
     const nd = extratoConc._duvidasGuardadas().length;
     modal.open('📈 Valores pagos aprendidos', corpo, '<button class="btn" onclick="modal.close()">Fechar</button>' +
       (nd ? '<button class="btn btn-primary" onclick="extratoConc.abrirDuvidas(null)">🤔 Resolver ' + nd + ' dúvida(s)</button>' : ''));
+  },
+  /* ===================================================================
+     DUPLICADOS DO EXTRATO. Antes da tolerância de 7 dias, linhas do extrato
+     que não casavam viravam lançamento NOVO — e o procedimento, que já
+     existia no Soft, ficava pendente ao lado. Aqui o pagamento do
+     lançamento criado pelo extrato passa para o original (soma ao
+     recebido, leva a conciliação) e o criado fica cancelado com "juntado
+     em" — nada é apagado. Juntar é sempre escolha sua.
+     =================================================================== */
+  _doExtrato(f) {
+    return !!f && (f._origemTipo === 'extrato' || /^Lançado pela conciliação do extrato/.test(String(f.observacoes || '')));
+  },
+  duplicados() {
+    const fins = (store.list('financeiro') || []).filter(f => f && f._id && f.status !== 'cancelado' && !f._juntadoEm);
+    const conv = f => extratoConc._norm(f.convenio || f.tipo_pagamento).split(' ')[0];
+    const out = [];
+    fins.filter(extratoConc._doExtrato).forEach(x => {
+      const dx = String(x.data_proc || '').slice(0, 10);
+      const cands = [];
+      fins.forEach(o => {
+        if (o._id === x._id || extratoConc._doExtrato(o)) return;
+        if (conv(o) && conv(x) && conv(o) !== conv(x)) return;
+        const sim = extratoConc._semelhanca(x.paciente, o.paciente);
+        if (sim < 0.6) return;
+        const d = String(o.data_proc || '').slice(0, 10);
+        const dias = d && dx ? extratoConc._diaDif(d, dx) : null;
+        if (dias != null && dias > 15) return;
+        if (dias == null && sim < 0.85) return;
+        cands.push({ fin: o, sim, dias, nota: sim + (dias === 0 ? 0.4 : dias != null && dias <= 1 ? 0.25 : dias != null && dias <= 3 ? 0.1 : 0) +
+          (extratoConc._codigosDe(o).has(String(x.cbhpm_codigo || '').replace(/\D/g, '')) ? 0.3 : 0) });
+      });
+      if (!cands.length) return;
+      cands.sort((a, b) => b.nota - a.nota);
+      const c0 = cands[0];
+      /* UM SÓ EVENTO DO PACIENTE EM 15 DIAS = o mesmo atendimento (troca de
+         senha ou de código): vem agrupado e marcado, para aceitar ou não.
+         Dois ou mais: nada marcado. Original já quitado: confira antes. */
+      const quitado = (Number(c0.fin.valor_previsto) || 0) > 0 && (Number(c0.fin.valor_recebido) || 0) >= (Number(c0.fin.valor_previsto) || 0) - 0.05;
+      const claro = cands.length === 1 && !quitado;
+      out.push({ ext: x, cands: cands.slice(0, 3), claro, unico: cands.length === 1, quitado });
+    });
+    return out.sort((a, b) => String(b.ext.data_proc || '').localeCompare(String(a.ext.data_proc || '')));
+  },
+  _dups: [],
+  abrirDuplicados() {
+    const E = utils.escapeHTML, F = extratoConc._fmt;
+    const ds = extratoConc.duplicados();
+    extratoConc._dups = ds;
+    if (!ds.length) {
+      modal.open('🧹 Duplicados do extrato', '<p>Nenhum lançamento criado pela conciliação do extrato tem um provável original no Soft. Está tudo certo.</p>',
+        '<button type="button" class="btn" onclick="modal.close()">Fechar</button>');
+      return;
+    }
+    const desc = f => E(String(f.procedimento || f.cbhpm_descricao || '').slice(0, 60) || '(sem procedimento)');
+    const corpo = '<p style="font-size:.86rem;margin:0 0 6px">Lançamentos que a conciliação do extrato <b>criou como novos</b>, mas que têm um <b>provável original</b> no Soft: ' +
+      '<b>' + ds.length + '</b>. Ao juntar, o pagamento passa para o original (soma ao recebido, com a conciliação), e o criado pelo extrato fica <b>cancelado com "juntado em"</b> — nada é apagado.</p>' +
+      '<p style="font-size:.8rem;color:var(--text-mute);margin:0 0 6px">Busca em até 15 dias. Quando o paciente tem <b>um só evento</b> no Soft nesse período, é o mesmo atendimento (troca de senha ou de código): vem <b>agrupado e marcado</b>. Com dois ou mais eventos, ou original já quitado, vem desmarcado para você escolher.</p>' +
+      '<div style="display:flex;gap:6px;margin:0 0 6px"><button type="button" class="btn btn-xs" onclick="extratoConc.marcarDuplicados(true)">Marcar todos</button>' +
+      '<button type="button" class="btn btn-xs" onclick="extratoConc.marcarDuplicados(false)">Desmarcar todos</button></div>' +
+      '<div style="max-height:56vh;overflow:auto;border:1px solid var(--border);border-radius:8px">' +
+      ds.map((d, i) => {
+        const x = d.ext;
+        return '<div class="extrato-dup" style="padding:8px;border-top:1px solid var(--border)' + (d.claro ? '' : ';background:rgba(245,158,11,.08)') + '">' +
+          '<label style="display:flex;gap:8px;align-items:flex-start;font-size:.82rem;line-height:1.4"><input type="checkbox" data-dup="' + i + '"' + (d.claro ? ' checked' : '') + ' style="margin-top:3px">' +
+          '<span><b>Criado pelo extrato:</b> ' + E(x.paciente || '') + ' · ' + E(utils.formatarData(String(x.data_proc || '').slice(0, 10))) + ' · ' + E(x.convenio || '') +
+          ' · ' + E(x.cbhpm_codigo || '') + ' ' + desc(x) + ' · recebido <b>R$ ' + F(x.valor_recebido) + '</b>' + (Number(x.glosa) > 0 ? ' · glosa R$ ' + F(x.glosa) : '') + '</span></label>' +
+          '<div style="margin:2px 0 0 26px;font-size:.76rem;font-weight:600;color:' + (d.claro ? '#1e7a3c">✨ Único evento deste paciente no Soft em 15 dias — provável troca de senha ou de código: agrupado e marcado, para aceitar ou não.'
+            : d.unico ? '#a35b00">⚠️ Único evento deste paciente em 15 dias, mas o original já está quitado — confira antes de juntar, para não receber em dobro.'
+            : '#a35b00">⚠️ ' + d.cands.length + ' eventos deste paciente em 15 dias — escolha qual é o original.') + '</div>' +
+          '<div style="margin:4px 0 0 26px;font-size:.8rem">' + d.cands.map((c, k) => {
+            const o = c.fin;
+            return '<label style="display:flex;gap:8px;align-items:flex-start;padding:3px 0"><input type="radio" name="dup-orig-' + i + '" data-dup-orig="' + i + '" value="' + E(o._id) + '"' + (k === 0 ? ' checked' : '') + ' style="margin-top:3px">' +
+              '<span><b>No Soft:</b> ' + E(o.paciente || '') + ' · ' + E(utils.formatarData(String(o.data_proc || '').slice(0, 10)) || 'sem data') +
+              (c.dias != null ? ' (' + (c.dias === 0 ? 'mesmo dia' : c.dias + ' dia(s) de diferença') + ')' : '') + ' · ' + E(o.convenio || '') + ' · ' + E(o.hospital || 'sem hospital') +
+              '<br>' + E(o.cbhpm_codigo || '') + ' ' + desc(o) + ' · previsto R$ ' + F(o.valor_previsto) + ' · recebido R$ ' + F(o.valor_recebido) + ' · <i>' + E(o.status || 'pendente') + '</i>' +
+              (o.anestesista ? ' · ' + E(o.anestesista) : '') + '</span></label>';
+          }).join('') + '</div></div>';
+      }).join('') + '</div><div id="dup-progresso" style="font-weight:600;margin-top:6px"></div>';
+    modal.open('🧹 Duplicados do extrato', corpo,
+      '<button type="button" class="btn" onclick="modal.close()">Cancelar</button>' +
+      '<button type="button" class="btn btn-primary" id="dup-confirmar" onclick="extratoConc.juntarDuplicados()">🔗 Juntar marcados</button>');
+  },
+  marcarDuplicados(v) { document.querySelectorAll('[data-dup]').forEach(c => { c.checked = !!v; }); },
+  /* o pagamento do criado pelo extrato passa para o original */
+  _juntarDup(o, x) {
+    const r2 = v => Math.round(v * 100) / 100;
+    const recebido = r2((Number(o.valor_recebido) || 0) + (Number(x.valor_recebido) || 0));
+    o.valor_recebido = recebido; o.valor_pago = recebido;
+    if (Number(x.glosa) > 0) o.glosa = r2((Number(o.glosa) || 0) + Number(x.glosa));
+    if (x.motivo_glosa) o.motivo_glosa = [o.motivo_glosa, x.motivo_glosa].filter(Boolean).join(' | ');
+    ['data_recebimento', 'data_pagamento'].forEach(k => { if (x[k] && (!o[k] || String(x[k]) > String(o[k]))) o[k] = x[k]; });
+    if (!String(o.data_proc || '').trim() && x.data_proc) o.data_proc = x.data_proc;
+    if (!o.guia_operadora && x.guia_operadora) o.guia_operadora = x.guia_operadora;
+    o._conciliacoes = (o._conciliacoes || []).concat(x._conciliacoes || []);
+    const prev = Number(o.valor_previsto) || 0;
+    o.status = (!prev || recebido >= prev - 0.05) ? 'recebido' : (recebido <= 0.005 && (Number(o.glosa) || 0) > 0.005 ? 'glosado' : 'parcial');
+    try { o.pago = financeiro.ehQuitado(o.status); } catch (e) { o.pago = o.status === 'recebido'; }
+    const cods = (Array.isArray(x.codigos) ? x.codigos.map(c => c && c.codigo) : [x.cbhpm_codigo]).filter(Boolean);
+    o.observacoes = [o.observacoes, '🔗 Pagamento do extrato juntado de um lançamento duplicado (' + x._id + ')' + (cods.length ? ', código(s) do extrato ' + cods.join(', ') : '') +
+      ': R$ ' + extratoConc._fmt(x.valor_recebido) + ' em ' + new Date().toLocaleString('pt-BR')].filter(Boolean).join(' · ');
+    o._updatedAt = new Date().toISOString();
+    return Object.assign({}, x, { status: 'cancelado', pago: false, _juntadoEm: o._id,
+      observacoes: (x.observacoes ? x.observacoes + '\n' : '') + '🔗 Duplicado: pagamento juntado no lançamento original ' + o._id + ' em ' + new Date().toLocaleString('pt-BR'),
+      _updatedAt: new Date().toISOString() });
+  },
+  _juntandoDup: false,
+  async juntarDuplicados() {
+    if (extratoConc._juntandoDup) return 0;
+    const sel = Array.from(document.querySelectorAll('[data-dup]')).filter(c => c.checked).map(c => +c.getAttribute('data-dup'));
+    if (!sel.length) { toast('Nenhum duplicado marcado', 'warn'); return 0; }
+    extratoConc._juntandoDup = true;
+    const btn = document.getElementById('dup-confirmar'); if (btn) btn.disabled = true;
+    const prog = m => { const el = document.getElementById('dup-progresso'); if (el) el.textContent = m; };
+    let n = 0;
+    try {
+      for (const i of sel) {
+        const d = extratoConc._dups[i]; if (!d) continue;
+        const r = document.querySelector('[data-dup-orig="' + i + '"]:checked');
+        const x = store.getById('financeiro', d.ext._id), o = r && store.getById('financeiro', r.value);
+        if (!x || !o || x.status === 'cancelado' || x._juntadoEm || o.status === 'cancelado') continue;
+        const cx = extratoConc._juntarDup(o, x);
+        const so = store.save('financeiro', o);
+        try { await store.aguardarNuvem(so || o); } catch (e) {}
+        const sx = store.save('financeiro', cx);
+        try { await store.aguardarNuvem(sx || cx); } catch (e) {}
+        n++;
+        prog('Juntando: ' + n + ' de ' + sel.length + '…');
+      }
+    } finally { extratoConc._juntandoDup = false; }
+    prog('✅ ' + n + ' duplicado(s) juntado(s).');
+    try { toast('🔗 ' + n + ' duplicado(s) do extrato juntado(s) no lançamento original', 'success'); } catch (e) {}
+    try { financeiro.render(); } catch (e) {}
+    setTimeout(() => { try { modal.close(); } catch (e) {} }, 900);
+    return n;
   }
 };
 window.extratoConc = extratoConc;

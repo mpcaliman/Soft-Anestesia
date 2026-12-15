@@ -29375,6 +29375,234 @@ await test('Grade: gases, agente e infusões nas colunas dos vitais — continua
   await page.close();
 });
 
+await test('Portal: aviso de novo agendamento ganha 🔎 Checar dados, que abre a conferência com a carteirinha e a imagem do anexo enviado', async () => {
+  const page = await novaPagina();
+  await page.setViewportSize({ width: 1200, height: 900 });
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const W = ms => new Promise(res => setTimeout(res, ms));
+    store.setList('pacientes', []); store.setList('agenda', []);
+    const amanha = (() => { const d = new Date(); d.setDate(d.getDate() + 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); })();
+    const base = { tipo: 'pre', inicio: amanha + 'T15:00:00-03:00', fim: amanha + 'T15:30:00-03:00', local: 'Hospital', status: 'aguardando', alteracoes: [] };
+    portalPaciente.aplicarPedido(Object.assign({}, base, { id: 'p-dig', protocolo: 'DIG001', anexos: [],
+      paciente: { nome: 'Digitou Carteirinha Teste', cpf: '52998224725', nascimento: '1980-05-01', celular: '73999990000', pagamento: 'plano', plano: 'Unimed', carteirinha: '02862501001206004' } }));
+    portalPaciente.aplicarPedido(Object.assign({}, base, { id: 'p-foto', protocolo: 'FOT001', inicio: amanha + 'T16:00:00-03:00', fim: amanha + 'T16:30:00-03:00',
+      anexos: [{ path: 'org/pedidos/p-foto/1.png', nome: 'Carteirinha do plano.jpg', tipo: 'image/png' }, { path: 'org/pedidos/p-foto/2.pdf', nome: 'RG', tipo: 'application/pdf' }],
+      paciente: { nome: 'Foto Carteirinha Teste', cpf: '11144477735', nascimento: '1990-02-02', celular: '73999990001', pagamento: 'plano', plano: 'Unimed', carteirinha: '', carteirinha_por_foto: true } }));
+    let host = document.getElementById('portal-alertas-agenda');
+    if (!host) { host = document.createElement('div'); host.id = 'portal-alertas-agenda'; document.body.appendChild(host); }
+    portalPaciente.pintarAlertas(); await W(50);
+    /* o aviso continua enxuto: só os botões, nenhuma linha nova */
+    out.enxuto = !/carteirinha por foto|Carteirinha 0286/.test(host.textContent) && !host.querySelector('[data-pp-acao="fotocart"]');
+    out.botoes = !!host.querySelector('[data-pp-acao="checar"][data-pp-id="portal_p-dig"]') && !!host.querySelector('[data-pp-acao="checar"][data-pp-id="portal_p-foto"]');
+    host.querySelector('[data-pp-acao="checar"][data-pp-id="portal_p-dig"]').click(); await W(150);
+    out.checar = /Dados enviados pelo paciente/.test(document.getElementById('modal-title').textContent) && /0286\.250100120600-4/.test(document.getElementById('modal-body').textContent);
+    modal.close();
+    /* anexo de imagem aparece na janela; PDF fica só no Baixar */
+    const px = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const orig = portalPaciente.urlArquivo; const pedidos = [];
+    portalPaciente.urlArquivo = async path => { pedidos.push(path); const b = Uint8Array.from(atob(px), c => c.charCodeAt(0)); return { url: URL.createObjectURL(new Blob([b], { type: 'image/png' })), tipo: 'image/png' }; };
+    host.querySelector('[data-pp-acao="checar"][data-pp-id="portal_p-foto"]').click(); await W(300);
+    const corpo = document.getElementById('modal-body');
+    out.checarFoto = /veio por foto/.test(corpo.textContent) && /Carteirinha do plano/.test(corpo.textContent);
+    const img = corpo.querySelector('.pp-anexo-prev img');
+    out.imagem = !!img && /^blob:/.test(img.src) && pedidos.length === 1 && pedidos[0] === 'org/pedidos/p-foto/1.png';
+    portalPaciente.urlArquivo = orig;
+    modal.close();
+    store.setList('pacientes', []); store.setList('agenda', []);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Financeiro: 🧹 Duplicados do extrato junta o pagamento do lançamento criado pelo extrato no original e cancela o duplicado', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const W = ms => new Promise(res => setTimeout(res, ms));
+    store.setList('financeiro', []);
+    ui.navegar('financeiro'); await W(400);
+    try { modal.close(); } catch (e) {}
+    barraEnxuta.abrirMenu('financeiro');
+    out.botao = /Duplicados do extrato/.test(document.getElementById('modal-body').textContent);
+    try { modal.close(); } catch (e) {}
+    store.save('financeiro', { _id: 'o1', paciente: 'Erbenia Santos Xavier Souza', data_proc: '2026-10-19', convenio: 'Unimed', tipo_pagamento: 'Convênio', cbhpm_codigo: '30715016', procedimento: 'Artroscopia', valor_previsto: 300, status: 'pendente', hospital: 'Hosp A', anestesista: 'Dr Teste' });
+    store.save('financeiro', { _id: 'x1', paciente: 'Erbenia S. X. Souza', data_proc: '2026-10-19', convenio: 'Unimed', tipo_pagamento: 'Convênio', cbhpm_codigo: '31602223', valor_previsto: 280, valor_recebido: 280, status: 'recebido', pago: true, _origemTipo: 'extrato',
+      _conciliacoes: [{ chave: 'Unimed|11/2026', competencia: '11/2026', valor: 280, linhas: ['a'] }], observacoes: 'Lançado pela conciliação do extrato Unimed 11/2026 — Guia 1' });
+    /* criado pelo extrato, e o paciente tem DOIS eventos no Soft em 15 dias: vem desmarcado, para escolher */
+    store.save('financeiro', { _id: 'o2', paciente: 'Josue Nobre Lacerda de Oliveira', data_proc: '2026-10-15', convenio: 'Unimed', tipo_pagamento: 'Convênio', valor_previsto: 200, valor_recebido: 50, status: 'parcial' });
+    store.save('financeiro', { _id: 'o2b', paciente: 'Josue Nobre Lacerda de Oliveira', data_proc: '2026-10-29', convenio: 'Unimed', tipo_pagamento: 'Convênio', valor_previsto: 200, status: 'pendente' });
+    /* um só evento do paciente em 15 dias (12 dias antes): troca de senha — vem agrupado e marcado */
+    store.save('financeiro', { _id: 'o4', paciente: 'Josimaria de Jesus Gomes Santos', data_proc: '2026-10-08', convenio: 'Unimed', tipo_pagamento: 'Convênio', valor_previsto: 180, status: 'pendente' });
+    store.save('financeiro', { _id: 'x4', paciente: 'Josimaria De Jesus Gomes Santos', data_proc: '2026-10-20', convenio: 'Unimed', valor_recebido: 180, status: 'recebido', _origemTipo: 'extrato' });
+    store.save('financeiro', { _id: 'x2', paciente: 'Josue Nobre Lacerda De Oliveira', data_proc: '2026-10-20', convenio: 'Unimed', valor_previsto: 150, valor_recebido: 150, status: 'recebido', observacoes: 'Lançado pela conciliação do extrato Unimed 11/2026 — Guia 2' });
+    /* criado pelo extrato sem original: não aparece */
+    store.save('financeiro', { _id: 'x3', paciente: 'Ninguem Parecido Teste', data_proc: '2026-10-20', convenio: 'Unimed', valor_recebido: 99, status: 'recebido', _origemTipo: 'extrato' });
+    const ds = extratoConc.duplicados();
+    out.acha = ds.length === 3 && ds.some(d => d.ext._id === 'x1' && d.claro && d.cands[0].fin._id === 'o1') && ds.some(d => d.ext._id === 'x2' && !d.claro && d.cands.length === 2 && d.cands.some(c => c.dias === 5)) &&
+      ds.some(d => d.ext._id === 'x4' && d.claro && d.cands[0].dias === 12);
+    extratoConc.abrirDuplicados(); await W(50);
+    const mb = document.getElementById('modal-body');
+    const i1 = extratoConc._dups.findIndex(d => d.ext._id === 'x1'), i2 = extratoConc._dups.findIndex(d => d.ext._id === 'x2');
+    out.tela = /Criado pelo extrato/.test(mb.textContent) && /No Soft/.test(mb.textContent) && /5 dia\(s\) de diferença/.test(mb.textContent) &&
+      /Único evento deste paciente no Soft em 15 dias/.test(mb.textContent) && /2 eventos deste paciente em 15 dias/.test(mb.textContent) &&
+      mb.querySelector('[data-dup="' + i1 + '"]').checked && !mb.querySelector('[data-dup="' + i2 + '"]').checked;
+    await extratoConc.juntarDuplicados(); await W(50);
+    const o1 = store.getById('financeiro', 'o1'), x1 = store.getById('financeiro', 'x1'), o2 = store.getById('financeiro', 'o2');
+    out.juntou = o1.valor_recebido === 280 && o1.status === 'parcial' && o1._conciliacoes.length === 1 && /duplicado/.test(o1.observacoes) &&
+      x1.status === 'cancelado' && x1._juntadoEm === 'o1' && o2.valor_recebido === 50 && store.getById('financeiro', 'o4').status === 'recebido';
+    out.someDaLista = extratoConc.duplicados().length === 1;
+    try { modal.close(); } catch (e) {}
+    store.setList('financeiro', []);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Extrato: conciliar de novo o mesmo extrato avisa no topo e não aplica nada; extrato complementar da mesma competência soma ao recebido; nome sem o rodapé da Coopanest', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    /* Coopanest: o rodapé (endereço) e o cabeçalho da folha seguinte não grudam no nome */
+    const R = (y, ...its) => ({ y, its: its.map(([x, s]) => ({ x, s })) });
+    const head = y => R(y, [38, 'BOLETINS'], [113, 'PACIENTE'], [203, 'HOSPITAL'], [272, 'DATA'], [311, 'CÓDIGO'], [459, 'PROCEDIMENTO'], [631, 'PORTE'], [655, 'VIA'], [680, 'VALOR'], [713, 'VALOR'], [749, 'GLOSA'], [787, 'PAGO']);
+    const coop = [[
+      R(491, [30, '10-2026']), R(457, [30, 'UNIMED']), R(440, [30, 'PROCEDIMENTO']), head(428),
+      R(411, [40, '11110001'], [81, 'REBECA TESTE'], [182, 'HOSP X'], [268, '03/10/26'], [317, '31309054'], [360, 'CESARIANA'], [643, '04'], [659, 'U'], [677, '900,00'], [718, '900,00'], [790, '900,00']),
+      R(401, [81, 'OLIVEIRA']),
+      R(60, [81, 'COOPERATIVA MEDICOS ANESTESIOLOGISTAS DA BAHIA']),
+      R(50, [81, 'ANITA GARIBALDE, 1815 - FEDERACAO Tel.: (71) 3237-9950 - CEP: 40210-750 - SALVADOR/BA'])
+    ], [
+      R(560, [81, 'COOPERATIVA MEDICOS ANESTESIOLOGISTAS DA BAHIA']),
+      R(548, [81, 'ANITA GARIBALDE, 1815 - FEDERACAO']),
+      head(428),
+      R(411, [40, '11110002'], [81, 'UEDIRLEI TESTE'], [182, 'HOSP X'], [268, '13/08/26'], [317, '40202615'], [360, 'ENDOSCOPIA'], [643, '03'], [659, 'U'], [677, '700,00'], [718, '700,00'], [790, '700,00'])
+    ]];
+    const cp = extratoConc.parseCoopanest(coop);
+    out.nomeLimpo = cp.linhas.length === 2 && cp.linhas[0].paciente === 'REBECA TESTE OLIVEIRA' && cp.linhas[1].paciente === 'UEDIRLEI TESTE' && cp.linhas[0].convenio === 'UNIMED';
+    const W = ms => new Promise(res => setTimeout(res, ms));
+    const toasts = []; const t0 = window.toast; window.toast = (m, k) => { toasts.push([m, k]); };
+    orcamento.salvarCfg({ valoresPagos: {}, valoresPagosDuvidas: [] });
+    store.setList('financeiro', [
+      { _id: 'f1', paciente: 'Fulano Extrato Teste', data_proc: '2026-11-05', convenio: 'Unimed', tipo_pagamento: 'Convênio', cbhpm_codigo: '31206247', valor_previsto: 800, status: 'pendente' },
+      /* conciliado por uma versão antiga (sem as impressões das linhas) */
+      { _id: 'f2', paciente: 'Beltrano Antigo Teste', data_proc: '2026-11-06', convenio: 'Unimed', tipo_pagamento: 'Convênio', cbhpm_codigo: '30904021', valor_previsto: 200, valor_recebido: 200, status: 'recebido',
+        _conciliacoes: [{ chave: 'Unimed|11/2026', fonte: 'Unimed', competencia: '11/2026', refs: ['Guia 2'], valor: 200, em: '2026-12-03T10:00:00.000Z' }] }
+    ]);
+    const linha = (o) => Object.assign({ fonte: 'Unimed', convenio: 'Unimed', tipo: 'Guia', glosa: 0 }, o);
+    const ext = () => ({ fonte: 'Unimed', competencia: '11/2026', arquivo: 'espelho.pdf', glosas: [], linhas: [
+      linha({ ref: 'Guia 1', guia: '1', paciente: 'Fulano Extrato Teste', data: '2026-11-05', codigo: '31206247', pago: 500 }),
+      linha({ ref: 'Guia 2', guia: '2', paciente: 'Beltrano Antigo Teste', data: '2026-11-06', codigo: '30904021', pago: 200 })] });
+    /* 1ª vez: f1 entra; f2 (antigo, mesmo valor) já estava conciliado */
+    extratoConc.revisar(ext()); await W(50);
+    out.primeiraAvisaSoDoAntigo = /já foi conciliado/.test(document.getElementById('modal-body').textContent) && /1 lançamento\(s\) já aplicado/.test(document.getElementById('modal-body').textContent);
+    extratoConc.aplicar(); await W(50);
+    out.aplicou = store.getById('financeiro', 'f1').valor_recebido === 500 && store.getById('financeiro', 'f2').valor_recebido === 200;
+    /* 2ª vez, mesmo arquivo: aviso no topo, nada novo, nada soma */
+    extratoConc.revisar(ext()); await W(50);
+    const body = document.getElementById('modal-body');
+    const aviso = body.querySelector('.extrato-ja-conciliado');
+    out.avisoTopo = !!aviso && body.firstElementChild.nextElementSibling === aviso && /Nada novo para aplicar/.test(aviso.textContent) && /2 lançamento\(s\) já aplicado/.test(aviso.textContent);
+    toasts.length = 0;
+    extratoConc.aplicar(); await W(50);
+    out.naoSomou = store.getById('financeiro', 'f1').valor_recebido === 500;
+    out.toastNadaNovo = toasts.some(([m, k]) => /Nada novo para aplicar/.test(m) && k === 'warn');
+    /* extrato COMPLEMENTAR da mesma competência (recurso de glosa): outras linhas */
+    const compl = { fonte: 'Unimed', competencia: '11/2026', arquivo: 'complementar.pdf', glosas: [], linhas: [
+      linha({ ref: 'Guia 1 · recurso', guia: '1', paciente: 'Fulano Extrato Teste', data: '2026-11-05', codigo: '31206247', pago: 300 })] };
+    const res = extratoConc.conciliar(compl);
+    const it = res.confere.find(i => i.fin._id === 'f1');
+    out.complementar = !!it && it.complementar === true && it.jaRecebido === 500 && it.dif === 0 && !res.jaAplicado.length;
+    extratoConc.revisar(compl); await W(50);
+    out.telaComplementar = /pagamento complementar/.test(document.getElementById('modal-body').textContent) && !document.querySelector('#modal-body .extrato-ja-conciliado');
+    extratoConc.aplicar(); await W(50);
+    const f1 = store.getById('financeiro', 'f1');
+    out.somouComplementar = f1.valor_recebido === 800 && f1.status === 'recebido' && f1._conciliacoes.length === 2 && Array.isArray(f1._conciliacoes[1].linhas);
+    /* e o complementar importado de novo também é reconhecido */
+    out.complementarRepetido = extratoConc.conciliar(compl).jaAplicado.length === 1;
+    /* linha sem par: os prováveis do Soft aparecem para associar à mão */
+    store.save('financeiro', { _id: 'f3', paciente: 'Marcos Oliveira Passos dos Santos', data_proc: '2026-07-13', convenio: 'Unimed', tipo_pagamento: 'Convênio', cbhpm_codigo: '31602240', valor_previsto: 150, status: 'pendente', hospital: 'Hosp Y' });
+    const sub = { fonte: 'Unimed', competencia: '07/2026', arquivo: 'julho.pdf', glosas: [{ paciente: 'MARCOS OLIVIERA PASSOS DOS SANTOS', data: '2026-07-23', motivo: 'Procedimento cancelado para substituição de código' }], linhas: [
+      linha({ ref: 'Guia 9', guia: '9', paciente: 'MARCOS OLIVEIRA PASSOS DOS SANTOS', data: '2026-07-13', codigo: '31602240', pago: 150 }),
+      linha({ ref: 'Guia 9b', guia: '9b', paciente: 'MARCOS OLIVIERA PASSOS DOS SANTOS', data: '2026-07-23', codigo: '31602231', pago: 0, glosa: 150, motivoGlosa: 'substituição de código' }),
+      linha({ ref: 'Guia 77', guia: '77', paciente: 'NINGUEM PARECIDO TESTE', data: '2026-07-20', codigo: '31602231', pago: 150 })] };
+    const rs = extratoConc.conciliar(sub);
+    const semPar = rs.semLancamento.find(x => x.linha.ref === 'Guia 9b');
+    out.provavel = !!semPar && semPar.candidatos.length >= 1 && semPar.candidatos[0].fin._id === 'f3' && semPar.candidatos[0].casadoNoExtrato === true && semPar.candidatos[0].dias === 10;
+    extratoConc.revisar(sub); await W(50);
+    const mb = document.getElementById('modal-body');
+    out.telaProvavel = /Prováveis no Soft/.test(mb.textContent) && /já casado com outra linha/.test(mb.textContent) && /Nenhum lançamento parecido/.test(mb.textContent) && /Previsto R\$ 150,00/.test(mb.textContent);
+    out.sugerido = semPar.sugerido === 'f3' && !!mb.querySelector('.extrato-assoc[data-i="' + rs.semLancamento.indexOf(semPar) + '"][value="f3"]').checked && /Associação sugerida/.test(mb.textContent);
+    const i9b = rs.semLancamento.indexOf(semPar);
+    const lan = mb.querySelector('.extrato-lancar[data-i="' + i9b + '"]'); lan.checked = true;
+    const rad = mb.querySelector('.extrato-assoc[data-i="' + i9b + '"][value="f3"]');
+    rad.checked = true; rad.dispatchEvent(new Event('change', { bubbles: true }));
+    out.excludente = !lan.checked;
+    const antes = store.list('financeiro').length;
+    extratoConc.aplicar(); await W(50);
+    const f3 = store.getById('financeiro', 'f3');
+    out.associou = store.list('financeiro').length === antes && f3.valor_recebido === 150 && f3.glosa === 150 && f3._conciliacoes.length === 1 && f3._conciliacoes[0].linhas.length === 2 && /associada manualmente/.test(f3.observacoes);
+    try { modal.close(); } catch (e) {}
+    /* RECURSO: glosado num extrato anterior e pago neste — soma ao recebido,
+       vira glosa recuperada; e, sem casar sozinho, aparece como provável */
+    store.save('financeiro', { _id: 'f4', paciente: 'Teresa Recurso Teste Lima', data_proc: '2026-06-10', convenio: 'Unimed', tipo_pagamento: 'Convênio', cbhpm_codigo: '30715016', valor_previsto: 200,
+      valor_recebido: 0, glosa: 200, status: 'glosado', _conciliacoes: [{ chave: 'Unimed|06/2026', fonte: 'Unimed', competencia: '06/2026', refs: ['G40'], linhas: ['x'], valor: 0, glosa: 200, em: '2026-07-05T10:00:00Z' }] });
+    store.save('financeiro', { _id: 'f5', paciente: 'Joaquim Recurso Teste Rocha', data_proc: '2026-06-12', convenio: 'Unimed', tipo_pagamento: 'Convênio', cbhpm_codigo: '30715016', valor_previsto: 120,
+      valor_recebido: 0, glosa: 120, status: 'glosado', _conciliacoes: [{ chave: 'Unimed|06/2026', fonte: 'Unimed', competencia: '06/2026', refs: ['G50'], linhas: ['y'], valor: 0, glosa: 120, em: '2026-07-05T10:00:00Z' }] });
+    const rec = { fonte: 'Unimed', competencia: '09/2026', arquivo: 'setembro.pdf', glosas: [], linhas: [
+      linha({ ref: 'Guia 40r', guia: '40r', paciente: 'TERESA RECURSO TESTE LIMA', data: '2026-06-10', codigo: '30715016', pago: 200 }),
+      linha({ ref: 'Guia 50r', guia: '50r', paciente: 'JOAQUIM RECURSO TESTE ROCHA', data: '2026-06-21', codigo: '30715016', pago: 120 })] };
+    const rr = extratoConc.conciliar(rec);
+    const it4 = rr.confere.find(x => x.fin._id === 'f4');
+    out.recursoCasa = !!it4 && it4.recurso === true && it4.glosaAnterior === 200 && it4.compAnterior === '06/2026' && it4.dif === 0;
+    const sp5 = rr.semLancamento.find(x => x.linha.ref === 'Guia 50r');
+    out.recursoProvavel = !!sp5 && sp5.candidatos.length >= 1 && sp5.candidatos[0].fin._id === 'f5' && sp5.candidatos[0].glosadoAntes === true;
+    extratoConc.revisar(rec); await W(50);
+    const mr = document.getElementById('modal-body');
+    out.telaRecurso = /provável pagamento de glosa anterior \(competência 06\/2026\)/.test(mr.textContent) && /provável pagamento do recurso neste extrato/.test(mr.textContent);
+    const i5 = rr.semLancamento.indexOf(sp5);
+    const r5 = mr.querySelector('.extrato-assoc[data-i="' + i5 + '"][value="f5"]');
+    r5.checked = true; r5.dispatchEvent(new Event('change', { bubbles: true }));
+    extratoConc.aplicar(); await W(50);
+    const f4 = store.getById('financeiro', 'f4'), f5 = store.getById('financeiro', 'f5');
+    out.recursoAplicado = f4.valor_recebido === 200 && f4.status === 'recebido' && f4.glosa_recuperada === 200 && /pagamento de glosa anterior/.test(f4.observacoes) &&
+      f5.valor_recebido === 120 && f5.status === 'recebido' && f5.glosa_recuperada === 120 && f5._conciliacoes.length === 2;
+    try { modal.close(); } catch (e) {}
+    /* TOLERÂNCIA DE 7 DIAS (prazo de troca de código): nome abreviado, data 5
+       dias depois e código da anestesia diferente do da cirurgia — casa */
+    store.save('financeiro', { _id: 'f6', paciente: 'Erbenia Santos Xavier Souza', data_proc: '2026-10-19', convenio: 'Unimed', tipo_pagamento: 'Convênio', cbhpm_codigo: '30715016', valor_previsto: 300, status: 'pendente' });
+    /* dois quase empatados: não casa sozinho, e o "marcar todos" de Lançar não o lança como novo */
+    store.save('financeiro', { _id: 'f7', paciente: 'Ednacy Bandeira da Silva', data_proc: '2026-10-18', convenio: 'Unimed', tipo_pagamento: 'Convênio', valor_previsto: 100, status: 'pendente' });
+    store.save('financeiro', { _id: 'f8', paciente: 'Ednacy Bandeira da Silva', data_proc: '2026-10-22', convenio: 'Unimed', tipo_pagamento: 'Convênio', valor_previsto: 100, status: 'pendente' });
+    const tol = { fonte: 'Unimed', competencia: '11/2026', arquivo: 'nov.pdf', glosas: [], linhas: [
+      linha({ ref: 'Guia 60', guia: '60', paciente: 'ERBENIA S. X. SOUZA', data: '2026-10-24', codigo: '31602223', pago: 300 }),
+      linha({ ref: 'Guia 61', guia: '61', paciente: 'EDNACY BANDEIRA DA SILVA', data: '2026-10-20', codigo: '31602223', pago: 100 }),
+      linha({ ref: 'Guia 62', guia: '62', paciente: 'PACIENTE LONGE TESTE', data: '2026-10-20', codigo: '31602223', pago: 100 })] };
+    const rt = extratoConc.conciliar(tol);
+    out.tolerancia7 = rt.confere.some(x => x.fin._id === 'f6');
+    const sEd = rt.semLancamento.find(x => x.linha.ref === 'Guia 61');
+    out.empateNaoCasa = !!sEd && sEd.candidatos.length >= 2 && sEd.sugerido === '';
+    extratoConc.revisar(tol); await W(50);
+    extratoConc.marcar('lancar', true);
+    const iEd = rt.semLancamento.indexOf(sEd), iLonge = rt.semLancamento.findIndex(x => x.linha.ref === 'Guia 62');
+    const mt = document.getElementById('modal-body');
+    out.naoLancaProvavel = !mt.querySelector('.extrato-lancar[data-i="' + iEd + '"]').checked && mt.querySelector('.extrato-lancar[data-i="' + iLonge + '"]').checked &&
+      /já existe provável no Soft/.test(mt.textContent);
+    try { modal.close(); } catch (e) {}
+    window.toast = t0;
+    store.setList('financeiro', []);
+    orcamento.salvarCfg({ valoresPagos: {}, valoresPagosDuvidas: [] });
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
 await browser.close();
 
 /* Resumo */
