@@ -5160,7 +5160,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-15c</b><br>
+    v7.1 · build <b id="build-tag">2026-12-16a</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -25878,8 +25878,23 @@ const cloudDiag = {
       const cr = r.headers.get('content-range') || '';
       const m = cr.match(/\/(\d+)\s*$/);
       if (m) return parseInt(m[1], 10);
-      return r.ok ? 0 : null;
-    } catch (e) { return null; }
+      if (r.ok) return 0;
+      /* "sem resposta" sozinho não diz o que fazer: o motivo vem do banco
+         (só o código e a mensagem do erro — nenhum dado de registro) */
+      let corpo = {};
+      try { corpo = await r.json(); } catch (e) {}
+      cloudDiag._motivos[tabela] = cloudDiag._motivoErro(r.status, corpo);
+      return null;
+    } catch (e) { cloudDiag._motivos[tabela] = 'sem conexão com o banco'; return null; }
+  },
+  _motivos: {},
+  _motivoErro(status, corpo) {
+    const code = String((corpo && corpo.code) || '');
+    const msg = String((corpo && corpo.message) || '');
+    if (code === '57014' || /statement timeout|canceling statement/i.test(msg)) return 'o banco passou do tempo limite (consulta lenta)';
+    if (code === '42501' || status === 401 || status === 403) return 'o banco recusou a leitura (permissão)';
+    if (code === '42P01' || code === 'PGRST205') return 'tabela não encontrada no banco';
+    return 'erro ' + (code || ('HTTP ' + status)) + (msg ? ' — ' + msg.slice(0, 80) : '');
   },
   _localCount(mod) { try { return mod ? store.list(mod).length : null; } catch (e) { return null; } },
 
@@ -25981,6 +25996,7 @@ const cloudDiag = {
 
     const linhas = [];
     let dupPac = 0;
+    cloudDiag._motivos = {};
     for (const L of cloudDiag.LINHAS) {
       if (!cloudRel._contextoValido(contexto, org)) return;
       const loc = cloudDiag._localCount(L.mod);
@@ -25994,7 +26010,8 @@ const cloudDiag = {
         try { comp = pacientes.contarUnicos(); dupPac = loc - comp; } catch (e) { comp = loc; }
       }
       let sit;
-      if (nuv === null) sit = '<span style="color:var(--danger,#b3392a)">sem resposta</span>';
+      if (nuv === null) sit = '<span style="color:var(--danger,#b3392a)">sem resposta' +
+        (cloudDiag._motivos[L.tabela] ? '<br><small>' + utils.escapeHTML(cloudDiag._motivos[L.tabela]) + '</small>' : '') + '</span>';
       else if (loc === null) sit = '☁️ ' + nuv;
       else if (nuv >= comp) sit = '<span style="color:var(--success,#16a34a)">✓ em dia</span>' +
         (dupPac && L.mod === 'pacientes' ? ' <span style="color:var(--text-mute)">· ' + dupPac + ' cadastro(s) repetido(s) aqui</span>' : '');

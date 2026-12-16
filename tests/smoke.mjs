@@ -12289,6 +12289,36 @@ await test('Rascunhos: duas abas apontando para a mesma ficha viram uma', async 
 /* 163) O diagnóstico da nuvem existia e só abria dentro de Ajustes — módulo
    que o perfil auxiliar não tem. A ferramenta que diz POR QUE nada chega
    estava atrás de uma porta fechada para quem mais precisa dela. */
+await test('Diagnóstico da nuvem: "sem resposta" diz o motivo (tempo limite, permissão)', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const orig = { fetch: window.fetch, cv: cloudRel._contextoValido, cfg: cloud.config, h: cloud._headers };
+    cloudRel._contextoValido = () => true;
+    cloud.config = () => ({ url: 'https://exemplo.invalid' });
+    cloud._headers = () => ({});
+    const resp = (status, corpo) => async () => new Response(JSON.stringify(corpo), { status, headers: { 'content-type': 'application/json' } });
+    try {
+      cloudDiag._motivos = {};
+      window.fetch = resp(500, { code: '57014', message: 'canceling statement due to statement timeout' });
+      out.nulo = (await cloudDiag._count('finance_entries', 'org', {})) === null;
+      out.tempo = /tempo limite/.test(cloudDiag._motivos.finance_entries || '');
+      window.fetch = resp(401, { code: '42501', message: 'permission denied' });
+      await cloudDiag._count('quotes', 'org', {});
+      out.permissao = /permiss/.test(cloudDiag._motivos.quotes || '');
+      window.fetch = async () => { throw new Error('rede'); };
+      await cloudDiag._count('documents', 'org', {});
+      out.rede = /sem conexão/.test(cloudDiag._motivos.documents || '');
+    } finally {
+      window.fetch = orig.fetch; cloudRel._contextoValido = orig.cv; cloud.config = orig.cfg; cloud._headers = orig.h;
+    }
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
 await test('Diagnóstico da nuvem alcançável por quem não tem Ajustes', async () => {
   const page = await novaPagina();
   const r = await page.evaluate(async () => {
