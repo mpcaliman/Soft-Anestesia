@@ -1227,20 +1227,28 @@ const extratoConc = {
   duplicados() {
     const fins = (store.list('financeiro') || []).filter(f => f && f._id && f.status !== 'cancelado' && !f._juntadoEm);
     const conv = f => extratoConc._norm(f.convenio || f.tipo_pagamento).split(' ')[0];
+    const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
+    const antes = (a, b) => String(a._createdAt || '') < String(b._createdAt || '') || (String(a._createdAt || '') === String(b._createdAt || '') && String(a._id) < String(b._id));
     const out = [];
     fins.filter(extratoConc._doExtrato).forEach(x => {
       const dx = String(x.data_proc || '').slice(0, 10);
       const cands = [];
       fins.forEach(o => {
-        if (o._id === x._id || extratoConc._doExtrato(o)) return;
+        if (o._id === x._id) return;
         if (conv(o) && conv(x) && conv(o) !== conv(x)) return;
         const sim = extratoConc._semelhanca(x.paciente, o.paciente);
         if (sim < 0.6) return;
         const d = String(o.data_proc || '').slice(0, 10);
         const dias = d && dx ? extratoConc._diaDif(d, dx) : null;
+        /* MESMA LINHA DO EXTRATO LANÇADA DUAS VEZES (o mesmo extrato
+           conciliado de novo antes do aviso de "já conciliado"): mesmo
+           paciente, mesmo dia, mesmo valor, os dois criados pelo extrato.
+           Fica o primeiro; o repetido é que aparece aqui. */
+        const repeticao = extratoConc._doExtrato(o);
+        if (repeticao && !(dias === 0 && sim >= 0.85 && Math.abs(r2(o.valor_recebido) - r2(x.valor_recebido)) <= 0.05 && antes(o, x))) return;
         if (dias != null && dias > 15) return;
         if (dias == null && sim < 0.85) return;
-        cands.push({ fin: o, sim, dias, nota: sim + (dias === 0 ? 0.4 : dias != null && dias <= 1 ? 0.25 : dias != null && dias <= 3 ? 0.1 : 0) +
+        cands.push({ fin: o, sim, dias, repeticao, nota: sim + (repeticao ? 0.5 : 0) + (dias === 0 ? 0.4 : dias != null && dias <= 1 ? 0.25 : dias != null && dias <= 3 ? 0.1 : 0) +
           (extratoConc._codigosDe(o).has(String(x.cbhpm_codigo || '').replace(/\D/g, '')) ? 0.3 : 0) });
       });
       if (!cands.length) return;
@@ -1248,10 +1256,16 @@ const extratoConc = {
       const c0 = cands[0];
       /* UM SÓ EVENTO DO PACIENTE EM 15 DIAS = o mesmo atendimento (troca de
          senha ou de código): vem agrupado e marcado, para aceitar ou não.
-         Dois ou mais: nada marcado. Original já quitado: confira antes. */
-      const quitado = (Number(c0.fin.valor_previsto) || 0) > 0 && (Number(c0.fin.valor_recebido) || 0) >= (Number(c0.fin.valor_previsto) || 0) - 0.05;
-      const claro = cands.length === 1 && !quitado;
-      out.push({ ext: x, cands: cands.slice(0, 3), claro, unico: cands.length === 1, quitado });
+         Dois ou mais: nada marcado. */
+      const prev0 = r2(c0.fin.valor_previsto), rec0 = r2(c0.fin.valor_recebido);
+      const quitado = prev0 > 0 && rec0 >= prev0 - 0.05;
+      const mesmoValor = rec0 > 0.005 && Math.abs(rec0 - r2(x.valor_recebido)) <= 0.05;
+      /* o que fazer com o duplicado: SOMAR o pagamento ao original (original
+         pendente) ou só CANCELAR o duplicado (o original já recebeu esse
+         valor — somar contaria duas vezes) */
+      const modo = (c0.repeticao || quitado || mesmoValor) ? 'cancelar' : 'somar';
+      const claro = c0.repeticao || (cands.length === 1 && (!quitado || (mesmoValor && c0.dias === 0)));
+      out.push({ ext: x, cands: cands.slice(0, 3), claro, unico: cands.length === 1, quitado, mesmoValor, modo, repeticao: !!c0.repeticao });
     });
     return out.sort((a, b) => String(b.ext.data_proc || '').localeCompare(String(a.ext.data_proc || '')));
   },
@@ -1268,7 +1282,7 @@ const extratoConc = {
     const desc = f => E(String(f.procedimento || f.cbhpm_descricao || '').slice(0, 60) || '(sem procedimento)');
     const corpo = '<p style="font-size:.86rem;margin:0 0 6px">Lançamentos que a conciliação do extrato <b>criou como novos</b>, mas que têm um <b>provável original</b> no Soft: ' +
       '<b>' + ds.length + '</b>. Ao juntar, o pagamento passa para o original (soma ao recebido, com a conciliação), e o criado pelo extrato fica <b>cancelado com "juntado em"</b> — nada é apagado.</p>' +
-      '<p style="font-size:.8rem;color:var(--text-mute);margin:0 0 6px">Busca em até 15 dias. Quando o paciente tem <b>um só evento</b> no Soft nesse período, é o mesmo atendimento (troca de senha ou de código): vem <b>agrupado e marcado</b>. Com dois ou mais eventos, ou original já quitado, vem desmarcado para você escolher.</p>' +
+      '<p style="font-size:.8rem;color:var(--text-mute);margin:0 0 6px">Para cada um, escolha <b>Juntar (somar)</b> quando o original ainda não recebeu, ou <b>Cancelar o duplicado (não somar)</b> quando o original já recebeu o mesmo pagamento. Busca em até 15 dias. Quando o paciente tem <b>um só evento</b> no Soft nesse período, é o mesmo atendimento (troca de senha ou de código): vem <b>agrupado e marcado</b>. Com dois ou mais eventos, ou original já quitado, vem desmarcado para você escolher.</p>' +
       '<div style="display:flex;gap:6px;margin:0 0 6px"><button type="button" class="btn btn-xs" onclick="extratoConc.marcarDuplicados(true)">Marcar todos</button>' +
       '<button type="button" class="btn btn-xs" onclick="extratoConc.marcarDuplicados(false)">Desmarcar todos</button></div>' +
       '<div style="max-height:56vh;overflow:auto;border:1px solid var(--border);border-radius:8px">' +
@@ -1278,13 +1292,19 @@ const extratoConc = {
           '<label style="display:flex;gap:8px;align-items:flex-start;font-size:.82rem;line-height:1.4"><input type="checkbox" data-dup="' + i + '"' + (d.claro ? ' checked' : '') + ' style="margin-top:3px">' +
           '<span><b>Criado pelo extrato:</b> ' + E(x.paciente || '') + ' · ' + E(utils.formatarData(String(x.data_proc || '').slice(0, 10))) + ' · ' + E(x.convenio || '') +
           ' · ' + E(x.cbhpm_codigo || '') + ' ' + desc(x) + ' · recebido <b>R$ ' + F(x.valor_recebido) + '</b>' + (Number(x.glosa) > 0 ? ' · glosa R$ ' + F(x.glosa) : '') + '</span></label>' +
-          '<div style="margin:2px 0 0 26px;font-size:.76rem;font-weight:600;color:' + (d.claro ? '#1e7a3c">✨ Único evento deste paciente no Soft em 15 dias — provável troca de senha ou de código: agrupado e marcado, para aceitar ou não.'
-            : d.unico ? '#a35b00">⚠️ Único evento deste paciente em 15 dias, mas o original já está quitado — confira antes de juntar, para não receber em dobro.'
+          '<div style="margin:2px 0 0 26px;font-size:.76rem;font-weight:600;color:' + (d.repeticao ? '#1e7a3c">✨ A mesma linha do extrato foi lançada mais de uma vez (mesmo paciente, dia e valor) — o repetido sai, sem somar.'
+            : d.claro && d.modo === 'cancelar' ? '#1e7a3c">✨ Único evento deste paciente em 15 dias, e o original já recebeu este valor — provável lançamento em dobro: cancelar sem somar.'
+            : d.claro ? '#1e7a3c">✨ Único evento deste paciente no Soft em 15 dias — provável troca de senha ou de código: agrupado e marcado, para aceitar ou não.'
+            : d.unico ? '#a35b00">⚠️ Único evento deste paciente em 15 dias, mas o original já está quitado com outro valor — confira antes, para não receber em dobro.'
             : '#a35b00">⚠️ ' + d.cands.length + ' eventos deste paciente em 15 dias — escolha qual é o original.') + '</div>' +
+          '<div style="margin:4px 0 0 26px;font-size:.78rem;display:flex;flex-wrap:wrap;gap:4px 14px">' +
+            '<label style="display:flex;gap:6px;align-items:center"><input type="radio" name="dup-modo-' + i + '" data-dup-modo="' + i + '" value="somar"' + (d.modo === 'somar' ? ' checked' : '') + '> 🔗 Juntar — somar o pagamento ao original</label>' +
+            '<label style="display:flex;gap:6px;align-items:center"><input type="radio" name="dup-modo-' + i + '" data-dup-modo="' + i + '" value="cancelar"' + (d.modo === 'cancelar' ? ' checked' : '') + '> 🗑️ Cancelar o duplicado — não somar (o original já recebeu)</label>' +
+          '</div>' +
           '<div style="margin:4px 0 0 26px;font-size:.8rem">' + d.cands.map((c, k) => {
             const o = c.fin;
             return '<label style="display:flex;gap:8px;align-items:flex-start;padding:3px 0"><input type="radio" name="dup-orig-' + i + '" data-dup-orig="' + i + '" value="' + E(o._id) + '"' + (k === 0 ? ' checked' : '') + ' style="margin-top:3px">' +
-              '<span><b>No Soft:</b> ' + E(o.paciente || '') + ' · ' + E(utils.formatarData(String(o.data_proc || '').slice(0, 10)) || 'sem data') +
+              '<span><b>' + (c.repeticao ? 'Lançado antes pelo extrato:' : 'No Soft:') + '</b> ' + E(o.paciente || '') + ' · ' + E(utils.formatarData(String(o.data_proc || '').slice(0, 10)) || 'sem data') +
               (c.dias != null ? ' (' + (c.dias === 0 ? 'mesmo dia' : c.dias + ' dia(s) de diferença') + ')' : '') + ' · ' + E(o.convenio || '') + ' · ' + E(o.hospital || 'sem hospital') +
               '<br>' + E(o.cbhpm_codigo || '') + ' ' + desc(o) + ' · previsto R$ ' + F(o.valor_previsto) + ' · recebido R$ ' + F(o.valor_recebido) + ' · <i>' + E(o.status || 'pendente') + '</i>' +
               (o.anestesista ? ' · ' + E(o.anestesista) : '') + '</span></label>';
@@ -1294,10 +1314,51 @@ const extratoConc = {
       '<button type="button" class="btn" onclick="modal.close()">Cancelar</button>' +
       '<button type="button" class="btn btn-primary" id="dup-confirmar" onclick="extratoConc.juntarDuplicados()">🔗 Juntar marcados</button>');
   },
+  /* AUDITORIA DE UM LANÇAMENTO, no Detalhamento para faturamento: de onde
+     veio cada pagamento, ou que nenhum extrato pagou — e os prováveis
+     duplicados do mesmo paciente. Só leitura. */
+  auditoriaHTML(id) {
+    const E = utils.escapeHTML, F = extratoConc._fmt;
+    const f = store.getById('financeiro', id);
+    if (!f) return '';
+    const cs = (f._conciliacoes || []).filter(Boolean);
+    let h = '<h3 style="font-size:.9rem;margin:16px 0 6px">Conciliação</h3><div class="fin-auditoria" style="font-size:.8rem;line-height:1.45">';
+    if (extratoConc._doExtrato(f)) h += '<div style="color:#7a4b12">Este lançamento foi <b>criado pela conciliação do extrato</b> (a linha não casou com nenhum lançamento na hora).</div>';
+    if (f._juntadoEm) h += '<div style="color:#7a4b12">Juntado / cancelado em favor do lançamento ' + E(f._juntadoEm) + '.</div>';
+    h += cs.length
+      ? '<ul style="margin:4px 0;padding-left:18px">' + cs.map(c => '<li>' + E(c.fonte || '') + (c.competencia ? ' · competência ' + E(c.competencia) : '') +
+          ' · pago <b>R$ ' + F(c.valor) + '</b>' + (Number(c.glosa) > 0 ? ' · glosa R$ ' + F(c.glosa) : '') +
+          (c.data ? ' · recebido em ' + E(utils.formatarData(String(c.data).slice(0, 10))) : '') + (c.duplicadoDe ? ' · (de um duplicado cancelado, não somado)' : '') +
+          (c.arquivo ? ' · <span style="color:var(--text-mute)">' + E(c.arquivo) + '</span>' : '') + '</li>').join('') + '</ul>'
+      : '<div style="color:#b3261e">Nenhum extrato aplicou pagamento neste lançamento.</div>';
+    let ds = [];
+    try { ds = extratoConc.duplicados().filter(d => d.ext._id === id || d.cands.some(c => c.fin._id === id)); } catch (e) {}
+    if (ds.length) {
+      h += '<div style="margin-top:6px;padding:6px 8px;border-radius:6px;background:#fff4e5;color:#7a4b12"><b>Prováveis duplicados do mesmo paciente:</b><ul style="margin:4px 0;padding-left:18px">' +
+        ds.map(d => { const o = d.ext._id === id ? d.cands[0].fin : d.ext;
+          return '<li>' + E(utils.formatarData(String(o.data_proc || '').slice(0, 10)) || 'sem data') + ' · ' + E(String(o.procedimento || '').slice(0, 50) || '(sem procedimento)') +
+            ' · recebido R$ ' + F(o.valor_recebido) + (extratoConc._doExtrato(o) ? ' · criado pelo extrato' : '') + '</li>'; }).join('') +
+        '</ul>Resolva em Financeiro ☰ → 🧹 Duplicados do extrato.</div>';
+    }
+    return h + '</div>';
+  },
   marcarDuplicados(v) { document.querySelectorAll('[data-dup]').forEach(c => { c.checked = !!v; }); },
   /* o pagamento do criado pelo extrato passa para o original */
-  _juntarDup(o, x) {
+  _juntarDup(o, x, modo) {
     const r2 = v => Math.round(v * 100) / 100;
+    if (modo === 'cancelar') {
+      /* NÃO SOMA: o original já recebeu. Leva só as impressões da
+         conciliação (o mesmo extrato conciliado de novo é reconhecido) e
+         a guia, se faltar. */
+      o._conciliacoes = (o._conciliacoes || []).concat((x._conciliacoes || []).map(c => Object.assign({}, c, { valor: 0, glosa: 0, duplicadoDe: x._id })));
+      if (!o.guia_operadora && x.guia_operadora) o.guia_operadora = x.guia_operadora;
+      o.observacoes = [o.observacoes, '🗑️ Lançamento duplicado do extrato cancelado (' + x._id + ', R$ ' + extratoConc._fmt(x.valor_recebido) + ') — não somado: este já tinha o pagamento · ' +
+        new Date().toLocaleString('pt-BR')].filter(Boolean).join(' · ');
+      o._updatedAt = new Date().toISOString();
+      return Object.assign({}, x, { status: 'cancelado', pago: false, _juntadoEm: o._id,
+        observacoes: (x.observacoes ? x.observacoes + '\n' : '') + '🗑️ Duplicado cancelado sem somar: o pagamento já estava no lançamento ' + o._id + ' · ' + new Date().toLocaleString('pt-BR'),
+        _updatedAt: new Date().toISOString() });
+    }
     const recebido = r2((Number(o.valor_recebido) || 0) + (Number(x.valor_recebido) || 0));
     o.valor_recebido = recebido; o.valor_pago = recebido;
     if (Number(x.glosa) > 0) o.glosa = r2((Number(o.glosa) || 0) + Number(x.glosa));
@@ -1332,7 +1393,8 @@ const extratoConc = {
         const r = document.querySelector('[data-dup-orig="' + i + '"]:checked');
         const x = store.getById('financeiro', d.ext._id), o = r && store.getById('financeiro', r.value);
         if (!x || !o || x.status === 'cancelado' || x._juntadoEm || o.status === 'cancelado') continue;
-        const cx = extratoConc._juntarDup(o, x);
+        const m = document.querySelector('[data-dup-modo="' + i + '"]:checked');
+        const cx = extratoConc._juntarDup(o, x, m ? m.value : d.modo);
         const so = store.save('financeiro', o);
         try { await store.aguardarNuvem(so || o); } catch (e) {}
         const sx = store.save('financeiro', cx);

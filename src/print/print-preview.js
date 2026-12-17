@@ -731,7 +731,10 @@ const printPreview = {
       let file = null;
       try { file = new File([blob], nomeArq, { type: 'application/pdf' }); } catch (e) {}
       if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
-        try { await navigator.share({ files: [file], title: nomeArq }); return true; }
+        /* SÓ O ARQUIVO. Com `title` junto, o iPhone entrega dois itens — o PDF
+           e um texto com o nome — e destinos como Arquivos ou apps de conversa
+           guardavam só o texto: um .txt com "sempaciente_Financeiro_….pdf". */
+        try { await navigator.share({ files: [file] }); return true; }
         catch (e) {
           if (e && e.name === 'AbortError') return true;
           /* gerar leva alguns segundos e o celular pode exigir um toque novo
@@ -759,7 +762,7 @@ const printPreview = {
   async _compartilharPronto() {
     const file = printPreview._pdfPronto;
     if (!file) { modal.close(); return; }
-    try { await navigator.share({ files: [file], title: file.name }); printPreview._pdfPronto = null; modal.close(); }
+    try { await navigator.share({ files: [file] }); printPreview._pdfPronto = null; modal.close(); }
     catch (e) {
       if (e && e.name === 'AbortError') return;
       const url = URL.createObjectURL(file), a = document.createElement('a');
@@ -1061,7 +1064,15 @@ ${TAG_CLOSE_HTML}`;
         setTimeout(() => {
           window.removeEventListener('beforeprint', marcar);
           /* só o aviso: a classe de impressão vale só no papel e sai no afterprint */
-          if (!abriu) { toast('O celular não abriu a impressão. Toque em 📤 PDF / Compartilhar e escolha Imprimir.', 'warn'); }
+          /* O iPhone (sobretudo com o Soft aberto pela tela inicial) às vezes
+             ignora o pedido de impressão sem aviso: "não abriu nada". Cai
+             sozinho no caminho que sempre funciona — o PDF pronto e o
+             Compartilhar do aparelho, que tem Imprimir. */
+          if (!abriu) {
+            limparImpressao();
+            toast('O celular não abriu a impressão — gerando o PDF para Imprimir pelo Compartilhar…', 'warn');
+            try { printPreview.compartilharPDF(); } catch (e) {}
+          }
         }, 2000);
         return;
       }
@@ -1660,6 +1671,16 @@ ${TAG_CLOSE_HTML}`;
          a unicidade do dia vale para ele igual */
       base = printPreview._nomeArquivoOverride;
       chave = 'combinado:' + printPreview._chaveDocumento(mod);
+    } else if (mod === 'financeiro' && !printPreview._nomeArquivoOverride) {
+      /* RELATÓRIO, NÃO FICHA: não há paciente no formulário, e todo PDF do
+         Financeiro saía "sempaciente_Financeiro_<hoje>". O nome diz o recorte:
+         o paciente filtrado, ou o período. */
+      const f = printPreview._filtrosFinanceiro();
+      const rec = f.paciente ? printPreview._sanitizarPaciente(f.paciente)
+        : (f.de || f.ate) ? ((f.de ? utils.formatarData(f.de) : 'inicio') + '_a_' + (f.ate ? utils.formatarData(f.ate) : 'hoje')).replace(/\//g, '-')
+        : 'todos';
+      base = 'Financeiro_' + rec + '_' + printPreview._dataCriacao();
+      chave = 'financeiro:' + rec;
     } else {
       const tipo = printPreview._tipoDoDocumento(mod);
       const paciente = printPreview._nomePacienteDoFormulario(mod);
@@ -1789,7 +1810,7 @@ ${TAG_CLOSE_HTML}`;
       anestesia: 'Ficha de Anestesia',
       recuperacao: 'Recuperação pós-anestésica',
       documentos: 'Documento médico',
-      financeiro: 'Conciliação financeira',
+      financeiro: 'Financeiro',
       agenda: 'Agenda',
       dashboard: 'Dashboard'
     };
@@ -3473,12 +3494,27 @@ ${TAG_CLOSE_HTML}`;
       printPreview._footer('Risco perioperatório');
   },
 
+  /* os filtros que montaram a lista — o papel diz o que contém */
+  _filtrosFinanceiro() {
+    const v = id => { const el = document.getElementById(id); return el ? String(el.value || '').trim() : ''; };
+    const txt = id => { const el = document.getElementById(id); return el && el.selectedIndex >= 0 && el.options && el.value ? String(el.options[el.selectedIndex].text || '').trim() : ''; };
+    let planos = '';
+    try { const r = document.getElementById('fin-f-planos-rot'); planos = r && financeiro.planos && financeiro.planos._selecao ? r.textContent.trim() : ''; } catch (e) {}
+    return { de: v('fin-f-de'), ate: v('fin-f-ate'), paciente: v('fin-f-paciente'), hospital: v('fin-f-hospital'), cirurgiao: v('fin-f-cirurgiao'),
+      procedimento: v('fin-f-procedimento'), status: txt('fin-f-status'), pago: txt('fin-f-pago'), forma: txt('fin-f-forma'), planos };
+  },
   _buildFinanceiro() {
     const list = financeiro.filtrar();
-    const meta = `<strong>Conciliação financeira</strong><br>${new Date().toLocaleDateString('pt-BR')}<br>Total: ${list.length} registros`;
+    const E = utils.escapeHTML;
+    const f = printPreview._filtrosFinanceiro();
+    const periodo = (f.de || f.ate) ? (f.de ? utils.formatarData(f.de) : 'início') + ' a ' + (f.ate ? utils.formatarData(f.ate) : 'hoje') : 'todo o período';
+    const recortes = [['Paciente', f.paciente], ['Hospital', f.hospital], ['Cirurgião', f.cirurgiao], ['Procedimento', f.procedimento], ['Status', f.status],
+      ['Pago?', f.pago], ['Pagamento', f.forma], ['Planos', f.planos]].filter(([, x]) => x && !/^todos?$/i.test(x));
+    const meta = `<strong>Período: ${E(periodo)}</strong>` + (recortes.length ? '<br>' + recortes.map(([k, x]) => E(k) + ': ' + E(x)).join(' · ') : '') +
+      `<br>Emitido em ${new Date().toLocaleDateString('pt-BR')} · ${list.length} lançamento(s)`;
     let html = printPreview._header('RELATÓRIO FINANCEIRO', meta);
     if (list.length === 0) {
-      html += '<div class="empty-state">Nenhum registro</div>';
+      html += '<div class="empty-state">Nenhum lançamento neste recorte</div>';
     } else {
       const totPrev = list.reduce((s, x) => s + (parseFloat(x.valor_previsto) || 0), 0);
       const totRec  = list.reduce((s, x) => s + (parseFloat(x.valor_recebido) || 0), 0);
@@ -3491,23 +3527,33 @@ ${TAG_CLOSE_HTML}`;
           ${printPreview._field('A receber', 'R$ ' + utils.formatarBR(totPrev - totRec - totGlo))}
         </div>
       `);
-      html += '<table class="pp-table"><thead><tr>' +
-        '<th>Paciente</th><th>Procedimento</th><th>Hospital</th><th>Convênio</th><th>Data</th>' +
-        '<th>Previsto</th><th>Recebido</th><th>Status</th></tr></thead><tbody>' +
-        list.map(x => `
-          <tr>
-            <td>${utils.escapeHTML(x.paciente || '')}</td>
-            <td>${utils.escapeHTML(x.procedimento || '')}</td>
-            <td>${utils.escapeHTML(x.hospital || '')}</td>
-            <td>${utils.escapeHTML(x.convenio || '')}</td>
-            <td>${utils.formatarData(x.data_proc)}</td>
-            <td>R$ ${utils.formatarBR(x.valor_previsto || 0)}</td>
-            <td>R$ ${utils.formatarBR(x.valor_recebido || 0)}</td>
-            <td>${utils.escapeHTML(x.status || '')}</td>
-          </tr>
-        `).join('') + '</tbody></table>';
+      /* um paciente só: o nome já está no cabeçalho — a coluna repetida
+         roubava a largura do procedimento */
+      const nomes = new Set(list.map(x => utils.semAcento(String(x.paciente || '')).toLowerCase().trim()));
+      const umPaciente = nomes.size === 1;
+      const cod = x => {
+        const cs = (Array.isArray(x.codigos) && x.codigos.length ? x.codigos.map(c => c && c.codigo) : [x.cbhpm_codigo]).filter(Boolean);
+        return Array.from(new Set(cs.map(String))).join(', ');
+      };
+      /* "40201120 - 40201120 EDA" → "EDA": o código já tem coluna própria */
+      const proc = x => { let d = String(x.procedimento || x.cbhpm_descricao || '').trim(), antes; do { antes = d; d = d.replace(/^(\d{8}|\d\.\d{2}\.\d{2}\.\d{2}-\d)\s*-?\s*/, '').trim(); } while (d !== antes); return d; };
+      const num = 'text-align:right;white-space:nowrap';
+      html += (umPaciente ? '<p style="margin:2px 0 6px;font-size:10.5pt"><b>Paciente:</b> ' + E(list[0].paciente || '') + '</p>' : '') +
+        '<table class="pp-table" style="font-size:9pt"><thead><tr>' +
+        (umPaciente ? '' : '<th>Paciente</th>') + '<th>Data</th><th>Código</th><th>Procedimento</th><th>Hospital</th><th>Convênio</th>' +
+        '<th style="' + num + '">Previsto</th><th style="' + num + '">Recebido</th><th>Status</th></tr></thead><tbody>' +
+        list.map(x => '<tr>' +
+          (umPaciente ? '' : '<td>' + E(x.paciente || '') + '</td>') +
+          '<td style="white-space:nowrap">' + E(utils.formatarData(String(x.data_proc || '').slice(0, 10))) + '</td>' +
+          '<td style="white-space:nowrap">' + E(cod(x)) + '</td>' +
+          '<td>' + E(proc(x)) + '</td>' +
+          '<td>' + E(x.hospital || '') + '</td>' +
+          '<td>' + E(x.convenio || x.tipo_pagamento || '') + '</td>' +
+          '<td style="' + num + '">R$ ' + utils.formatarBR(x.valor_previsto || 0) + '</td>' +
+          '<td style="' + num + '">R$ ' + utils.formatarBR(x.valor_recebido || 0) + '</td>' +
+          '<td>' + E(x.status || '') + '</td></tr>').join('') + '</tbody></table>';
     }
-    html += printPreview._footer('Conciliação financeira');
+    html += printPreview._footer('Financeiro');
     return html;
   },
 

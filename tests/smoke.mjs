@@ -29447,6 +29447,46 @@ await test('Portal: aviso de novo agendamento ganha 🔎 Checar dados, que abre 
   await page.close();
 });
 
+await test('Financeiro: impressão com nome do recorte, filtros no cabeçalho, coluna Código; Compartilhar manda só o PDF', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const W = ms => new Promise(res => setTimeout(res, ms));
+    store.setList('financeiro', []);
+    store.save('financeiro', { _id: 'p1', paciente: 'Andrea Medeiros Santos Pinheiro', data_proc: '2026-07-14', convenio: 'Unimed', cbhpm_codigo: '30101263', procedimento: '30101263 - Dermolipectomia para correção de abdome em avental', hospital: 'Hospital Ramos', valor_previsto: 715.8, valor_recebido: 0, status: 'pendente' });
+    store.save('financeiro', { _id: 'p2', paciente: 'Outro Paciente Teste', data_proc: '2026-07-15', convenio: 'Unimed', valor_previsto: 100, status: 'pendente' });
+    ui.navegar('financeiro'); await W(400);
+    try { modal.close(); } catch (e) {}
+    const setv = (id, v) => { const el = document.getElementById(id); if (el) { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); } };
+    setv('fin-f-de', '2026-01-01'); setv('fin-f-ate', '2026-12-16'); setv('fin-f-paciente', 'Andrea');
+    try { financeiro.aplicarFiltros(); } catch (e) {}
+    await W(100);
+    state.currentModule = 'financeiro';
+    const html = printPreview._buildFinanceiro();
+    out.cabecalho = /Período: 01\/01\/2026 a 16\/12\/2026/.test(html) && /Paciente: Andrea/.test(html) && !/Conciliação financeira/.test(html);
+    out.codigo = /<th>Código<\/th>/.test(html) && /30101263/.test(html) && /Dermolipectomia para correção de abdome em avental/.test(html) && !/<th>Paciente<\/th>/.test(html);
+    out.nome = /^Financeiro_Andrea/.test(printPreview._gerarNomeArquivo()) && !/sempaciente/.test(printPreview._gerarNomeArquivo());
+    setv('fin-f-paciente', '');
+    out.nomePeriodo = /^Financeiro_01-01-2026_a_16-12-2026/.test(printPreview._gerarNomeArquivo());
+    /* Compartilhar: só o arquivo, sem título (o título virava um .txt no iPhone) */
+    const chamadas = [];
+    const navShare = navigator.share, navCan = navigator.canShare;
+    navigator.share = async (d) => { chamadas.push(d); };
+    navigator.canShare = () => true;
+    printPreview._pdfIgualImpressao = async (J) => new J();
+    printPreview.abrir(); await W(300);
+    await printPreview.compartilharPDF();
+    out.soArquivo = chamadas.length === 1 && Array.isArray(chamadas[0].files) && !('title' in chamadas[0]) && !('text' in chamadas[0]);
+    navigator.share = navShare; navigator.canShare = navCan;
+    try { printPreview.fechar(); } catch (e) {}
+    store.setList('financeiro', []);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
 await test('Financeiro: 🧹 Duplicados do extrato junta o pagamento do lançamento criado pelo extrato no original e cancela o duplicado', async () => {
   const page = await novaPagina();
   const r = await page.evaluate(async () => {
@@ -29484,6 +29524,28 @@ await test('Financeiro: 🧹 Duplicados do extrato junta o pagamento do lançame
     out.juntou = o1.valor_recebido === 280 && o1.status === 'parcial' && o1._conciliacoes.length === 1 && /duplicado/.test(o1.observacoes) &&
       x1.status === 'cancelado' && x1._juntadoEm === 'o1' && o2.valor_recebido === 50 && store.getById('financeiro', 'o4').status === 'recebido';
     out.someDaLista = extratoConc.duplicados().length === 1;
+    /* REPETIÇÃO DA MESMA LINHA DO EXTRATO e ORIGINAL JÁ PAGO: cancelar sem somar */
+    store.setList('financeiro', []);
+    store.save('financeiro', { _id: 'r0', paciente: 'Andrea Medeiros Santos Pinheiro', data_proc: '2026-05-26', convenio: 'Unimed', cbhpm_codigo: '31602240', procedimento: '3.16.02.24-0 - Anestesia para endoscopia', valor_previsto: 312.98, valor_recebido: 312.98, status: 'recebido', _createdAt: '2026-06-01T10:00:00Z' });
+    store.save('financeiro', { _id: 'r1', paciente: 'Andrea Medeiros Santos Pinheiro', data_proc: '2026-05-26', convenio: 'Unimed', procedimento: 'Anestesia para', valor_previsto: 312.98, valor_recebido: 312.98, status: 'recebido', _origemTipo: 'extrato', _createdAt: '2026-07-01T10:00:00Z',
+      _conciliacoes: [{ chave: 'Unimed|06/2026', competencia: '06/2026', fonte: 'Unimed', valor: 312.98, linhas: ['l1'] }] });
+    store.save('financeiro', { _id: 'r2', paciente: 'Andrea Medeiros Santos Pinheiro', data_proc: '2026-05-26', convenio: 'Unimed', procedimento: 'Anestesia para', valor_previsto: 312.98, valor_recebido: 312.98, status: 'recebido', _origemTipo: 'extrato', _createdAt: '2026-07-02T10:00:00Z',
+      _conciliacoes: [{ chave: 'Unimed|06/2026', competencia: '06/2026', fonte: 'Unimed', valor: 312.98, linhas: ['l1'] }] });
+    const dr = extratoConc.duplicados();
+    const d1 = dr.find(d => d.ext._id === 'r1'), d2 = dr.find(d => d.ext._id === 'r2');
+    out.dobroAchado = !!d1 && d1.modo === 'cancelar' && d1.claro && d1.cands[0].fin._id === 'r0' && !!d2 && d2.modo === 'cancelar' && d2.claro;
+    /* auditoria no detalhamento: de onde veio o pagamento e os prováveis duplicados */
+    const aud = extratoConc.auditoriaHTML('r0');
+    out.auditoria = /Nenhum extrato aplicou pagamento/.test(aud) && /Prováveis duplicados/.test(aud);
+    out.auditoriaExtrato = /criado pela conciliação do extrato/.test(extratoConc.auditoriaHTML('r1')) && /competência 06\/2026/.test(extratoConc.auditoriaHTML('r1'));
+    extratoConc.abrirDuplicados(); await W(50);
+    const mr = document.getElementById('modal-body');
+    out.telaDobro = /mesma linha do extrato foi lançada mais de uma vez|original já recebeu este valor/.test(mr.textContent) && /Cancelar o duplicado/.test(mr.textContent);
+    await extratoConc.juntarDuplicados(); await W(50);
+    const r0 = store.getById('financeiro', 'r0');
+    out.naoSomou = r0.valor_recebido === 312.98 && r0.status === 'recebido' && store.getById('financeiro', 'r1').status === 'cancelado' && store.getById('financeiro', 'r2').status === 'cancelado' &&
+      r0._conciliacoes.length >= 1 && r0._conciliacoes.every(c => c.valor === 0) && /não somado/.test(r0.observacoes);
+    try { modal.close(); } catch (e) {}
     try { modal.close(); } catch (e) {}
     store.setList('financeiro', []);
     return out;
