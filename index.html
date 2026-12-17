@@ -5160,7 +5160,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-16a</b><br>
+    v7.1 · build <b id="build-tag">2026-12-17a</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -31797,7 +31797,7 @@ const pdfGen = {
     /* Web Share API com arquivos (iOS Safari suporta) */
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       try {
-        await navigator.share({ files: [file], title: nomeArq });
+        await navigator.share({ files: [file] });   /* só o arquivo: com título, o iPhone entrega também um .txt */
         return true;
       } catch (e) {
         if (e && e.name === 'AbortError') return true; // usuário cancelou
@@ -52522,6 +52522,7 @@ const financeiro = {
           '<span>Recebido: <b>R$ ' + utils.formatarBR(d.recebido) + '</b></span>' +
           (d.glosa ? '<span style="color:#b3261e">Glosa: <b>R$ ' + utils.formatarBR(d.glosa) + '</b></span>' : '') +
         '</div>' +
+        (function () { try { return extratoConc.auditoriaHTML(id); } catch (er) { return ''; } })() +
         (d.origemMod
           ? '<p style="font-size:.76rem;color:var(--text-mute);margin:12px 0 0">Horários e dados clínicos vêm de: ' +
             e({ anestesia: 'Ficha de anestesia', pre: 'Pré-anestésica', consulta: 'Consulta', recuperacao: 'Recuperação (SRPA)' }[d.origemMod] || d.origemMod) + '.</p>'
