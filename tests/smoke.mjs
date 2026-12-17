@@ -29555,6 +29555,112 @@ await test('Financeiro: 🧹 Duplicados do extrato junta o pagamento do lançame
   await page.close();
 });
 
+await test('Financeiro: ⚖️ Divergências da fatura — glosa, sem extrato (prazo por plano), valor, majoração, acomodação pelo cadastro (com ressalva) e código; aceitar/não aceitar e relatório de cobrança', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const W = ms => new Promise(res => setTimeout(res, ms));
+    const iso = d => { const x = new Date(Date.now() - d * 86400000); return x.toISOString().slice(0, 10); };
+    store.setList('financeiro', []);
+    try { localStorage.removeItem('soft_div_prazos_v1'); } catch (e) {}
+    ui.navegar('financeiro'); await W(400);
+    try { modal.close(); } catch (e) {}
+    barraEnxuta.abrirMenu('financeiro');
+    out.botao = /Divergências da fatura/.test(document.getElementById('modal-body').textContent);
+    try { modal.close(); } catch (e) {}
+    const conc = (cod, v) => [{ chave: 'Unimed|07/2026', fonte: 'Unimed', competencia: '07/2026', valor: v, glosa: 0, linhas: ['unimed|guia 1|' + cod + '|' + iso(40) + '|' + Number(v).toFixed(2) + '|x'] }];
+    store.save('pacientes', { _id: 'pa', nome: 'Paciente Apto Teste', apartamento: true });
+    store.save('pacientes', { _id: 'pb', nome: 'Paciente Sem Marca Teste' });
+    const U = { convenio: 'Unimed', tipo_pagamento: 'Convênio' };
+    store.save('financeiro', Object.assign({ _id: 'g1', paciente: 'Glosado Teste', data_proc: iso(40), cbhpm_codigo: '31602240', valor_previsto: 300, valor_recebido: 0, glosa: 300, motivo_glosa: 'Falta de autorização', status: 'glosado', _conciliacoes: conc('31602240', 0) }, U));
+    store.save('financeiro', Object.assign({ _id: 's1', paciente: 'Sem Extrato Teste', data_proc: iso(100), cbhpm_codigo: '31602240', valor_previsto: 200, status: 'pendente' }, U));
+    store.save('financeiro', Object.assign({ _id: 's2', paciente: 'Recente Teste', data_proc: iso(20), valor_previsto: 200, status: 'pendente' }, U));
+    store.save('financeiro', Object.assign({ _id: 'v1', paciente: 'Valor Menor Teste', data_proc: iso(40), cbhpm_codigo: '31602240', valor_previsto: 500, valor_recebido: 400, status: 'parcial', _conciliacoes: conc('31602240', 400) }, U));
+    store.save('financeiro', Object.assign({ _id: 'a1', paciente: 'Paciente Apto Teste', data_proc: iso(40), cbhpm_codigo: '31602240', valor_previsto: 600, valor_recebido: 300, fator_acomodacao: 2, acomodacao: 'apartamento', status: 'parcial', _conciliacoes: conc('31602240', 300) }, U));
+    store.save('financeiro', Object.assign({ _id: 'a2', paciente: 'Paciente Sem Marca Teste', data_proc: iso(40), cbhpm_codigo: '31602240', valor_previsto: 600, valor_recebido: 300, fator_acomodacao: 2, acomodacao: 'apartamento', status: 'parcial', _conciliacoes: conc('31602240', 300) }, U));
+    store.save('financeiro', Object.assign({ _id: 'm1', paciente: 'Urgencia Teste', data_proc: iso(40), cbhpm_codigo: '31602240', valor_previsto: 130, valor_recebido: 100, urgencia: true, perc_urgencia: 30, status: 'parcial', _conciliacoes: conc('31602240', 100) }, U));
+    store.save('financeiro', Object.assign({ _id: 'c1', paciente: 'Codigo Teste', data_proc: iso(40), codigos: [{ codigo: '31602240' }], valor_previsto: 100, valor_recebido: 100, status: 'recebido', _conciliacoes: conc('31602999', 100) }, U));
+    store.save('financeiro', { _id: 'p1', paciente: 'Particular Teste', data_proc: iso(100), tipo_pagamento: 'Particular', convenio: 'Particular', valor_previsto: 500, status: 'pendente' });
+    store.save('financeiro', Object.assign({ _id: 'ok', paciente: 'Pago Teste', data_proc: iso(40), cbhpm_codigo: '31602240', valor_previsto: 300, valor_recebido: 300, status: 'recebido', _conciliacoes: conc('31602240', 300) }, U));
+    const ds = divFatura.todas();
+    const de = (fid, tipo) => ds.find(d => d.fid === fid && d.tipo === tipo);
+    out.glosa = !!de('g1', 'glosa') && de('g1', 'glosa').diferenca === 300 && /Falta de autorização/.test(de('g1', 'glosa').motivo);
+    out.semExtrato = !!de('s1', 'sem_extrato') && !ds.some(d => d.fid === 's2') && !ds.some(d => d.fid === 'p1') && !ds.some(d => d.fid === 'ok');
+    out.valor = !!de('v1', 'valor') && de('v1', 'valor').diferenca === 100;
+    out.acomCadastro = !!de('a1', 'acomodacao') && !de('a1', 'acomodacao').ressalva && de('a1', 'acomodacao').diferenca === 300;
+    out.acomRessalva = !!de('a2', 'acomodacao') && /não marcada no cadastro/.test(de('a2', 'acomodacao').ressalva);
+    out.majoracao = !!de('m1', 'majoracao') && de('m1', 'majoracao').diferenca === 30;
+    out.codigo = !!de('c1', 'codigo') && /31602999/.test(de('c1', 'codigo').motivo) && !de('c1', 'valor');
+    /* prazo por plano: Unimed com 120 dias tira o de 100 dias */
+    divFatura.definirPrazo('Unimed', 120);
+    out.prazoPlano = !divFatura.todas().some(d => d.fid === 's1') && divFatura.prazo('Unimed') === 120;
+    divFatura.definirPrazo('Unimed', 60);
+    /* tela: decidir */
+    divFatura.abrir(); await W(50);
+    const mb = document.getElementById('modal-body');
+    out.tela = /Com ressalva/.test(mb.textContent) && /Glosado Teste/.test(mb.textContent) && /Sem extrato após/.test(mb.textContent);
+    const marca = (fid, tipo, v) => { const i = divFatura._lista.findIndex(d => d.fid === fid && d.tipo === tipo); const el = mb.querySelector('[data-div-dec="' + i + '"][value="' + v + '"]'); if (el) el.checked = true; return !!el; };
+    out.marcou = marca('g1', 'glosa', 'nao_aceita') && marca('v1', 'valor', 'nao_aceita') && marca('a2', 'acomodacao', 'nao_aceita') && marca('m1', 'majoracao', 'aceita');
+    await divFatura.salvar(); await W(50);
+    out.guardou = store.getById('financeiro', 'g1')._divergencias.glosa.d === 'nao_aceita' && store.getById('financeiro', 'm1')._divergencias.majoracao.d === 'aceita';
+    out.saiDosPendentes = !divFatura._lista.some(d => d.fid === 'g1' || d.fid === 'm1');
+    out.aCobrar = divFatura.aCobrar('Unimed').length === 3;
+    out.detalhe = /Divergências da fatura/.test(divFatura.doLancamentoHTML('g1')) && /a cobrar/.test(divFatura.doLancamentoHTML('g1'));
+    const nome = await divFatura.pdf('Unimed');
+    out.pdf = /^Cobranca_Unimed_\d{2}-\d{2}-\d{4}\.pdf$/.test(nome || '');
+    out.cobrado = (store.getById('financeiro', 'v1')._divergencias.valor.cobrado || []).length === 1;
+    /* o plano pagou o que faltava: some sozinha */
+    const v1 = store.getById('financeiro', 'v1'); v1.valor_recebido = 500; store.save('financeiro', v1);
+    out.resolveSozinha = !divFatura.todas().some(d => d.fid === 'v1');
+    try { modal.close(); } catch (e) {}
+    store.setList('financeiro', []); store.setList('pacientes', []);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+await test('Extrato Unimed: lote de um dígito não entra no nome, Situação da glosa no layout antigo, e a Solicitação casa pela senha/guia do Soft', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const R = (y, ...its) => ({ y, its: its.map(([x, s]) => ({ x, s })) });
+    const uni = [[
+      R(535, [24, 'Coop Trab Médico'], [216, 'Comp.Pagamento: 09-2026']),
+      R(442, [18, 'Eventos Pagos']),
+      R(400, [18, 'Grupo Apropriação:'], [108, 'Servicos Diversos'], [324, 'Classe Doc. Serv:']),
+      R(389, [12, '2863165000195005'], [84, 'VANETE TESTE DE JESUS'], [247, '1'], [313, '8118591001'], [397, '286'], [438, '09-2026'], [792, '1.216,86']),
+      R(378, [37, '1'], [60, '8118591'], [280, 'Anest.'], [318, '30602122'], [366, 'Correção da hipertrofia'], [504, '04/08/2026 08:29'], [618, '100%'], [656, '1.00'], [698, '1'], [722, '715,80'], [751, 'C']),
+      R(368, [37, '2'], [60, '8118591'], [280, 'Anest.'], [318, '30602122'], [366, 'Correção da hipertrofia'], [504, '04/08/2026 08:29'], [622, '70%'], [656, '1.00'], [698, '1'], [722, '501,06'], [751, 'C']),
+      R(340, [12, '2864398000012002'], [84, 'MARIA TESTE CARDOSO 108'], [313, '7874783001'], [397, '286'], [438, '09-2026'], [792, '312,98']),
+      R(330, [37, '1'], [60, '7874783'], [280, 'Anest.'], [318, '31602240'], [366, 'Anestesia para'], [504, '16/08/2026 10:00'], [618, '100%'], [656, '1.00'], [698, '1'], [722, '312,98'], [751, 'C']),
+      R(300, [18, 'Glosas']),
+      R(290, [12, '7833051002'], [120, '12/08/2026'], [162, '2864398000012002'], [234, 'MARIA TESTE CARDOSO'], [380, '1'], [402, 'Servicos Diversos'], [524, 'Serviço base exclui o serviço associado realizado.'], [738, 'Não Liberado'], [789, '02/09/2026'])
+    ]];
+    const u = extratoConc.parseUnimed(uni);
+    const v = u.linhas.find(l => /VANETE/.test(l.paciente)), m = u.linhas.find(l => /MARIA/.test(l.paciente));
+    out.nomes = !!v && v.paciente === 'VANETE TESTE DE JESUS' && !!m && m.paciente === 'MARIA TESTE CARDOSO';
+    out.solicitacao = v.guia === '8118591' && v.carteira === '2863165000195005' && u.linhas.filter(l => /VANETE/.test(l.paciente)).length === 2;
+    out.glosa = u.glosas.length === 1 && u.glosas[0].situacao === 'Não Liberado' && /Serviço base/.test(u.glosas[0].motivo);
+    /* o lançamento do Soft: sem código, nome com diferença, só a senha igual */
+    store.setList('financeiro', [
+      { _id: 'fv', paciente: 'Vanete S. de Jesus', data_proc: '2026-08-04', convenio: 'Unimed', tipo_pagamento: 'Convênio', senha: '8118591', valor_previsto: 0, status: 'pendente' },
+      { _id: 'fm', paciente: 'Maria Teste Cardoso', data_proc: '2026-08-16', convenio: 'Unimed', tipo_pagamento: 'Convênio', carteirinha: '02864398000012002', valor_previsto: 312.98, status: 'pendente' }
+    ]);
+    const res = extratoConc.conciliar(u);
+    const casados = res.confere.concat(res.diferenca);
+    out.casouSenha = casados.some(it => it.fin._id === 'fv' && it.linhas.length === 2 && it.pago === 1216.86) && !res.semLancamento.length;
+    out.casouCarteira = casados.some(it => it.fin._id === 'fm');
+    out.tokens = extratoConc._semelhanca('IVANETE DE JESUS ARAUJO 1 7280396001', 'Ivanete de Jesus Araujo') >= 0.95;
+    store.setList('financeiro', []);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+
 await test('Extrato: conciliar de novo o mesmo extrato avisa no topo e não aplica nada; extrato complementar da mesma competência soma ao recebido; nome sem o rodapé da Coopanest', async () => {
   const page = await novaPagina();
   const r = await page.evaluate(async () => {

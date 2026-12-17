@@ -209,15 +209,20 @@ const extratoConc = {
         if (secao === 'glosas') {
           if (t.length >= 6 && /^\d{9,12}$/.test(t[0].s) && /^\d{2}\/\d{2}\/\d{4}$/.test(t[1].s)) {
             glosas.push({ evento: t[0].s, data: extratoConc._dataISO(t[1].s), paciente: t[3] ? t[3].s : '',
-              motivo: (t.find(i => i.x >= 520 && i.x < 740) || {}).s || '', situacao: (t.find(i => i.x >= 740 && i.x < 790) || {}).s || '' });
+              /* a coluna "Situação" anda alguns pontos entre um layout e outro
+                 (dez/2025–fev/2026 em 738): vale o texto, não a posição */
+              motivo: (t.find(i => i.x >= 500 && i.x < 730 && !/liberado/i.test(i.s)) || {}).s || '', situacao: (t.find(i => i.x >= 700 && /liberado/i.test(i.s)) || {}).s || '' });
           }
           return;
         }
         if (secao !== 'pagos') return;
         /* cabeçalho do beneficiário: carteirinha, nome, lote, evento, local, competência, saldo */
         if (t.length >= 4 && /^\d{12,17}$/.test(t[0].s) && t[0].x < 40 && t.some(i => /^\d{2}-\d{4}$/.test(i.s))) {
-          const lote = t.find(i => i.x > 200 && /^\d{2,5}$/.test(i.s));
-          benef = { carteira: t[0].s, paciente: t.filter(i => i.x > t[0].x + 30 && i.x < (lote ? lote.x - 5 : 240)).map(i => i.s).join(' '), grupo };
+          /* o lote pode ter UM dígito ("1"): sem isso o número entrava no
+             nome ("IVANETE ... ARAUJO 1 7280396001") e o nome não casava */
+          const lote = t.find(i => i.x > 200 && /^\d{1,5}$/.test(i.s));
+          const nomeBenef = t.filter(i => i.x > t[0].x + 30 && i.x < (lote ? lote.x - 5 : 240)).map(i => i.s).join(' ').replace(/(\s+\d+)+\s*$/, '').trim();
+          benef = { carteira: t[0].s, paciente: nomeBenef, grupo };
           return;
         }
         /* item pago: seq, solicitação, tipo de serviço, código, descrição, data/hora, %pago, unit, qtde, valor, C/D */
@@ -256,6 +261,9 @@ const extratoConc = {
       const unidades = g.unit >= 1.5 ? Math.round(g.unit) : 1;
       return {
         fonte: 'Unimed', convenio: 'Unimed', tipo: g.grupo, ref: 'Solicitação ' + Array.from(g.solicitacoes).join(', '),
+        /* a SOLICITAÇÃO é o número da guia/senha que está no Soft: casa o
+           atendimento sem depender do nome nem do código */
+        guia: Array.from(g.solicitacoes)[0] || '', solicitacoes: Array.from(g.solicitacoes), carteira: g.carteira,
         paciente: g.paciente, hospital: '', data: g.data, codigo: g.codigo, descricao: g.descricao,
         porteAn: '', via: '', pct: g.pct, unidades, hora: g.hora || '', cobrado: null, glosa: 0, pago: g.valor,
         /* o TOTAL é o que conta: fracionado não quer dizer 50%, e o dobro pode
@@ -357,7 +365,8 @@ const extratoConc = {
   },
 
   /* ----------------------------------------------------------- casamento */
-  _tokens(s) { return extratoConc._norm(s).split(' ').filter(w => w.length >= 3 && ['dos', 'das', 'de', 'da', 'do'].indexOf(w) < 0); },
+  /* números não são nome: o extrato antigo grudava lote e evento no nome ("ARAUJO 1 7280396001") */
+  _tokens(s) { return extratoConc._norm(s).split(' ').filter(w => w.length >= 3 && !/^\d+$/.test(w) && ['dos', 'das', 'de', 'da', 'do'].indexOf(w) < 0); },
   /* nomes truncados pela operadora ("OLIVEIRA SANTO"): prefixo vale */
   _semelhanca(a, b) {
     const ta = extratoConc._tokens(a), tb = extratoConc._tokens(b);
@@ -384,6 +393,11 @@ const extratoConc = {
      se trata, mas não distinguem o mesmo arquivo importado de novo de um
      segundo extrato da mesma competência (pagamento complementar, recurso de
      glosa). A linha — guia, código, data, valor — distingue. */
+  /* números que identificam o atendimento: senha, guia e as solicitações da Unimed */
+  _alvosLinha(l) {
+    const dig = v => String(v || '').replace(/\D/g, '');
+    return Array.from(new Set([l && l.senha, l && l.guia].concat(l && Array.isArray(l.solicitacoes) ? l.solicitacoes : []).map(dig).filter(x => x.length >= 5)));
+  },
   _fpLinha(l) {
     const n = v => utils.semAcento(String(v || '')).toLowerCase().replace(/\s+/g, ' ').trim();
     return [n(l.fonte), n(l.ref), String(l.codigo || '').replace(/\D/g, ''), l.data || '', (Math.round((Number(l.pago) || 0) * 100) / 100).toFixed(2), n(l.paciente)].join('|');
@@ -428,12 +442,13 @@ const extratoConc = {
         const dd = semData ? 99 : extratoConc._diaDif(String(f.data_proc || '').slice(0, 10), l.data);
         /* até 7 dias: é o prazo que os planos têm para trocar o código, e a
            data do extrato pode ser a da nova guia, não a da cirurgia */
-        if (!semData && dd > 7) return;
         const dig = v => String(v || '').replace(/\D/g, '');
         /* senha / nº da guia identificam o atendimento sem depender do nome */
-        const alvos = [dig(l.senha), dig(l.guia)].filter(Boolean);
+        const alvos = extratoConc._alvosLinha(l);
         const mesmaSenha = alvos.length > 0 && [f.senha, f.senha_nova, f.guia_operadora].concat(Array.isArray(f.senhas_extras) ? f.senhas_extras : []).some(x => dig(x) && alvos.indexOf(dig(x)) >= 0);
-        const mesmaCarteira = !!l.carteira && !!dig(f.carteirinha) && dig(f.carteirinha) === dig(l.carteira);
+        const mesmaCarteira = !!l.carteira && dig(f.carteirinha).replace(/^0+/, '').length >= 8 && dig(f.carteirinha).replace(/^0+/, '') === dig(l.carteira).replace(/^0+/, '');
+        /* com a MESMA senha/guia, a data pode ser a da guia nova: até 60 dias */
+        if (!semData && dd > (mesmaSenha ? 60 : 7)) return;
         if (semData && !mesmaSenha && !mesmaCarteira) return;
         let sim = extratoConc._semelhanca(l.paciente, f.paciente);
         if (mesmaCarteira) sim = Math.max(sim, 1);
@@ -521,13 +536,13 @@ const extratoConc = {
      código substituído, em que a linha glosada é do mesmo atendimento. */
   _candidatos(l, fins, chave, usados) {
     const dig = v => String(v || '').replace(/\D/g, '');
-    const alvos = [dig(l.senha), dig(l.guia)].filter(Boolean);
+    const alvos = extratoConc._alvosLinha(l);
     const conv = extratoConc._norm(l.convenio).split(' ')[0];
     const out = [];
     (fins || []).forEach(f => {
       const sim = extratoConc._semelhanca(l.paciente, f.paciente);
       const mesmaSenha = alvos.length > 0 && [f.senha, f.senha_nova, f.guia_operadora].concat(Array.isArray(f.senhas_extras) ? f.senhas_extras : []).some(x => dig(x) && alvos.indexOf(dig(x)) >= 0);
-      const mesmaCarteira = !!l.carteira && !!dig(f.carteirinha) && dig(f.carteirinha) === dig(l.carteira);
+      const mesmaCarteira = !!l.carteira && dig(f.carteirinha).replace(/^0+/, '').length >= 8 && dig(f.carteirinha).replace(/^0+/, '') === dig(l.carteira).replace(/^0+/, '');
       if (sim < 0.45 && !mesmaSenha && !mesmaCarteira) return;
       const semData = !String(f.data_proc || '').trim();
       const dias = semData || !l.data ? null : extratoConc._diaDif(String(f.data_proc).slice(0, 10), l.data);
@@ -1068,6 +1083,7 @@ const extratoConc = {
         paciente: l.paciente.toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase()), data_proc: l.data, convenio: l.convenio,
         tipo_pagamento: 'Convênio', tipo_atendimento: /consulta/i.test(l.tipo || '') || l.codigo === '10101012' ? 'consulta_geral' : 'procedimento',
         procedimento: descs.join(' + '), cbhpm_codigo: l.codigo, cbhpm_descricao: l.descricao, hospital: l.hospital || '',
+        guia_operadora: l.guia || '', carteirinha: l.carteira || '',
         codigos: ls.map(x => ({ codigo: x.codigo, descricao: x.descricao, porte: x.porteAn ? 'AN ' + Number(x.porteAn) : '', qtd: 1,
           grau: x.fatorVia ? String(Math.round(x.fatorVia * 100)) : '100', lateralidade: '',
           valor_unit: x.valorCheio || x.pago, valor_previsto: x.pago, valor_recebido: x.pago, glosa: '', status: 'recebido', observacao: '' })),
@@ -1411,3 +1427,435 @@ const extratoConc = {
   }
 };
 window.extratoConc = extratoConc;
+
+/* ==========================================================================
+   ⚖️ DIVERGÊNCIAS DA FATURA — o que o plano pagou diferente do cobrado.
+   Quatro tipos, calculados a partir dos lançamentos e do que os extratos já
+   aplicaram (nada é lido de fora):
+     • glosa — o extrato trouxe o procedimento e nada (ou só parte, com glosa)
+       foi pago;
+     • sem extrato — lançamento de convênio que nenhum extrato trouxe depois do
+       prazo do plano (escolhido na hora: cada plano tem o seu);
+     • valor a menor, majoração (urgência / horário) e acomodação — o pago bate
+       com o cobrado sem o adicional;
+     • código — o extrato pagou outro código, ou deixou de pagar um.
+   ACOMODAÇÃO vem do CADASTRO do paciente, e só vale se a caixa apartamento ou
+   enfermaria estiver marcada. Sem marca, a análise fica COM RESSALVA: não
+   entra na cobrança sozinha.
+   Cada divergência recebe Aceitar / Não aceitar; a decisão fica no próprio
+   lançamento (`_divergencias`), então janeiro, julho e o último mês saem
+   juntos no relatório de cobrança. Quando um extrato seguinte paga o que
+   faltava, a divergência deixa de existir sozinha.
+   Só o PRAZO por plano fica no aparelho — configuração, sem dado de paciente.
+   ========================================================================== */
+const divFatura = {
+  KEY_PRAZOS: 'soft_div_prazos_v1',
+  PRAZO_PADRAO: 60,
+  TIPOS: {
+    glosa: '🚫 Glosa',
+    sem_extrato: '❓ Não apareceu no extrato',
+    valor: '💲 Valor a menor',
+    majoracao: '⏰ Majoração não paga',
+    acomodacao: '🛏️ Acomodação',
+    codigo: '🔢 Código divergente'
+  },
+  _r2(v) { return Math.round((Number(v) || 0) * 100) / 100; },
+  _n(v) { const k = parseFloat(v); return Number.isFinite(k) ? k : 0; },
+  _plano(x) {
+    try { return financeiro.rel._plano(x) || '(sem plano)'; } catch (e) { return String(x.convenio || x.plano || '').trim() || '(sem plano)'; }
+  },
+  _prazos() {
+    try { const v = JSON.parse(localStorage.getItem(divFatura.KEY_PRAZOS) || '{}'); return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; }
+  },
+  prazo(plano) {
+    const p = divFatura._prazos();
+    const v = Number(p[plano]) || Number(p['*']) || divFatura.PRAZO_PADRAO;
+    return Math.max(1, Math.min(720, Math.round(v)));
+  },
+  definirPrazo(plano, dias) {
+    const d = Math.round(Number(dias));
+    if (!(d >= 1 && d <= 720)) return;
+    const p = divFatura._prazos();
+    p[plano || '*'] = d;
+    try { localStorage.setItem(divFatura.KEY_PRAZOS, JSON.stringify(p)); } catch (e) {}
+  },
+  /* 'apartamento' | 'enfermaria' | '' — SÓ pelas caixas do cadastro */
+  _cachePac: null,
+  /* índice do cadastro, montado uma vez por varredura (são milhares de lançamentos) */
+  _indicePac() {
+    if (divFatura._cachePac) return divFatura._cachePac;
+    const porId = new Map(), porNome = new Map();
+    (store.list('pacientes') || []).forEach(p => {
+      if (!p) return;
+      if (p._id) porId.set(p._id, p);
+      if (p._patientRef) porId.set(p._patientRef, p);
+      let k = ''; try { k = linker._normNome(p.nome || ''); } catch (e) {}
+      if (k) { if (!porNome.has(k)) porNome.set(k, []); porNome.get(k).push(p); }
+    });
+    return { porId, porNome };
+  },
+  _acomCadastro(x) {
+    const ix = divFatura._indicePac();
+    const ref = x._patientRef || x._paciente_id || '';
+    let pac = ref ? ix.porId.get(ref) || null : null;
+    if (!pac) {
+      let k = ''; try { k = linker._normNome(x.paciente || ''); } catch (e) {}
+      const cs = k ? ix.porNome.get(k) || [] : [];
+      if (cs.length === 1) pac = cs[0];
+    }
+    if (!pac) return { acom: '', cadastro: false };
+    const marcado = v => v === true || v === '1' || v === 1 || v === 'true';
+    return { acom: marcado(pac.apartamento) ? 'apartamento' : marcado(pac.enfermaria) ? 'enfermaria' : '', cadastro: true };
+  },
+  _particular(x) { return /particular/i.test(String(x.tipo_pagamento || '') + ' ' + String(x.convenio || '')); },
+  _conciliado(x) { return (Array.isArray(x._conciliacoes) && x._conciliacoes.length > 0) || !!x._conciliacaoUnimed; },
+  _codigosCobrados(x) {
+    const cs = Array.isArray(x.codigos) && x.codigos.length ? x.codigos.map(c => c && c.codigo) : [x.cbhpm_codigo];
+    return Array.from(new Set(cs.map(c => String(c || '').replace(/\D/g, '')).filter(c => c.length >= 6)));
+  },
+  _codigosPagos(x) {
+    const out = new Set();
+    let temImpressao = false;
+    (x._conciliacoes || []).forEach(c => {
+      if (!c || !Array.isArray(c.linhas)) return;
+      c.linhas.forEach(fp => { const cod = String(fp || '').split('|')[2] || ''; if (cod.length >= 6) { out.add(cod); temImpressao = true; } });
+    });
+    return temImpressao ? Array.from(out) : null;
+  },
+  _competencia(x) {
+    const cs = (x._conciliacoes || []).map(c => c && c.competencia).filter(Boolean);
+    if (cs.length) return String(cs[cs.length - 1]);
+    const d = String(x.data_proc || '').slice(0, 7);
+    return /^\d{4}-\d{2}$/.test(d) ? d.slice(5, 7) + '/' + d.slice(0, 4) : '';
+  },
+  /* chave ordenável da competência ("07/2026" → "2026-07") */
+  _compOrd(c) { const m = /^(\d{2})\/(\d{4})$/.exec(c || ''); return m ? m[2] + '-' + m[1] : String(c || ''); },
+  _diasDesde(iso) {
+    const s = String(iso || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+    return Math.floor((Date.now() - new Date(s + 'T12:00:00').getTime()) / 86400000);
+  },
+  /* AS DIVERGÊNCIAS DE UM LANÇAMENTO */
+  doLancamento(x, opts) {
+    const D = divFatura, r2 = D._r2, n = D._n;
+    if (!x || x.status === 'cancelado' || x.status === 'cortesia' || x._juntadoEm || D._particular(x)) return [];
+    if (!String(x.convenio || x.plano || '').trim()) return [];
+    const plano = D._plano(x);
+    const prazo = (opts && opts.prazos && opts.prazos[plano]) || D.prazo(plano);
+    const prev = n(x.valor_previsto);
+    let rec = n(x.valor_recebido); if (!(rec > 0)) rec = n(x.valor_pago);
+    const base = { fid: x._id, plano, paciente: x.paciente || '', carteirinha: x.carteirinha || '', guia: [x.senha, x.guia_operadora].filter(Boolean).join(' / '),
+      data: String(x.data_proc || '').slice(0, 10), codigos: D._codigosCobrados(x), competencia: D._competencia(x), procedimento: String(x.procedimento || x.cbhpm_descricao || '') };
+    const out = [];
+    const decs = x._divergencias && typeof x._divergencias === 'object' ? x._divergencias : {};
+    const mk = (tipo, o) => { const dec = decs[tipo] && typeof decs[tipo] === 'object' ? decs[tipo] : null;
+      out.push(Object.assign({ id: x._id + '|' + tipo, tipo, ressalva: '', decisao: dec ? dec.d || '' : '', cobradoEm: dec && Array.isArray(dec.cobrado) ? dec.cobrado : [] }, base, o)); };
+    if (!D._conciliado(x)) {
+      if (rec > 0.005) return [];
+      const dias = D._diasDesde(x.data_proc);
+      if (dias == null || dias < prazo) return [];
+      mk('sem_extrato', { esperado: prev, pago: 0, diferenca: prev,
+        motivo: 'Nenhum extrato trouxe este atendimento em ' + dias + ' dias (prazo do plano: ' + prazo + ' dias)' + (prev > 0.005 ? '' : ' · sem valor previsto: falta o código cobrado') });
+      return out;
+    }
+    /* fatores, na ordem do recálculo: Σ códigos × acomodação × horário × (1 + urgência) */
+    const fA = n(x.fator_acomodacao) || (x.acomodacao === 'apartamento' ? 2 : 1);
+    const fM = n(x.fator_majoracao) || 1;
+    const fU = x.urgencia ? 1 + (n(x.perc_urgencia) || 0) / 100 : 1;
+    const soma = Math.max(1, fA) * Math.max(1, fM) * fU;
+    const semFatores = prev / soma;
+    const cad = D._acomCadastro(x);
+    let fAexp = Math.max(1, fA), ressalvaAcom = '';
+    if (cad.acom === 'apartamento') fAexp = fA > 1 ? fA : 2;
+    else if (cad.acom === 'enfermaria') fAexp = 1;
+    else if (fA > 1) ressalvaAcom = cad.cadastro ? 'Acomodação não marcada no cadastro do paciente: o lançamento foi cobrado como apartamento, mas não dá para afirmar a divergência — confira antes de cobrar.'
+      : 'Paciente sem cadastro: o lançamento foi cobrado como apartamento, mas não dá para afirmar a divergência — confira antes de cobrar.';
+    const esperado = r2(semFatores * fAexp * Math.max(1, fM) * fU);
+    const tol = Math.max(0.5, esperado * 0.01);
+    const perto = (v, alvo) => Math.abs(v - alvo) <= Math.max(0.5, alvo * 0.03);
+    const glosaAberta = r2(n(x.glosa) - n(x.glosa_recuperada));
+    const motivoGlosa = String(x.motivo_glosa || '').trim();
+    /* código: o extrato pagou outro código, ou deixou de pagar um */
+    const cobrados = base.codigos, pagos = D._codigosPagos(x);
+    if (pagos && cobrados.length) {
+      const faltam = cobrados.filter(c => pagos.indexOf(c) < 0), extras = pagos.filter(c => cobrados.indexOf(c) < 0);
+      if (faltam.length) mk('codigo', { esperado: null, pago: null, diferenca: null,
+        motivo: 'Cobrado ' + cobrados.join(', ') + ' · o extrato pagou ' + (pagos.length ? pagos.join(', ') : 'nenhum código') +
+          ' · sem pagamento: ' + faltam.join(', ') + (extras.length ? ' (veio no lugar: ' + extras.join(', ') + ')' : '') });
+    }
+    if (rec <= 0.005) {
+      if (esperado > 0.005 || glosaAberta > 0.005) mk('glosa', { esperado, pago: 0, diferenca: esperado || glosaAberta,
+        motivo: 'O extrato trouxe o atendimento com valor final R$ 0,00' + (motivoGlosa ? ' · motivo: ' + motivoGlosa : '') });
+      return out;
+    }
+    if (rec >= esperado - tol) return out;
+    const falta = r2(esperado - rec);
+    const semAcom = semFatores * Math.max(1, fM) * fU, semMaj = semFatores * fAexp;
+    const temAcom = fAexp > 1, temMaj = fM > 1 || fU > 1;
+    const acomDif = (v, extra) => mk('acomodacao', { esperado, pago: rec, diferenca: r2(v), ressalva: ressalvaAcom,
+      motivo: (ressalvaAcom ? 'Cobrado como apartamento' : 'Cadastro: apartamento') + ' · o plano pagou como enfermaria (sem o fator ×' + fAexp + ')' + (extra || '') });
+    if (temAcom && temMaj && perto(rec, semFatores)) {
+      acomDif(semFatores * (fAexp - 1));
+      mk('majoracao', { esperado, pago: rec, diferenca: r2(esperado - semFatores * fAexp), motivo: 'Majoração (' + D._rotuloMaj(fM, fU) + ') não paga' });
+    } else if (temAcom && perto(rec, semAcom)) acomDif(falta);
+    else if (temMaj && perto(rec, semMaj)) mk('majoracao', { esperado, pago: rec, diferenca: falta, motivo: 'Majoração (' + D._rotuloMaj(fM, fU) + ') não paga' });
+    else if (glosaAberta > 0.005) mk('glosa', { esperado, pago: rec, diferenca: falta, motivo: 'Glosa parcial de R$ ' + extratoConc._fmt(glosaAberta) + (motivoGlosa ? ' · motivo: ' + motivoGlosa : '') });
+    else mk('valor', { esperado, pago: rec, diferenca: falta, motivo: 'O plano pagou R$ ' + extratoConc._fmt(rec) + ' de R$ ' + extratoConc._fmt(esperado) + ' esperados' });
+    return out;
+  },
+  _rotuloMaj(fM, fU) {
+    return [fM > 1 ? 'horário ×' + fM : '', fU > 1 ? 'urgência +' + Math.round((fU - 1) * 100) + '%' : ''].filter(Boolean).join(', ');
+  },
+  todas() {
+    const out = [];
+    divFatura._cachePac = null;
+    divFatura._cachePac = divFatura._indicePac();
+    try { (store.list('financeiro') || []).forEach(x => { try { divFatura.doLancamento(x).forEach(d => out.push(d)); } catch (e) {} }); }
+    finally { divFatura._cachePac = null; }
+    return out.sort((a, b) => a.plano.localeCompare(b.plano) || divFatura._compOrd(a.competencia).localeCompare(divFatura._compOrd(b.competencia)) ||
+      a.paciente.localeCompare(b.paciente) || a.data.localeCompare(b.data));
+  },
+  _lista: [],
+  _filtro() {
+    const v = id => (document.getElementById(id) || {}).value || '';
+    return { plano: v('div-plano'), tipo: v('div-tipo'), situacao: v('div-situacao') || 'pendentes' };
+  },
+  abrir() {
+    const todas = divFatura.todas();
+    const planos = Array.from(new Set(todas.map(d => d.plano))).sort((a, b) => a.localeCompare(b));
+    const E = utils.escapeHTML;
+    const corpo =
+      '<p style="font-size:.84rem;margin:0 0 8px">O que o plano pagou diferente do cobrado — glosa, atendimento que não veio no extrato, valor a menor, majoração, acomodação e código. ' +
+      'Para cada um: <b>✓ Aceitar</b> (fica como o plano pagou) ou <b>✗ Não aceitar</b> (vai para o relatório de cobrança). A decisão fica guardada mês a mês, até o plano pagar.</p>' +
+      '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin:0 0 8px;font-size:.8rem">' +
+        '<label>Plano<br><select id="div-plano" onchange="divFatura.aoTrocarPlano()"><option value="">Todos</option>' + planos.map(p => '<option value="' + E(p) + '">' + E(p) + '</option>').join('') + '</select></label>' +
+        '<label>Tipo<br><select id="div-tipo" onchange="divFatura.render()"><option value="">Todos</option>' + Object.keys(divFatura.TIPOS).map(k => '<option value="' + k + '">' + E(divFatura.TIPOS[k]) + '</option>').join('') + '</select></label>' +
+        '<label>Situação<br><select id="div-situacao" onchange="divFatura.render()"><option value="pendentes">A decidir</option><option value="nao_aceita">Não aceitas (a cobrar)</option><option value="aceita">Aceitas</option><option value="todas">Todas</option></select></label>' +
+        '<label title="Depois de quantos dias do procedimento, sem nenhum extrato, vira divergência. Cada plano guarda o seu.">Sem extrato após<br><input type="number" id="div-prazo" min="1" max="720" style="width:70px" value="' + divFatura.prazo('') + '" onchange="divFatura.aoTrocarPrazo()"> dias</label>' +
+      '</div>' +
+      '<div id="div-prazo-nota" style="font-size:.74rem;color:var(--text-mute);margin:-4px 0 6px"></div>' +
+      '<div id="div-lista" style="max-height:54vh;overflow:auto;border:1px solid var(--border);border-radius:8px"></div>' +
+      '<div id="div-progresso" style="font-weight:600;margin-top:6px"></div>';
+    modal.open('⚖️ Divergências da fatura', corpo,
+      '<button type="button" class="btn" onclick="modal.close()">Fechar</button>' +
+      '<button type="button" class="btn" onclick="divFatura.relatorio()">📄 Relatório de cobrança</button>' +
+      '<button type="button" class="btn btn-primary" id="div-salvar" onclick="divFatura.salvar()">💾 Salvar decisões</button>');
+    divFatura.aoTrocarPlano();
+  },
+  aoTrocarPlano() {
+    const f = divFatura._filtro();
+    const el = document.getElementById('div-prazo');
+    if (el) el.value = divFatura.prazo(f.plano || '*');
+    const nota = document.getElementById('div-prazo-nota');
+    if (nota) nota.textContent = f.plano ? 'Prazo de ' + f.plano + ': fica lembrado para a próxima vez.'
+      : 'Com "Todos", o prazo vale para os planos que ainda não têm um prazo próprio — filtre por plano para definir o dele.';
+    divFatura.render();
+  },
+  aoTrocarPrazo() {
+    const f = divFatura._filtro();
+    const el = document.getElementById('div-prazo');
+    divFatura.definirPrazo(f.plano || '*', el && el.value);
+    divFatura.render();
+  },
+  render() {
+    const E = utils.escapeHTML, F = extratoConc._fmt, f = divFatura._filtro();
+    const lista = divFatura.todas().filter(d => (!f.plano || d.plano === f.plano) && (!f.tipo || d.tipo === f.tipo) &&
+      (f.situacao === 'todas' || (f.situacao === 'pendentes' ? !d.decisao : d.decisao === f.situacao)));
+    divFatura._lista = lista;
+    const el = document.getElementById('div-lista');
+    if (!el) return lista;
+    if (!lista.length) { el.innerHTML = '<p style="padding:10px;margin:0;font-size:.84rem">Nenhuma divergência nesta seleção.</p>'; return lista; }
+    const item = (d, i) => {
+      const v = x => x == null ? '—' : 'R$ ' + F(x);
+      return '<div class="div-item" data-div-id="' + E(d.id) + '" style="padding:8px;border-top:1px solid var(--border)' + (d.ressalva ? ';background:rgba(245,158,11,.08)' : '') + '">' +
+        '<div style="font-size:.82rem;line-height:1.4"><b>' + E(divFatura.TIPOS[d.tipo] || d.tipo) + '</b> · ' + E(d.paciente) + ' · ' + E(utils.formatarData(d.data) || 'sem data') + ' · ' + E(d.plano) +
+          (d.competencia ? ' · competência ' + E(d.competencia) : '') +
+          '<br><span style="color:var(--text-soft)">' + E(d.codigos.join(', ') || 'sem código') + ' ' + E(d.procedimento.slice(0, 60)) + (d.guia ? ' · guia/senha ' + E(d.guia) : '') + '</span>' +
+          '<br>' + E(d.motivo) +
+          (d.diferenca != null ? '<br>Cobrado <b>' + v(d.esperado) + '</b> · pago <b>' + v(d.pago) + '</b> · diferença <b style="color:#b3261e">' + v(d.diferenca) + '</b>' : '') +
+          (d.ressalva ? '<div style="color:#a35b00;font-weight:600">⚠️ Com ressalva: ' + E(d.ressalva) + '</div>' : '') +
+          (d.cobradoEm.length ? '<div style="color:#1c64a9">📨 Cobrado em ' + d.cobradoEm.map(c => E(utils.formatarData(String(c).slice(0, 10)))).join(', ') + '</div>' : '') +
+        '</div>' +
+        '<div style="display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:4px;font-size:.8rem">' +
+          '<label style="display:flex;gap:5px;align-items:center"><input type="radio" name="div-dec-' + i + '" data-div-dec="' + i + '" value=""' + (!d.decisao ? ' checked' : '') + '> ⏳ Decidir depois</label>' +
+          '<label style="display:flex;gap:5px;align-items:center"><input type="radio" name="div-dec-' + i + '" data-div-dec="' + i + '" value="aceita"' + (d.decisao === 'aceita' ? ' checked' : '') + '> ✓ Aceitar</label>' +
+          '<label style="display:flex;gap:5px;align-items:center"><input type="radio" name="div-dec-' + i + '" data-div-dec="' + i + '" value="nao_aceita"' + (d.decisao === 'nao_aceita' ? ' checked' : '') + '> ✗ Não aceitar (cobrar)</label>' +
+        '</div></div>';
+    };
+    const conf = [], ress = [];
+    lista.forEach((d, i) => (d.ressalva ? ress : conf).push(item(d, i)));
+    const tot = lista.reduce((t, d) => t + (Number(d.diferenca) || 0), 0);
+    el.innerHTML = '<div style="padding:6px 8px;font-size:.8rem;font-weight:600">' + lista.length + ' divergência(s) · diferença total R$ ' + F(tot) + '</div>' +
+      conf.join('') +
+      (ress.length ? '<div style="padding:8px;border-top:2px solid #f59e0b;font-size:.8rem;font-weight:700;color:#a35b00">⚠️ Com ressalva — ' + ress.length +
+        ' (acomodação sem marca no cadastro: marque apartamento ou enfermaria no cadastro do paciente para a análise ficar segura)</div>' + ress.join('') : '');
+    return lista;
+  },
+  _salvando: false,
+  async salvar(silencioso) {
+    if (divFatura._salvando) return 0;
+    divFatura._salvando = true;
+    const btn = document.getElementById('div-salvar'); if (btn) btn.disabled = true;
+    let n = 0;
+    try {
+      const porLanc = new Map();
+      document.querySelectorAll('[data-div-dec]:checked').forEach(r => {
+        const d = divFatura._lista[Number(r.getAttribute('data-div-dec'))];
+        if (!d || (d.decisao || '') === r.value) return;
+        if (!porLanc.has(d.fid)) porLanc.set(d.fid, []);
+        porLanc.get(d.fid).push({ d, valor: r.value });
+      });
+      for (const [fid, mud] of porLanc) {
+        const f = store.getById('financeiro', fid); if (!f) continue;
+        const divs = Object.assign({}, f._divergencias || {});
+        mud.forEach(({ d, valor }) => {
+          if (!valor) { delete divs[d.tipo]; return; }
+          const ant = divs[d.tipo] && typeof divs[d.tipo] === 'object' ? divs[d.tipo] : {};
+          divs[d.tipo] = { d: valor, em: new Date().toISOString(), diferenca: d.diferenca, cobrado: Array.isArray(ant.cobrado) ? ant.cobrado : [] };
+          n++;
+        });
+        f._divergencias = divs;
+        f._updatedAt = new Date().toISOString();
+        const s = store.save('financeiro', f);
+        try { await store.aguardarNuvem(s || f); } catch (e) {}
+      }
+    } finally { divFatura._salvando = false; if (btn) btn.disabled = false; }
+    if (!silencioso) { try { toast('⚖️ ' + n + ' decisão(ões) guardada(s)', 'success'); } catch (e) {} }
+    divFatura.render();
+    return n;
+  },
+  /* RELATÓRIO DE COBRANÇA: as não aceitas, de todos os meses, por plano */
+  aCobrar(plano) {
+    return divFatura.todas().filter(d => d.decisao === 'nao_aceita' && (!plano || d.plano === plano));
+  },
+  async relatorio() {
+    await divFatura.salvar(true);
+    const f = divFatura._filtro();
+    const itens = divFatura.aCobrar(f.plano);
+    if (!itens.length) { toast('Nenhuma divergência marcada como "Não aceitar"' + (f.plano ? ' em ' + f.plano : '') + '.', 'warn'); return; }
+    const planos = Array.from(new Set(itens.map(d => d.plano)));
+    if (planos.length === 1) return divFatura.pdf(planos[0]);
+    const E = utils.escapeHTML, F = extratoConc._fmt;
+    modal.open('📄 Relatório de cobrança — escolha o plano',
+      '<p style="font-size:.84rem;margin:0 0 8px">Um relatório por plano, com todas as divergências não aceitas de todos os meses.</p>' +
+      planos.map(p => { const ds = itens.filter(d => d.plano === p), t = ds.reduce((s, d) => s + (Number(d.diferenca) || 0), 0);
+        return `<button type="button" class="btn" style="display:block;width:100%;text-align:left;margin:0 0 6px" onclick="divFatura.pdf(${utils.jsArg(p)})">📄 <b>${E(p)}</b> — ${ds.length} item(ns) · R$ ${E(F(t))}</button>`; }).join(''),
+      '<button type="button" class="btn" onclick="divFatura.abrir()">Voltar</button>');
+  },
+  async pdf(plano) {
+    const J = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
+    if (!J) { toast('Biblioteca de PDF não carregada', 'error'); return null; }
+    const itens = divFatura.aCobrar(plano);
+    if (!itens.length) { toast('Nada a cobrar de ' + plano, 'warn'); return null; }
+    const F = extratoConc._fmt;
+    const doc = new J({ unit: 'mm', format: 'a4', orientation: 'landscape' });
+    const W = 297, H = 210, M = 10, cw = W - M * 2;
+    const cab = (typeof clinica !== 'undefined' && clinica) ? clinica : {};
+    let y = 14;
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
+    doc.text(cab.nomeProfissional || 'Relatório de cobrança', M, y); y += 5;
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(90);
+    const reg = [];
+    if (cab.especialidade) reg.push(cab.especialidade);
+    try { if (cab.crm) reg.push(utils.rotuloCrm(cab.crm)); } catch (e) {}
+    if (cab.rqe) reg.push('RQE ' + cab.rqe);
+    if (reg.length) { doc.text(reg.join('   ·   '), M, y); y += 4; }
+    doc.setTextColor(0); doc.setDrawColor(180); doc.line(M, y, W - M, y); y += 6;
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(11);
+    doc.text('RELATÓRIO DE DIVERGÊNCIAS DE PAGAMENTO — ' + String(plano).toUpperCase(), W / 2, y, { align: 'center' }); y += 5;
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(90);
+    doc.text('Solicitação de revisão e pagamento dos itens abaixo · emitido em ' + new Date().toLocaleDateString('pt-BR'), W / 2, y, { align: 'center' }); y += 6;
+    doc.setTextColor(0);
+    const cols = [['Data', 17], ['Paciente', 42], ['Carteirinha', 30], ['Guia / senha', 26], ['Código', 22], ['Divergência', 78], ['Cobrado', 20, 1], ['Pago', 20, 1], ['Diferença', 22, 1]];
+    const soma = cols.reduce((s, c) => s + c[1], 0);
+    let x0 = M;
+    const cs = cols.map(c => { const w = cw * c[1] / soma; const o = { t: c[0], x: x0, w, dir: !!c[2] }; x0 += w; return o; });
+    const FS = 7.2, LH = FS * 0.42;
+    const cabecalho = () => {
+      doc.setDrawColor(200); doc.line(M, y, W - M, y); y += 3.4;
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(FS);
+      cs.forEach(c => c.dir ? doc.text(c.t, c.x + c.w - 0.6, y, { align: 'right' }) : doc.text(c.t, c.x + 0.3, y));
+      y += 1.6; doc.line(M, y, W - M, y); y += 3.2; doc.setFont('helvetica', 'normal');
+    };
+    const linha = (vals, negrito) => {
+      doc.setFont('helvetica', negrito ? 'bold' : 'normal'); doc.setFontSize(FS);
+      const partes = cs.map((c, i) => doc.splitTextToSize(String(vals[i] == null ? '' : vals[i]), c.w - 1.2));
+      const nl = Math.max(1, Math.max.apply(null, partes.map(p => p.length)));
+      if (y + nl * LH > H - 14) { doc.addPage(); y = 14; cabecalho(); }
+      cs.forEach((c, i) => partes[i].forEach((l, j) => c.dir ? doc.text(l, c.x + c.w - 0.6, y + j * LH, { align: 'right' }) : doc.text(l, c.x + 0.3, y + j * LH)));
+      y += nl * LH + 1.4;
+    };
+    const din = v => v == null ? '—' : 'R$ ' + F(v);
+    cabecalho();
+    const porComp = new Map();
+    itens.forEach(d => { const k = d.competencia || 'sem competência'; if (!porComp.has(k)) porComp.set(k, []); porComp.get(k).push(d); });
+    let total = 0;
+    Array.from(porComp.keys()).sort((a, b) => divFatura._compOrd(a).localeCompare(divFatura._compOrd(b))).forEach(k => {
+      const ds = porComp.get(k);
+      if (y + 10 > H - 14) { doc.addPage(); y = 14; cabecalho(); }
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(FS + 0.8); doc.setTextColor(40, 70, 110);
+      doc.text('Competência ' + k + ' — ' + ds.length + ' item(ns)', M, y); doc.setTextColor(0); y += LH + 2;
+      let sub = 0;
+      ds.forEach(d => {
+        sub += Number(d.diferenca) || 0;
+        const tipo = (divFatura.TIPOS[d.tipo] || d.tipo).replace(/^[^A-Za-zÀ-ú]+/, '');
+        linha([utils.formatarData(d.data) || '', d.paciente, d.carteirinha, d.guia, d.codigos.join(', '),
+          tipo + ': ' + d.motivo + (d.ressalva ? ' (acomodação a confirmar)' : ''), din(d.esperado), din(d.pago), din(d.diferenca)]);
+      });
+      total += sub;
+      linha(['', 'Subtotal ' + k, '', '', '', '', '', '', 'R$ ' + F(sub)], true);
+      y += 1.5;
+    });
+    doc.setDrawColor(150); doc.line(M, y - 1.5, W - M, y - 1.5);
+    linha(['', 'TOTAL A REVISAR', '', '', '', itens.length + ' item(ns)', '', '', 'R$ ' + F(total)], true);
+    y += 6;
+    if (y + 20 > H - 14) { doc.addPage(); y = 20; }
+    doc.setFontSize(8.5); doc.setFont('helvetica', 'normal');
+    doc.text('Observações: ________________________________________________________________________________________________', M, y); y += 12;
+    doc.text('_______________________________________', M, y); y += 4;
+    doc.text(cab.nomeProfissional || 'Responsável', M, y);
+    const pags = doc.getNumberOfPages();
+    for (let i = 1; i <= pags; i++) {
+      doc.setPage(i); doc.setFont('helvetica', 'italic'); doc.setFontSize(6.8); doc.setTextColor(130);
+      doc.text('Relatório de divergências — ' + plano, M, H - 7);
+      doc.text('Página ' + i + ' de ' + pags, W - M, H - 7, { align: 'right' }); doc.setTextColor(0);
+    }
+    const hoje = new Date().toISOString().slice(0, 10);
+    const nome = 'Cobranca_' + String(plano).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '') + '_' + hoje.split('-').reverse().join('-') + '.pdf';
+    /* marca "cobrado em" — o que já foi enviado fica visível na lista */
+    const porLanc = new Map();
+    itens.forEach(d => { if (!porLanc.has(d.fid)) porLanc.set(d.fid, []); porLanc.get(d.fid).push(d.tipo); });
+    for (const [fid, tipos] of porLanc) {
+      const f = store.getById('financeiro', fid); if (!f || !f._divergencias) continue;
+      const divs = Object.assign({}, f._divergencias);
+      tipos.forEach(t => { const v = Object.assign({}, divs[t] || { d: 'nao_aceita' }); const c = Array.isArray(v.cobrado) ? v.cobrado.slice() : []; if (c.indexOf(hoje) < 0) c.push(hoje); v.cobrado = c; divs[t] = v; });
+      f._divergencias = divs; f._updatedAt = new Date().toISOString();
+      const s = store.save('financeiro', f);
+      try { await store.aguardarNuvem(s || f); } catch (e) {}
+    }
+    divFatura._ultimoPDF = { nome, itens: itens.length };
+    let compartilhado = false;
+    try {
+      const blob = doc.output('blob');
+      const file = new File([blob], nome, { type: 'application/pdf' });
+      const celular = (() => { try { return printPreview.emCelular(); } catch (e) { return false; } })();
+      if (celular && navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); compartilhado = true; }
+    } catch (e) { if (e && e.name === 'AbortError') compartilhado = true; }
+    if (!compartilhado) doc.save(nome);
+    try { toast('📄 Relatório de cobrança de ' + plano + ': ' + itens.length + ' item(ns) — marcados como cobrados hoje', 'success'); } catch (e) {}
+    return nome;
+  },
+  /* no Detalhamento para faturamento: as divergências deste lançamento */
+  doLancamentoHTML(id) {
+    const f = store.getById('financeiro', id);
+    if (!f) return '';
+    const ds = divFatura.doLancamento(f);
+    if (!ds.length) return '';
+    const E = utils.escapeHTML, F = extratoConc._fmt;
+    const dec = t => { const v = f._divergencias && f._divergencias[t]; return v ? (v.d === 'aceita' ? 'aceita' : 'não aceita — a cobrar' + (Array.isArray(v.cobrado) && v.cobrado.length ? ', cobrada em ' + v.cobrado.map(c => utils.formatarData(c)).join(', ') : '')) : 'a decidir'; };
+    return '<div style="margin-top:6px;padding:6px 8px;border-radius:6px;background:#fdecea;color:#7a1f17;font-size:.8rem"><b>⚖️ Divergências da fatura:</b><ul style="margin:4px 0;padding-left:18px">' +
+      ds.map(d => '<li>' + E(divFatura.TIPOS[d.tipo]) + ' — ' + E(d.motivo) + (d.diferenca != null ? ' · diferença R$ ' + E(F(d.diferenca)) : '') + (d.ressalva ? ' · ⚠️ com ressalva' : '') + ' · <i>' + E(dec(d.tipo)) + '</i></li>').join('') +
+      '</ul>Decida em Financeiro ☰ → ⚖️ Divergências da fatura.</div>';
+  }
+};
+window.divFatura = divFatura;
