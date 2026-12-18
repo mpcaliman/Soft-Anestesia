@@ -453,6 +453,72 @@ const cloudRel = {
     } catch (e) { return null; }
   },
 
+  /* (18/12) a LINHA inteira do cadastro que tem este CPF na nuvem — só quando
+     há exatamente uma. Serve para juntar o cadastro deste aparelho ao que já
+     existe lá quando o outro nunca desceu para cá. */
+  async _pacienteLinhaPorCpf(org, cpf) {
+    const d = String(cpf || '').replace(/\D/g, '');
+    if (d.length !== 11 || !org) return null;
+    const fmt = d.slice(0, 3) + '.' + d.slice(3, 6) + '.' + d.slice(6, 9) + '-' + d.slice(9);
+    try {
+      const c = cloud.config();
+      const r = await fetch(c.url + '/rest/v1/patients?organization_id=eq.' + encodeURIComponent(org) +
+        '&deleted_at=is.null&cpf=in.(' + encodeURIComponent('"' + d + '","' + fmt + '"') + ')&select=' + cloudRel._SELECT + '&limit=2',
+        { headers: cloud._headers(true) });
+      if (!r.ok) return null;
+      const rows = await r.json().catch(() => []);
+      return Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
+    } catch (e) { return null; }
+  },
+  /* CPF JÁ CADASTRADO NA NUVEM, EM CADASTRO QUE NÃO ESTÁ AQUI (18/12).
+     O conflito "patient_identity_already_registered" ficava parado para
+     sempre: a junção automática só achava o outro cadastro se ele estivesse
+     neste aparelho. Agora o cadastro da nuvem desce, os dois viram um só (o
+     histórico é religado, nada é apagado) e o conflito se encerra. */
+  async juntarCpfDaNuvem(local, conflictClientId) {
+    try {
+      if (!local || typeof pacientes === 'undefined' || !pacientes._juntarEm) return false;
+      const d = String(local.cpf || '').replace(/\D/g, '');
+      if (d.length !== 11) return false;
+      const ctx = cloudRel._capturarContexto && cloudRel._capturarContexto();
+      const org = (ctx && ctx.organizationId) || cloudRel._org();
+      if (!org || !(await cloud._garantirToken())) return false;
+      const row = await cloudRel._pacienteLinhaPorCpf(org, d);
+      if (!row) return false;
+      const meuLegacy = String(cloudRel.chaveLegada('pacientes', local) || local._id || '');
+      if (row.legacy_id && String(row.legacy_id) === meuLegacy) return false;
+      const daNuvem = cloudRel._rowParaItem(row, org);
+      if (!daNuvem || !daNuvem._id || daNuvem._id === local._id) return false;
+      if (!store.getById('pacientes', daNuvem._id)) {
+        const lst = store.list('pacientes') || [];
+        lst.unshift(daNuvem);
+        store.setList('pacientes', lst);
+      }
+      pacientes._juntarEm(store.getById('pacientes', daNuvem._id) || daNuvem, local._id, local);
+      if (conflictClientId) { try { cloudRel.resolverConflito(conflictClientId, 'merged', { juntadoEm: daNuvem._id, origem: 'cpf_na_nuvem' }); } catch (e) {} }
+      try { toast('👥 O CPF de "' + (local.nome || '') + '" já era do cadastro "' + (daNuvem.nome || '') + '" na nuvem — os dois foram juntados num só. O histórico continua completo.', 'success'); } catch (e) {}
+      try { pacientes.render(); } catch (e) {}
+      return true;
+    } catch (e) { return false; }
+  },
+  /* a faxina: os conflitos de paciente parados por CPF já cadastrado */
+  async _juntarConflitosDeCpf() {
+    if (typeof pacientes === 'undefined') return 0;
+    const pend = cloudRel._conflitosLer().filter(x => x && x.status === 'pending' && !x.resolutionRequested && x.mod === 'pacientes' && x.proposed);
+    let n = 0;
+    for (const x of pend.slice(0, 10)) {
+      const local = store.getById('pacientes', x.proposed._id) || x.proposed;
+      const d = String(local.cpf || '').replace(/\D/g, '');
+      if (d.length !== 11) continue;
+      const outro = pacientes._cpfDeOutro(local.cpf, local._id);
+      if (outro) { pacientes._juntarEm(outro, local._id, local); try { cloudRel.resolverConflito(x.clientId, 'merged', { juntadoEm: outro._id }); } catch (e) {} n++; continue; }
+      /* só quando a nuvem não tem a versão deste cadastro (a recusa foi pelo CPF) */
+      if (x.canonical && (x.canonical.nome || x.canonical._relVersion)) continue;
+      if (await cloudRel.juntarCpfDaNuvem(local, x.clientId)) n++;
+    }
+    return n;
+  },
+
   /* Chave (legacy_id) da linha que já guarda este cadastro na nuvem — só
      quando há exatamente uma; na dúvida devolve vazio e nada é desviado. */
   async _chaveDaLinha(org, filtro) {
@@ -2176,6 +2242,7 @@ const cloudRel = {
          lados, e as fotografias intermediárias do mesmo documento */
       try { cloudRel.limparConflitosSemDivergencia(); } catch (e) {}
       try { cloudRel.consolidarPorRegistro(); } catch (e) {}
+      try { await cloudRel._juntarConflitosDeCpf(); } catch (e) {}
       try { n = await cloudRel.resolverPelaUltimaEdicao(lote ? { limite: lote } : {}); } catch (e) {}
       try { syncStatus.refresh(); nuvemEstado.renderMenu(); } catch (e) {}
     }, 1500);

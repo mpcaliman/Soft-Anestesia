@@ -71,6 +71,23 @@ Sem migração. Troque o `index.ts` da função **portal** pelo arquivo novo e c
 - Se o termo tiver **responsável legal** marcado, o portal já abre em "terceiro / responsável" com o nome e o vínculo preenchidos.
 - Criança sem CPF: o portal abre com o **CPF do responsável** (campo Documento do responsável no termo) + a **data de nascimento da criança**.
 
+## 2g. Nova versão da função (troca de data pelo paciente — 18/12)
+
+Sem migração. Troque o `index.ts` (e o `handler.mjs`) da função **portal** pelos arquivos novos e clique em **Deploy** (Verify JWT desligado).
+
+- Quando o paciente já tem consulta marcada (mesmo CPF e data de nascimento) e escolhe outra data, o portal mostra as **duas datas** e pergunta: **📌 Manter a anterior** ou **🔁 Ficar com a data nova**.
+- **Manter a anterior**: nada muda e a data nova não é marcada.
+- **Ficar com a data nova**: ao confirmar o cadastro, a nova consulta é marcada e a anterior é **desmarcada**. O horário dela volta a ficar livre no portal e, na Agenda, ela aparece cancelada ("Paciente trocou a data"). A nova chega com a observação de qual consulta substituiu.
+- Dentro do prazo mínimo de alteração, o portal não troca: pede para falar com a clínica.
+- Até publicar a função nova, o portal continua marcando como antes, sem o aviso.
+- A mesma versão aceita, quando o paciente manda a **foto da carteirinha** (lida no próprio celular), três campos opcionais: **acomodação** (apartamento/enfermaria), **validade** e **produto**. No app, o que o paciente informou preenche só os campos **em branco** do cadastro. O que diverge vira sugestão em **Conferir portal**. Validade e produto têm campos próprios no cadastro.
+- **Celular:** quem digita com **+55** (ou deixa o celular preencher assim) não perde mais as últimas casas. O portal e a função tiram o +55/0 da frente e só aceitam celular com DDD válido. No app, o botão 💬 WhatsApp usa o celular do **cadastro**; o digitado no pedido só entra quando o cadastro não tem um válido.
+- **Lista de espera para antecipar:** depois de agendar, o paciente pode tocar em "📋 Quero uma data mais próxima". A função guarda, no pedido de espera, a consulta que ele já tem. No app, a lista mostra plano ou particular, apartamento ou enfermaria e "já marcado para … — quer antecipar". Ao salvar a nova data pelo ➕ Marcar, a consulta anterior é desmarcada e o horário volta a ficar livre.
+- **Acomodação:** com plano de saúde, o portal pergunta "Acomodação do seu plano" (a foto da carteirinha já marca, se ler).
+- **Botões do portal:** Remarcar, Desmarcar e Assinar termo abrem direto o assunto depois do CPF + nascimento. O antigo "Meus agendamentos e termo" saiu.
+- **LGPD e pesquisa:** um aceite só, com os dois textos na mesma caixa; no fim dela, desmarcado, "Não autorizo o uso dos meus dados em pesquisa científica".
+- **Dados enviados pelo paciente:** a janela é uma ficha editável (nome, CPF, nascimento, celular, plano, carteirinha, validade, produto, acomodação) com a foto da carteirinha embaixo. **Salvar** grava direto no cadastro. O rodapé do cadastro mostra a data da última atualização.
+
 ## 3. Horários (Agenda)
 
 Abra **Agenda** e clique em **🗓️ Agendamento online**. Ali você define:

@@ -5160,7 +5160,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
     </button>
   </div>
   <div class="sidebar-footer">
-    v7.1 · build <b id="build-tag">2026-12-18a</b><br>
+    v7.1 · build <b id="build-tag">2026-12-18c</b><br>
     <span style="opacity:.6">Anestesiologia</span>
   </div>
 </aside>
@@ -5865,16 +5865,19 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
   <!-- seção como as outras: cabeçalho numerado abre/fecha e obedece ao "Expandir tudo" -->
   <section class="card container no-print" id="pre-tcle-card">
     <div class="card-header" onclick="ui.toggleCard(this)">
-      <div class="card-title-wrap"><span class="card-num">8</span><h2>Termo de Consentimento (TCLE)<small>O mesmo termo do módulo TCLE — preenche aqui, finaliza e imprime junto com a pré</small></h2></div>
+      <div class="card-title-wrap"><span class="card-num">8</span><h2>Termo de Consentimento (TCLE)<small>O mesmo termo do módulo TCLE — preenche e grava aqui, sem trancar a pré; imprime junto com a pré</small></h2></div>
       <div class="card-actions"><span class="toggle-icon">▾</span></div>
     </div>
     <div class="card-body">
       <p id="pre-tcle-estado" style="font-size:.82rem;color:var(--text-soft);margin:0 0 8px">Não incluído — a pré sai sozinha.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button type="button" class="btn btn-sm btn-primary" id="pre-tcle-abrir" onclick="preTcle.abrir()">📝 Incluir o TCLE neste atendimento</button>
+        <button type="button" class="btn btn-sm btn-success" id="pre-tcle-gravar" style="display:none" onclick="preTcle.gravar()" title="Grava o TCLE agora, ligado a esta pré (continua editável) e oferece o envio ao portal. Não finaliza a pré">💾 Gravar TCLE</button>
         <button type="button" class="btn btn-sm" id="pre-tcle-portal" style="display:none" onclick="portalPaciente.enviarTermoParaAssinatura()" title="Envia o PDF final do termo para o paciente ler e assinar no portal (CPF + data de nascimento)">📲 Enviar para o paciente assinar no portal</button>
+        <button type="button" class="btn btn-sm" id="pre-tcle-imprimir" style="display:none" onclick="preTcle.imprimir()" title="Pré + TCLE num arquivo único, a partir do que está gravado">📑 Imprimir pré + TCLE</button>
         <button type="button" class="btn btn-sm" id="pre-tcle-riscos" style="display:none" onclick="riscosTermo.abrir()" title="Escolher os riscos adicionais redigidos, com sugestão a partir desta pré-anestésica">⚠️ Riscos adicionais</button>
       </div>
+      <div id="pre-tcle-selo" style="display:none;margin-top:6px"></div>
       <div id="pre-tcle-host" style="display:none;margin-top:10px"></div>
     </div>
   </section>
@@ -8246,8 +8249,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
   <div class="action-bar">
     <button class="btn btn-sm" id="btn-expandir-termo" onclick="ui.alternarTodos('termo')" title="Expandir ou recolher todos os campos">⊕ Expandir tudo</button>
     <button class="btn btn-primary" onclick="termo.novo()"><span class="icon">📄</span> Novo</button>
-    <button class="btn btn-success" onclick="termo.salvar()" title="Salvar dados sem finalizar"><span class="icon">💾</span> Salvar</button>
-    <button class="btn btn-finalizar" onclick="termo.finalizar()" title="Fecha o termo: vira registro, é carimbado com a data, o PDF é guardado e vai para a impressão. Não gera cobrança"><span class="icon">✅</span> Finalizar</button>
+    <button class="btn btn-success" onclick="termo.gravar()" title="Grava o termo (continua editável) e oferece o envio ao portal. O termo fecha sozinho quando a assinatura do paciente chega — pelo portal ou colhida aqui na tela. Não gera cobrança"><span class="icon">💾</span> Gravar</button>
     <button class="btn" onclick="termo.salvarComoNovo()" title="Salvar como novo"><span class="icon">📋</span> Salvar como novo</button>
     <div class="dropdown" id="dd-termo">
       <button class="btn" onclick="ui.toggleDropdown('dd-termo')"><span class="icon">📂</span> Carregar ▾</button>
@@ -9116,6 +9118,7 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
         <div class="card-title-wrap"><h2 id="financeiro-form-titulo">Novo registro financeiro</h2></div>
       </div>
       <div class="card-body">
+        <div id="fin-finalizacao-faixa" style="display:none;margin:0 0 12px;padding:10px 12px;border-left:4px solid var(--primary);background:var(--surface-alt);border-radius:8px;font-size:.86rem"></div>
         <form id="form-financeiro" autocomplete="off" onsubmit="event.preventDefault(); financeiro.salvar();">
           <input type="hidden" name="id">
           <input type="hidden" name="_origemId">
@@ -10172,6 +10175,8 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
               <input type="text" name="plano" id="paciente-plano-input" placeholder="Digite ou selecione" autocomplete="off">
             </div>
             <div class="field col-3"><label>Carteirinha</label><input type="text" name="carteirinha"></div>
+            <div class="field col-3"><label>Validade da carteirinha</label><input type="text" name="carteirinha_validade" placeholder="mm/aaaa"></div>
+            <div class="field col-3"><label>Produto do plano</label><input type="text" name="carteirinha_produto"></div>
           <div class="field col-3"><label>Prontuário</label><input type="text" name="prontuario" title="Número do prontuário do paciente no hospital/clínica"></div>
           <div class="field col-3"><label>Registro</label><input type="text" name="registro_atendimento" title="Número de registro do paciente no hospital/clínica — vem preenchido nas fichas"></div>
             <!-- FILIAÇÃO E RESPONSÁVEL — cadastrados uma vez, usados sempre.
@@ -10220,6 +10225,8 @@ html[data-theme="dark"] .fin-tipo.consulta_pre   { background: #2b2545; color: #
             <button type="button" class="btn" onclick="pacientes.cancelar()">Cancelar</button>
             <button type="button" class="btn btn-danger" id="pac-excluir-btn" style="display:none;margin-left:auto" onclick="pacientes.excluirAtual()" title="Apaga só o cadastro — as fichas, consultas e lançamentos continuam no histórico">🗑 Excluir paciente</button>
           </div>
+          <!-- quando o cadastro foi atualizado pela última vez (e por onde) -->
+          <p id="pac-atualizado" style="display:none;font-size:.78rem;color:var(--text-mute);margin:10px 0 0;text-align:right"></p>
         </form>
       </div>
     </div>
@@ -11193,8 +11200,7 @@ const utils = {
     try { return window.SoftEncounterIdentity.validCpf(v); } catch (e) { return false; }
   },
   formatarTelefone(v) {
-    let d = utils.soDigitos(v);
-    if (d.length > 11 && d.startsWith('55')) d = d.slice(2);
+    const d = utils.celularNormal(v);
     if (d.length === 11) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 7) + '-' + d.slice(7);
     if (d.length === 10) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 6) + '-' + d.slice(6);
     return String(v == null ? '' : v).trim();
@@ -11223,8 +11229,24 @@ const utils = {
     const p = f && f.querySelector('[name="plano"],[name="convenio"]');
     return p ? p.value : '';
   },
+  /* CELULAR (18/12): +55 / 0 / 00 na frente saem e o número fica inteiro
+     (antes a máscara guardava só 11 dígitos e cortava as últimas casas) */
+  celularNormal(v) {
+    let d = utils.soDigitos(v);
+    if (d.length > 11 && d.slice(0, 2) === '00') d = d.slice(2);
+    if (d.length >= 12 && d.slice(0, 2) === '55') d = d.slice(2);
+    if ((d.length === 11 || d.length === 12) && d[0] === '0') d = d.slice(1);
+    return d;
+  },
+  celularValido(v) {
+    const d = utils.celularNormal(v);
+    return d[0] !== '0' && ((d.length === 11 && d[2] === '9') || (d.length === 10 && /[2-8]/.test(d[2])));
+  },
   _telefoneParcial(v) {
-    const d = utils.soDigitos(v).slice(0, 11);
+    const bruto = String(v == null ? '' : v);
+    let d0 = utils.soDigitos(bruto).slice(0, 13);
+    if (/^\s*\+/.test(bruto) && d0.length < 12) return d0 ? '+' + d0 : '+';
+    const d = utils.celularNormal(d0).slice(0, 11);
     if (!d) return '';
     if (d.length <= 2) return '(' + d;
     const meio = d.length === 11 ? 5 : 4;
@@ -19496,7 +19518,7 @@ const pre = {
       linker.link('pre', saved._id, pre._linkPendente.mod, pre._linkPendente.id);
       pre._linkPendente = null;
     }
-    /* o TCLE da última seção grava (e finaliza) junto */
+    /* o TCLE da última seção é gravado junto (sem fechar — ele fecha com a assinatura do paciente) */
     let termoJunto = null;
     try { if (window.preTcle) termoJunto = preTcle.aoSalvarPre(saved, opts); } catch (e) {}
     /* Financeiro SÓ na finalização — a mesma janela da ficha de anestesia */
@@ -19535,15 +19557,21 @@ const pre = {
     /* finalizou: a marca de conferência sai da tela junto com o ato */
     if (finalizar) { try { pre.labs.marcar(f); } catch (e) {} }
     if (finalizar) { try { pdfBackup.autoAoFinalizar('pre'); } catch (e) {} }
+    /* IMPRESSÃO EM BRANCO (18/12): a impressão conjunta monta a folha um
+       instante depois (abre o registro na tela de cada módulo), e o descarte
+       do rascunho logo abaixo zerava o formulário antes disso — a folha saía
+       vazia e o arquivo "sem-paciente". Agora o rascunho sai PRIMEIRO e a
+       impressão vem dos REGISTROS GRAVADOS (pré + o TCLE ligado, em qualquer
+       estado), recarregados só para montar a folha e zerados ao fechar. */
+    if (finalizar) { try { rascunhos.removerAtivo('pre'); } catch (e) {} }
     if (finalizar) {
-      /* com o TCLE na pré, a impressão já sai junto */
       try {
-        if (termoJunto) printPreview.imprimirPar('pre', store.getById('pre', saved._id) || saved, 'termo', termoJunto);
-        else printPreview.abrir();
+        const preRec = store.getById('pre', saved._id) || saved;
+        const tid = preRec._links && preRec._links.termo_id;
+        const termoRec = (tid && store.getById('termo', tid)) || termoJunto || null;
+        printPreview.imprimirPar('pre', preRec, termoRec ? 'termo' : null, termoRec, { voltarPara: 'pre' });
       } catch (e) {}
     }
-    /* Rascunho só é descartado quando finaliza; salvar normal mantém o rascunho ativo */
-    if (finalizar) { try { rascunhos.removerAtivo('pre'); } catch (e) {} }
     /* Gravação automática não anuncia: um aviso a cada pausa de digitação
        vira ruído e a pessoa para de ler todos os avisos, inclusive os que
        importam. O selo da ficha já mostra o estado. */
@@ -21517,20 +21545,38 @@ const termo = {
   salvar(opts = {}) {
     /* paciente com edição bloqueada (Meu paciente → 🔒): só ver e imprimir; correção de finalizado segue por retificação */
     if (typeof meuPaciente !== 'undefined' && meuPaciente.guardaEdicao('termo')) return;
-    const finalizar = opts.finalizar === true;
+    let finalizar = opts.finalizar === true;
     if (!utils.validar(termo.formId)) { toast('Preencha os campos obrigatórios', 'warn'); return; }
     const data = utils.formData(termo.formId);
     const f = document.getElementById(termo.formId);
     const idEl = f.querySelector('[name="_id"]');
     if (idEl) data._id = idEl.value || undefined;
-    if (data._id) {
-      const previo = store.getById('termo', data._id);
-      if (previo && previo._finalizado) data._finalizado = true;
+    const previo = data._id ? store.getById('termo', data._id) : null;
+    if (previo && previo._finalizado) data._finalizado = true;
+    /* TCLE GRAVADO (18/12): o termo não se "finaliza" mais à mão — grava-se,
+       quantas vezes for preciso, e ele só fecha quando a assinatura do
+       paciente chega (pelo portal ou colhida aqui na tela). */
+    const assinouNaTela = !!String(data.sig_paciente_dataurl || '').trim();
+    if (opts.gravar && assinouNaTela && !data._finalizado && !finalizar) {
+      finalizar = window.confirm('O paciente já assinou na tela.\n\nOK = fechar o termo como ASSINADO (depois disso, só por adendo).\nCancelar = só gravar (continua editável).');
+    }
+    /* o que o formulário não carrega e o termo não pode perder ao ser regravado:
+       o envio ao portal e a linha do tempo */
+    if (previo && !previo._finalizado) {
+      ['_portal', '_portalAlerta', '_tcleHist'].forEach(k => { if (previo[k] != null && data[k] == null) data[k] = previo[k]; });
+    }
+    if (!data._finalizado && !opts.auto) {
+      const agora = new Date().toISOString();
+      const hist = Array.isArray(data._tcleHist) ? data._tcleHist.slice() : [];
+      hist.push({ ev: 'gravado', em: agora });
+      if (finalizar && assinouNaTela) hist.push({ ev: 'assinado', em: agora, metodo: 'tela' });
+      data._tcleHist = hist.slice(-60);
     }
     if (finalizar) data._finalizado = true;
     /* Mesmo paciente, mesmo dia, mesmo módulo: substituir ou gravar como nova? */
-    if (finalizar && !opts._dupOk &&
+    if ((finalizar || opts.gravar) && !opts._dupOk && !data._id &&
         duplicados.perguntar('termo', data, () => termo.salvar(Object.assign({}, opts, { _dupOk: true })))) return;
+    const sujoFora = !!opts._dentroDaPre && !!state.dirty;
     const saved = store.save('termo', data);
     if (termo._linkPendente) {
       linker.link('termo', saved._id, termo._linkPendente.mod, termo._linkPendente.id);
@@ -21542,32 +21588,39 @@ const termo = {
     ui.atualizarDocStatus('termo', saved);
     setSavedStatus('Protegendo alteração…');
     markClean();
+    /* dentro da pré, o "alterações não salvas" é o da pré: gravar o termo não o apaga */
+    if (sujoFora) { try { markDirty(); } catch (e) {} }
     /* Mesma ordem da pré: backup do PDF primeiro (ele desiste se a
        pré-visualização estiver aberta), impressão depois, e ambos antes do
        descarte do rascunho — os dois leem o formulário. */
     /* Veio do fechamento da pré: a impressão sai de lá, junta ou separada —
        abrir a do termo sozinho aqui gastaria folha à toa. */
-    const voltaAoFechamento = finalizar && (() => { try { return fechamento.esperando('termo'); } catch (e) { return false; } })();
+    const voltaAoFechamento = (finalizar || opts.gravar) && !opts.auto && (() => { try { return fechamento.esperando('termo'); } catch (e) { return false; } })();
     if (finalizar) { try { pdfBackup.autoAoFinalizar('termo'); } catch (e) {} }
-    /* TCLE → PORTAL: ao salvar (não na gravação automática), oferece enviar
-       para o paciente assinar; finalizando, a impressão abre depois */
+    /* TCLE → PORTAL: ao gravar (não na gravação automática), oferece enviar
+       para o paciente assinar. Assinado na tela não vai ao portal. */
     let ofertaPortal = false;
-    try { ofertaPortal = !opts.auto && !opts._dentroDaPre && !opts._semPortal && portalPaciente.deveOferecerTcle(store.getById('termo', saved._id) || saved, finalizar); } catch (e) {}
+    try { ofertaPortal = !opts.auto && (!opts._dentroDaPre || opts._comPortal) && !opts._semPortal && !(finalizar && assinouNaTela) && portalPaciente.deveOferecerTcle(store.getById('termo', saved._id) || saved, finalizar); } catch (e) {}
     const abrirImpressao = finalizar && !voltaAoFechamento && !opts._dentroDaPre;
     if (abrirImpressao && !ofertaPortal) { try { printPreview.abrir(); } catch (e) {} }
-    if (finalizar) { try { rascunhos.removerAtivo('termo'); } catch (e) {} }
+    if (finalizar && !opts._dentroDaPre) { try { rascunhos.removerAtivo('termo'); } catch (e) {} }
     if (voltaAoFechamento) { try { fechamento.aoFinalizarFilho('termo', store.getById('termo', saved._id) || saved); } catch (e) {} }
     /* Gravação automática não anuncia: um aviso a cada pausa de digitação
        vira ruído e a pessoa para de ler todos os avisos, inclusive os que
        importam. O selo da ficha já mostra o estado. */
-    store.notificarNuvem(saved, finalizar ? 'Termo finalizado' : 'Termo', { silencioso: !!opts.auto });
+    store.notificarNuvem(saved, finalizar ? 'Termo assinado' : 'Termo gravado', { silencioso: !!opts.auto });
     try { portalPaciente.pintarStatusTermo(); } catch (e) {}
+    try { if (window.preTcle) preTcle.pintar(); } catch (e) {}
     if (ofertaPortal) {
       const rec = store.getById('termo', saved._id) || saved;
       setTimeout(() => { try { portalPaciente.oferecerTcle(rec, finalizar, abrirImpressao ? () => { try { printPreview.abrir(); } catch (e) {} } : null); } catch (e) {} }, 60);
     }
+    return store.getById('termo', saved._id) || saved;
   },
-  finalizar() { termo.salvar({ finalizar: true }); },
+  /* 💾 Gravar: o botão do módulo TCLE e da seção TCLE da pré */
+  gravar() { return termo.salvar({ gravar: true }); },
+  /* compatibilidade (atalhos antigos): finalizar à mão virou gravar */
+  finalizar() { return termo.gravar(); },
   salvarComoNovo() {
     const f = document.getElementById(termo.formId);
     const idEl = f.querySelector('[name="_id"]');
@@ -32526,8 +32579,8 @@ const fechamento = {
       itens.push({
         chave: 'termo', icone: '📝', rotulo: 'Preencher o termo (TCLE)',
         feito: !!termoLigado || existe('termo'),
-        estado: termoLigado ? 'finalizado — dá para imprimir junto abaixo'
-          : existe('termo') ? 'já existe um para este paciente' : 'ao finalizar o termo, esta janela volta',
+        estado: termoLigado ? (termoLigado._finalizado ? 'assinado' : 'gravado') + ' — dá para imprimir junto abaixo'
+          : existe('termo') ? 'já existe um para este paciente' : 'ao gravar o termo, esta janela volta',
         acao: () => { fechamento.aguardar('termo'); try { pre.iniciarTermoDe(mod, doc._id); } catch (e) {} }
       });
     }
@@ -32587,7 +32640,8 @@ const fechamento = {
   _ligado(doc, modFilho) {
     const id = doc && doc._links && doc._links[modFilho + '_id'];
     const filho = id ? store.getById(modFilho, id) : null;
-    return filho && filho._finalizado ? filho : null;
+    /* o TCLE não se finaliza à mão (fecha com a assinatura do paciente): gravado já vale */
+    return filho && (filho._finalizado || modFilho === 'termo') ? filho : null;
   },
   /* Saiu para preencher o termo / a SRPA: ao finalizar lá, volta para cá. */
   aguardar(modFilho) {
@@ -45899,7 +45953,7 @@ const fin = {
        vão para a impressão, a ficha pergunta da SRPA. Abrir por cima faria uma
        das duas sumir sem aviso — e a que sumiria é justamente a da cobrança.
        Espera a vez. */
-    abrirQuandoLivre(mod, doc, aoFechar, tentativa) {
+    abrirQuandoLivre(mod, doc, aoFechar, tentativa, janela) {
       /* ESTA JANELA CONTINUA ABRINDO SOZINHA, E É DE PROPÓSITO.
          A primeira versão deste conserto a transformou em item do fechamento, e
          com isso o lançamento financeiro deixou de nascer: finalizar passou a
@@ -45908,13 +45962,17 @@ const fin = {
          A corrida que causava o "às vezes não vai" era entre DUAS janelas
          disputando um lugar. Agora há uma ordem: a cobrança abre, e o painel de
          fechamento espera a vez — um só esperando não é corrida. */
-      let ocupado = false;
+      let ocupado = false, imprimindo = false;
       try {
         const bd = document.getElementById('modal-backdrop');
         ocupado = (bd && bd.classList.contains('show')) || !!document.querySelector('.bloq-janela');
+        /* a impressão conjunta troca de tela enquanto monta a folha: a tela do
+           lançamento espera ela terminar (e abre por baixo da prévia) */
+        imprimindo = !!(printPreview._montandoPar && Date.now() - printPreview._montandoPar < 15000);
       } catch (e) {}
+      if (imprimindo) { setTimeout(() => fin.finalizacao.abrirQuandoLivre(mod, doc, aoFechar, tentativa || 0, janela), 800); return; }
       if (ocupado) {
-        if ((tentativa || 0) < 120) { setTimeout(() => fin.finalizacao.abrirQuandoLivre(mod, doc, aoFechar, (tentativa || 0) + 1), 800); return; }
+        if ((tentativa || 0) < 120) { setTimeout(() => fin.finalizacao.abrirQuandoLivre(mod, doc, aoFechar, (tentativa || 0) + 1, janela), 800); return; }
         /* DESISTIR EM SILÊNCIO é perder a cobrança sem ninguém saber: o
            atendimento fica finalizado, sem lançamento, e a tela não diz nada.
            Noventa e seis segundos esperando a vez é tempo de mais para supor
@@ -45932,7 +45990,89 @@ const fin = {
         if (aoFechar) { try { aoFechar(null, {}); } catch (e) {} }
         return;
       }
-      fin.finalizacao.abrir(mod, doc, aoFechar);
+      /* a janela rápida que foi coberta por outra volta como estava */
+      if (janela === 'modal') fin.finalizacao.abrir(mod, doc, aoFechar);
+      else fin.finalizacao.abrirNoEditar(mod, doc, aoFechar);
+    },
+    /* A MESMA TELA DO FINANCEIRO (18/12): ao finalizar, o lançamento abre na
+       própria tela "Editar lançamento" do Financeiro, já preenchido como
+       nasceria — códigos, plano, senha, acomodação do cadastro, horários,
+       adicionais. Salvar ali gera o lançamento; fechar sem salvar deixa o
+       atendimento em "⏳ Sem lançamento" (nada some); "Não gerar" fica na
+       faixa do topo. Atendimento que gera mais de uma linha de cobrança
+       segue pela janela antiga, que sabe dividir. */
+    abrirNoEditar(mod, doc, aoFechar) {
+      let sim = null;
+      try { sim = fin.fromDoc(mod, doc, { explicito: true, simular: true }); } catch (e) { sim = null; }
+      if (!sim || !sim.item || (sim.itens || []).length !== 1 || sim.existentes) { fin.finalizacao.abrir(mod, doc, aoFechar); return; }
+      const rasc = Object.assign({}, sim.item);
+      try { const ac = fin.finalizacao._acomodacaoDe(mod, doc); if (ac && !rasc.acomodacao) rasc.acomodacao = ac; } catch (e) {}
+      try { const cad = fin.finalizacao._cadastroDe(rasc.paciente, rasc); if (cad.carteirinha && !rasc.carteirinha) rasc.carteirinha = cad.carteirinha; } catch (e) {}
+      try { const h = fin.finalizacao._horaDe(mod, doc); if (h && !rasc.hora_inicio) rasc.hora_inicio = h; } catch (e) {}
+      if (rasc.hora_inicio) rasc.hora_proc = rasc.hora_inicio;
+      try { rasc.convenio = precos.identificarPlano(rasc.convenio, rasc.carteirinha); } catch (e) {}
+      const rot = { anestesia: 'ficha de anestesia', pre: 'avaliação pré-anestésica', consulta: 'consulta' }[mod] || mod;
+      ui.irEEntao('financeiro', '#' + financeiro.formId, () => {
+        try {
+          financeiro.editar(null);
+          const f = document.getElementById(financeiro.formId);
+          const campos = Object.assign({}, rasc); delete campos._id;
+          utils.fillForm(financeiro.formId, campos);
+          if (Array.isArray(rasc.codigos) && rasc.codigos.length) { try { financeiro.codigos.restaurar(rasc.codigos); } catch (e) {} }
+          const q = n => f && f.querySelector('[name="' + n + '"]');
+          if (q('valor_previsto') && rasc.valor_previsto != null) q('valor_previsto').value = rasc.valor_previsto;
+          if (q('fator_acomodacao') && !q('fator_acomodacao').value) q('fator_acomodacao').value = 1;
+          try { financeiro._pintarPago(f, rasc.status || 'pendente'); } catch (e) {}
+          try { fin.pagamento.mostrar(f); } catch (e) {}
+          try { financeiro.pintarDuracao(); } catch (e) {}
+          try { financeiro.renderMajoracao(); } catch (e) {}
+          try { financeiro.renderAdicionais(rasc); } catch (e) {}
+          try { financeiro.renderDocsOrigem(rasc); } catch (e) {}
+          try { financeiro.calcDif(); } catch (e) {}
+          document.getElementById('financeiro-form-titulo').textContent = '💰 Lançamento da ' + rot + ' — confira e salve';
+          financeiro._daFinalizacao = { mod, docId: doc._id, rasc, aoFechar };
+          const fx = document.getElementById('fin-finalizacao-faixa');
+          if (fx) {
+            fx.innerHTML = '<b>' + utils.escapeHTML(rasc.paciente || '') + '</b> — ' + utils.escapeHTML(rot) + ' finalizada. Confira os dados abaixo e use <b>💾 Salvar</b> para gerar o lançamento. ' +
+              'Fechar sem salvar deixa o atendimento em <b>⏳ Sem lançamento</b>. ' +
+              '<button type="button" class="btn btn-xs" onclick="fin.finalizacao.naoGerarDoEditar()">Não gerar (não será cobrado)</button>';
+            fx.style.display = '';
+          }
+          markClean();
+        } catch (e) { toast('Não consegui abrir o lançamento: ' + e.message, 'error'); }
+      });
+    },
+    /* o lançamento salvo na tela do Financeiro: liga à finalização */
+    _aoSalvarDoEditar(data) {
+      const c = financeiro._daFinalizacao; if (!c || data._id) return null;
+      const r = c.rasc || {};
+      ['_origemId', '_origemTipo', '_origemLinhaId', '_origemDescricao', '_patientKey', '_patientRef', '_caseId', '_caseKey',
+       'cbhpm_codigo', 'cbhpm_descricao', 'cbhpm_versao', 'quantidade', 'fracao', 'fracao_manual', 'valor_base', 'valor_final', 'origem_valor', 'tipo_honorario', '_docsOrigem']
+        .forEach(k => { if ((data[k] === undefined || data[k] === '') && r[k] !== undefined) data[k] = r[k]; });
+      data._origemId = c.docId; data._origemTipo = c.mod; data._autoCriado = true;
+      return c;
+    },
+    _depoisDeSalvarDoEditar(c, saved) {
+      financeiro._daFinalizacao = null;
+      try { linker.link(c.mod, c.docId, 'financeiro', saved._id); } catch (e) {}
+      try { fin.finalizacao.registrarDecisao(c.mod, c.docId, true); } catch (e) {}
+      toast('💰 Lançamento gerado', 'success');
+      if (c.aoFechar) setTimeout(() => { try { c.aoFechar(saved, {}); } catch (e) {} }, 60);
+    },
+    naoGerarDoEditar() {
+      const c = financeiro._daFinalizacao; if (!c) return;
+      financeiro._daFinalizacao = null;
+      try { fin.finalizacao.registrarDecisao(c.mod, c.docId, false); } catch (e) {}
+      try { ui.painel.fechar(financeiro.cardId); } catch (e) {}
+      toast('Sem lançamento financeiro para este atendimento.');
+      if (c.aoFechar) setTimeout(() => { try { c.aoFechar(null, {}); } catch (e) {} }, 60);
+    },
+    /* fechou a tela sem salvar nem decidir: fica "Sem lançamento" */
+    _aoFecharEditar() {
+      const c = financeiro._daFinalizacao; if (!c) return;
+      financeiro._daFinalizacao = null;
+      toast('💰 Lançamento não salvo — o atendimento fica em ⏳ Sem lançamento (dá para gerar depois).', 'warn');
+      if (c.aoFechar) setTimeout(() => { try { c.aoFechar(null, {}); } catch (e) {} }, 60);
     },
     _jaRespondida(mod, id) {
       try {
@@ -46069,7 +46209,7 @@ const fin = {
               try {
                 const atual = store.getById(c.mod, c.docId) || c.doc;
                 if ((store.list('financeiro') || []).some(x => x._origemId === c.docId)) return;
-                fin.finalizacao.abrirQuandoLivre(c.mod, atual, c.aoFechar);
+                fin.finalizacao.abrirQuandoLivre(c.mod, atual, c.aoFechar, 0, 'modal');
               } catch (x) {}
             }, 800);
           }
@@ -47035,6 +47175,7 @@ const fin = {
     const linhas = fin.linhasDe(modOrigem, doc);
     const usados = new Set();
     let principal = null, isNew = false, criadas = 0, atualizadas = 0;
+    const simulados = opts.simular ? [] : null;
 
     linhas.forEach(l => {
       const item = porLinha.get(l.linhaId) || {};
@@ -47114,6 +47255,14 @@ const fin = {
       if (l.valor_final != null && (novoRegistro || !item.valor_previsto || Number(item.valor_previsto) === Number(item.valor_final))) {
         novo.valor_previsto = l.valor_final;
       }
+      /* SIMULAR: o lançamento como nasceria, sem gravar nada — é o que a
+         tela de edição mostra ao finalizar, para conferir antes de salvar */
+      if (opts.simular) {
+        if (simulados) simulados.push(novo);
+        usados.add(l.linhaId);
+        if (ehPrincipal) { principal = novo; isNew = novoRegistro; }
+        return;
+      }
       if (novoRegistro) novo._id = utils.uid();
       const saved = store.save('financeiro', novo);
       linker.link(modOrigem, doc._id, 'financeiro', saved._id);
@@ -47122,6 +47271,7 @@ const fin = {
       if (ehPrincipal) { principal = saved; isNew = novoRegistro; }
     });
 
+    if (opts.simular) return principal ? { item: principal, itens: simulados, isNew, linhas: linhas.length, existentes: existentes.length } : fin._recusar('o atendimento não tem procedimento principal para cobrar');
     /* Linhas que saíram do documento não podem virar cobrança fantasma */
     let canceladas = 0, removidas = 0;
     existentes.forEach(f => {
@@ -49216,7 +49366,15 @@ const pacientes = {
     const m = String((r && (r.motivo || r.message || r.erro)) || '');
     if (!/patient_identity_already_registered/.test(m) || !local) return false;
     const outro = pacientes._cpfDeOutro(local.cpf, local._id);
-    if (!outro) return false;
+    if (!outro) {
+      /* (18/12) o outro cadastro só existe na nuvem: ele desce e os dois se juntam */
+      if (utils.soDigitos(local.cpf).length !== 11 || !cloudRel.juntarCpfDaNuvem) return false;
+      toast('🔎 Procurando na nuvem o cadastro que já tem este CPF…', 'info');
+      cloudRel.juntarCpfDaNuvem(local, conflictClientId).then(ok => {
+        if (!ok) toast('A nuvem recusou o cadastro de "' + (local.nome || '') + '": o CPF já é de outro cadastro da clínica, mas não consegui encontrá-lo. Confira o CPF digitado; sua versão continua guardada neste aparelho.', 'warn');
+      });
+      return true;
+    }
     pacientes._juntarEm(outro, local._id, local);
     if (conflictClientId) { try { cloudRel.resolverConflito(conflictClientId, 'merged', { juntadoEm: outro._id }); } catch (e) {} }
     toast('👥 Este CPF já era do cadastro de "' + outro.nome + '" — os dois foram juntados num só. O histórico continua completo.', 'success');
@@ -49249,10 +49407,16 @@ const pacientes = {
     return true;
   },
   mesclarDuplicados(opts = {}) {
+    /* (18/12) nomes com o rodapé do extrato da Coopanest são limpos antes */
+    let limpos = 0;
+    if (!opts.silent) { try { limpos = pacientes._limparNomesRodape(); } catch (e) {} }
     const grupos = pacientes.duplicados();
     if (!grupos.length) {
-      if (!opts.silent) toast('Nenhum paciente duplicado neste aparelho 👍');
-      return { grupos: 0, removidos: 0 };
+      if (!opts.silent) {
+        toast((limpos ? '🧽 ' + limpos + ' nome(s) com o rodapé do extrato limpo(s). ' : '') + 'Nenhum paciente duplicado (mesmo CPF ou nome + nascimento) neste aparelho 👍');
+        pacientes.abrirParecidos();
+      }
+      return { grupos: 0, removidos: 0, limpos };
     }
     if (!opts.silent) {
       const tot = grupos.reduce((s, g) => s + g.itens.length - 1, 0);
@@ -49305,8 +49469,183 @@ const pacientes = {
       toast('👥 ' + removidos + ' cadastro(s) duplicado(s) unificado(s) — o histórico continua completo', 'success');
       try { pacientes.render(); } catch (e) {}
       try { cloudDiag.rodar(); } catch (e) {}
+      pacientes.abrirParecidos();
     }
-    return { grupos: grupos.length, removidos };
+    return { grupos: grupos.length, removidos, limpos };
+  },
+  /* ============================================================
+     🧽 RODAPÉ DO EXTRATO NO NOME (18/12): antes da correção do leitor, o
+     rodapé da Coopanest (cooperativa, endereço, telefone, CEP) era colado ao
+     nome do último paciente da folha. O nome volta a ser só o nome — no
+     cadastro e nos registros que carregavam o nome sujo.
+  ============================================================ */
+  _RODAPE_NOME: /\s+(COOPERATIVA\b|COOPANEST\b|ANITA\s+GARIBALDI|FEDERA[CÇ][AÃ]O\s+TEL|TEL\.?\s*[:(]|\(\d{2}\)\s*\d{4}|CEP\s*[:\d]|SALVADOR\s*[\/-]\s*BA|P[ÁA]GINA\s+\d)/i,
+  _nomeSemRodape(nome) {
+    const n = String(nome || '');
+    const m = n.match(pacientes._RODAPE_NOME);
+    if (!m) return null;
+    const limpo = n.slice(0, m.index).replace(/[\s,.;:-]+$/, '').trim();
+    return limpo.split(/\s+/).length >= 2 ? limpo : null;
+  },
+  /* troca o nome nos registros ligados ao cadastro e nos que só têm o nome */
+  _trocarNomeRegistros(antigo, novo, ficaId) {
+    const norm = s => (typeof linker !== 'undefined' && linker._normNome) ? linker._normNome(s || '') : String(s || '').toLowerCase().trim();
+    const na = norm(antigo);
+    let n = 0;
+    Object.keys(STORAGE).forEach(mod => {
+      if (mod === 'pacientes') return;
+      let lst;
+      try { lst = store.list(mod); } catch (e) { return; }
+      if (!Array.isArray(lst) || !lst.length) return;
+      lst.forEach(it => {
+        if (!it || !it._id || it.finalizado === true || it.status === 'finalizado') return;
+        const ref = it._patientRef || it._paciente_id || '';
+        if (ref && ref !== ficaId) return;
+        if (norm(pacientes._getNomeEm(it)) !== na) return;
+        if (pacientes._setNomeEm(mod, it, novo)) {
+          if (ficaId && !it._patientRef) it._patientRef = ficaId;
+          n++;
+          try { store.save(mod, it); } catch (e) {}
+        }
+      });
+    });
+    return n;
+  },
+  _limparNomesRodape() {
+    let n = 0;
+    (store.list('pacientes') || []).slice().forEach(p => {
+      const limpo = p && pacientes._nomeSemRodape(p.nome);
+      if (!limpo) return;
+      const antigo = p.nome;
+      try { pacientes.renomear(antigo, limpo, { patient: p, patientRef: p._id, patientKey: linker._chavePaciente(p) || '' }); } catch (e) {}
+      const atual = store.getById('pacientes', p._id);
+      if (atual && atual.nome !== limpo) { pacientes._guardarNomeAnterior(atual, antigo); atual.nome = limpo; try { store.save('pacientes', atual); } catch (e) {} }
+      pacientes._trocarNomeRegistros(antigo, limpo, p._id);
+      n++;
+    });
+    return n;
+  },
+  /* ============================================================
+     👥 PARECIDOS PARA CONFERIR (18/12): nomes quase iguais (erro de
+     digitação, um nome a mais ou a menos) que não se contradizem — CPF ou
+     nascimento DIFERENTES nunca entram (homônimos). A decisão é sua: cada
+     grupo mostra qual fica (o mais completo) e uma caixa "juntar" nos outros.
+  ============================================================ */
+  _tokensNome(n) {
+    const PREP = new Set(['da', 'de', 'do', 'das', 'dos', 'e']);
+    return utils.semAcento(String(n || '')).toLowerCase().replace(/[^a-z ]/g, ' ').split(/\s+/).filter(t => t && !PREP.has(t));
+  },
+  _lev1(a, b) {
+    if (a === b) return true;
+    if (Math.abs(a.length - b.length) > 1) return false;
+    let i = 0, j = 0, dif = 0;
+    while (i < a.length && j < b.length) {
+      if (a[i] === b[j]) { i++; j++; continue; }
+      if (++dif > 1) return false;
+      if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+    }
+    return dif + (a.length - i) + (b.length - j) <= 1;
+  },
+  _tokCasa(x, y) { return x === y || (x.length >= 4 && y.length >= 4 && pacientes._lev1(x, y)); },
+  /* 'forte' = mesmos nomes com no máximo um erro de digitação por nome;
+     'fraco' = um nome a mais ou a menos (3+ nomes em comum); null = diferente */
+  _parecido(a, b) {
+    const ta = pacientes._tokensNome(a), tb = pacientes._tokensNome(b);
+    if (ta.length < 2 || tb.length < 2 || !pacientes._tokCasa(ta[0], tb[0])) return null;
+    if (ta.join(' ') === tb.join(' ')) return 'forte';
+    const usados = new Set();
+    const comuns = ta.filter(x => { const k = tb.findIndex((y, i) => !usados.has(i) && pacientes._tokCasa(x, y)); if (k < 0) return false; usados.add(k); return true; }).length;
+    /* erro só no PRIMEIRO nome de um nome curto (Maria/Mario Silva) pode ser
+       outra pessoa: aparece, mas desmarcado */
+    if (ta.length === tb.length && comuns === ta.length) return (ta[0] === tb[0] || ta.length >= 3) ? 'forte' : 'fraco';
+    const menor = Math.min(ta.length, tb.length);
+    if (comuns === menor && Math.abs(ta.length - tb.length) === 1 && menor >= 3) return 'fraco';
+    if (comuns === menor && menor >= 2 && Math.abs(ta.length - tb.length) === 1 && pacientes._tokCasa(ta[ta.length - 1], tb[tb.length - 1])) return 'fraco';
+    return null;
+  },
+  _contradiz(a, b) {
+    const ca = utils.soDigitos(a.cpf), cb = utils.soDigitos(b.cpf);
+    if (ca.length === 11 && cb.length === 11 && ca !== cb) return true;
+    const na = String(a.nascimento || '').slice(0, 10), nb = String(b.nascimento || '').slice(0, 10);
+    return !!(na && nb && na !== nb);
+  },
+  parecidos() {
+    const lst = (store.list('pacientes') || []).filter(p => p && p._id && String(p.nome || '').trim());
+    /* blocos pela primeira letra do primeiro nome: evita comparar todos com todos */
+    const blocos = new Map();
+    lst.forEach(p => { const t = pacientes._tokensNome(p.nome)[0] || ''; const k = t.slice(0, 1); if (!blocos.has(k)) blocos.set(k, []); blocos.get(k).push(p); });
+    const pai = new Map(); const acha = x => { while (pai.get(x) !== x) x = pai.get(x); return x; };
+    const forte = new Set();
+    blocos.forEach(ps => {
+      for (let i = 0; i < ps.length; i++) for (let j = i + 1; j < ps.length; j++) {
+        const a = ps[i], b = ps[j];
+        if (pacientes._contradiz(a, b)) continue;
+        const r = pacientes._parecido(a.nome, b.nome);
+        if (!r) continue;
+        [a._id, b._id].forEach(id => { if (!pai.has(id)) pai.set(id, id); });
+        pai.set(acha(a._id), acha(b._id));
+        if (r === 'forte') { forte.add(a._id + '|' + b._id); forte.add(b._id + '|' + a._id); }
+      }
+    });
+    const grupos = new Map();
+    pai.forEach((_v, id) => { const r = acha(id); if (!grupos.has(r)) grupos.set(r, []); grupos.get(r).push(store.getById('pacientes', id)); });
+    const out = [];
+    grupos.forEach(itens => {
+      itens = itens.filter(Boolean);
+      if (itens.length < 2) return;
+      itens.sort((a, b) => pacientes._riqueza(b) - pacientes._riqueza(a) || String(a._createdAt || '').localeCompare(String(b._createdAt || '')));
+      const fica = itens[0];
+      const outros = itens.slice(1).map(p => ({ p, contradiz: pacientes._contradiz(fica, p), marcado: forte.has(fica._id + '|' + p._id) && !pacientes._contradiz(fica, p) }));
+      out.push({ fica, outros });
+    });
+    return out.sort((a, b) => String(a.fica.nome).localeCompare(String(b.fica.nome)));
+  },
+  _par: [],
+  abrirParecidos() {
+    let gs = [];
+    try { gs = pacientes.parecidos(); } catch (e) { gs = []; }
+    pacientes._par = gs;
+    if (!gs.length) return 0;
+    const E = utils.escapeHTML;
+    const desc = p => '<b>' + E(p.nome || '') + '</b>' + (p.cpf ? ' · CPF ' + E(p.cpf) : '') + (p.nascimento ? ' · nasc. ' + E(utils.formatarData(String(p.nascimento).slice(0, 10))) : '') +
+      (p.convenio || p.plano ? ' · ' + E(p.convenio || p.plano) : '') + (p.telefone ? ' · ' + E(p.telefone) : '') + (p.registro ? ' · <span style="color:var(--text-mute)">' + E(p.registro) + '</span>' : '');
+    const corpo = '<p style="font-size:.86rem;margin:0 0 6px">Cadastros com <b>nomes quase iguais</b> (erro de digitação, um nome a mais ou a menos) que <b>não</b> têm CPF ou nascimento diferentes: <b>' + gs.length + '</b> grupo(s). ' +
+      'Escolha qual fica (vem marcado o mais completo) e marque <b>juntar</b> nos que são o mesmo paciente. As fichas e os lançamentos passam para o que fica; nada do histórico é apagado. ' +
+      'Já vem marcado só o que difere por erro de digitação; um nome a mais ou a menos vem desmarcado, para você conferir.</p>' +
+      '<div style="max-height:58vh;overflow:auto;border:1px solid var(--border);border-radius:8px">' +
+      gs.map((g, i) => '<div class="pac-par" style="padding:8px;border-top:1px solid var(--border);font-size:.82rem;line-height:1.45">' +
+        [{ p: g.fica, fica: true }].concat(g.outros).map(o => '<div style="display:flex;gap:10px;align-items:flex-start;padding:2px 0">' +
+          '<label style="white-space:nowrap;font-size:.74rem"><input type="radio" name="par-fica-' + i + '" data-par-fica="' + i + '" value="' + E(o.p._id) + '"' + (o.fica ? ' checked' : '') + '> fica</label>' +
+          '<label style="white-space:nowrap;font-size:.74rem"><input type="checkbox" data-par-junta="' + i + '" value="' + E(o.p._id) + '"' + (o.marcado ? ' checked' : '') + '> juntar</label>' +
+          '<span>' + desc(o.p) + '</span></div>').join('') + '</div>').join('') +
+      '</div><div id="par-progresso" style="font-weight:600;margin-top:6px"></div>';
+    modal.open('👥 Cadastros parecidos para conferir', corpo,
+      '<button type="button" class="btn" onclick="modal.close()">Fechar</button>' +
+      '<button type="button" class="btn btn-primary" onclick="pacientes.juntarParecidos()">🔗 Juntar marcados</button>');
+    return gs.length;
+  },
+  juntarParecidos() {
+    let n = 0, recusados = 0;
+    (pacientes._par || []).forEach((g, i) => {
+      const r = document.querySelector('[data-par-fica="' + i + '"]:checked');
+      const fica = r && store.getById('pacientes', r.value);
+      if (!fica) return;
+      Array.from(document.querySelectorAll('[data-par-junta="' + i + '"]:checked')).map(c => c.value).filter(id => id !== fica._id).forEach(id => {
+        const sai = store.getById('pacientes', id);
+        if (!sai) return;
+        /* CPF ou nascimento diferentes do que fica: são pessoas diferentes */
+        if (pacientes._contradiz(fica, sai)) { recusados++; return; }
+        const nomeSai = sai.nome;
+        pacientes._juntarEm(fica, sai._id, sai);
+        const atual = store.getById('pacientes', fica._id) || fica;
+        if (nomeSai && atual.nome && nomeSai !== atual.nome) pacientes._trocarNomeRegistros(nomeSai, atual.nome, atual._id);
+        n++;
+      });
+    });
+    try { modal.close(); } catch (e) {}
+    toast('👥 ' + n + ' cadastro(s) parecido(s) juntado(s) — o histórico continua completo' + (recusados ? '. ' + recusados + ' não juntado(s): CPF ou nascimento diferente do que fica.' : ''), n ? 'success' : 'info');
+    try { pacientes.render(); } catch (e) {}
+    return n;
   },
 
   /* UM PACIENTE, UM CADASTRO.
@@ -49403,8 +49742,10 @@ const pacientes = {
           if (idEl) idEl.value = item._id;
           const tit = document.getElementById('pacientes-form-titulo');
           if (tit) tit.textContent = 'Editar paciente';
+          pacientes._pintarAtualizado(item);
         }
       } else {
+        pacientes._pintarAtualizado(null);
         const tit = document.getElementById('pacientes-form-titulo');
         if (tit) tit.textContent = 'Novo paciente';
         /* Foca no nome */
@@ -49431,6 +49772,21 @@ const pacientes = {
         }, 120);
       } catch (e) { console.error(e); }
     }, 150);
+  },
+  /* rodapé da ficha (18/12): dia e hora da última atualização do cadastro */
+  _textoAtualizado(p) {
+    const q = p && (p._updatedAt || p._relUpdatedAt || p._createdAt);
+    const d = q ? new Date(q) : null;
+    if (!d || isNaN(d.getTime())) return '';
+    const via = p._atualizadoVia === 'portal' ? ' · pelo portal do paciente'
+      : p._atualizadoVia === 'conferência do portal' ? ' · conferido (dados do portal)' : '';
+    const quem = p._updatedBy && p._updatedBy !== 'local' && p._atualizadoVia !== 'portal' ? ' · por ' + p._updatedBy : '';
+    return '🕐 Cadastro atualizado em ' + d.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) + via + quem;
+  },
+  _pintarAtualizado(p) {
+    const el = document.getElementById('pac-atualizado'); if (!el) return;
+    const t = pacientes._textoAtualizado(p);
+    el.textContent = t; el.style.display = t ? '' : 'none';
   },
   cancelar() {
     document.getElementById(pacientes.cardId).style.display = 'none';
@@ -49488,6 +49844,11 @@ const pacientes = {
       } else {
         data.registro = window.SoftEncounterIdentity.patientRegistryCode(utils.uid() + Date.now());
       }
+      /* (18/12) o que o formulário não mostra continua no cadastro: documentos
+         e dados vindos do portal, autorização de pesquisa, responsável… Antes
+         o Editar gravava só os campos da tela e isso se perdia. */
+      if (anterior) Object.keys(anterior).forEach(k => { if (!(k in data) && k !== 'id') data[k] = anterior[k]; });
+      data._atualizadoVia = 'cadastro';
       const chaveAntiga = anterior ? (linker._chavePaciente(anterior) || '') : '';
 
       /* Limpa state de invalid */
@@ -52092,6 +52453,9 @@ const financeiro = {
        mais um cartão a mais no meio do histórico. */
     const card = ui.painel.abrir(financeiro.cardId, () => financeiro.cancelar());
     if (!card) return;
+    /* abrir outro lançamento por cima do da finalização é deixá-lo de lado */
+    try { fin.finalizacao._aoFecharEditar(); } catch (e) {}
+    { const fx = document.getElementById('fin-finalizacao-faixa'); if (fx) { fx.style.display = 'none'; fx.innerHTML = ''; } }
     utils.clearForm(financeiro.formId);
     /* Limpa tabela de códigos */
     const tbody = document.getElementById('fin-codigos-body');
@@ -52221,6 +52585,8 @@ const financeiro = {
   cancelar() {
     document.getElementById(financeiro.cardId).style.display = 'none';
     utils.clearForm(financeiro.formId);
+    const fx = document.getElementById('fin-finalizacao-faixa'); if (fx) { fx.style.display = 'none'; fx.innerHTML = ''; }
+    try { fin.finalizacao._aoFecharEditar(); } catch (e) {}
   },
   salvar() {
     {
@@ -52295,8 +52661,11 @@ const financeiro = {
       }
     }
     const eraEdicao = !!(data._id && store.getById('financeiro', data._id));
+    let daFinalizacao = null;
+    try { daFinalizacao = fin.finalizacao._aoSalvarDoEditar(data); } catch (e) {}
     const saved = store.save('financeiro', data);
     store.notificarNuvem(saved, 'Registro financeiro');
+    if (daFinalizacao) { try { fin.finalizacao._depoisDeSalvarDoEditar(daFinalizacao, saved); } catch (e) {} }
     /* CORRIGIR UM LANÇAMENTO NÃO ENCOLHE A LISTA.
        Depois de salvar, a lista passava a mostrar só os registros editados
        ("contexto") — e ficava assim até alguém achar o "Ver todos": quem
@@ -56909,8 +57278,12 @@ const agenda = {
         data._remarcLog = (Array.isArray(prevAg._remarcLog) ? prevAg._remarcLog : []).concat([{ em: new Date().toISOString(), de, para, motivo: doPaciente ? 'paciente' : 'clinica', por: quem }]).slice(-20);
       }
     }
+    const eraNovo = !data._id;
     const saved = store.save('agenda', data);
     store.notificarNuvem(saved, 'Compromisso');
+    /* veio do ➕ Marcar da lista de espera do portal: sai da espera e, se era
+       para antecipar, a consulta anterior é desmarcada */
+    try { if (window.portalPaciente && portalPaciente.depoisDeSalvarAgenda) portalPaciente.depoisDeSalvarAgenda(saved, eraNovo); } catch (e) {}
     agenda.cancelar();
     agenda.render();
   },

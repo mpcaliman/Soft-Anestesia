@@ -1431,6 +1431,8 @@ await test('SRPA automática: gera finalizada e vinculada a partir da ficha; imp
     const vistos = [];
     for (let i = 0; i < 8; i++) {
       await new Promise(r => setTimeout(r, 700));
+      /* 18/12: a cobrança abre na própria tela de edição do Financeiro */
+      if (financeiro._daFinalizacao) { vistos.push('financeiro (tela de edição)'); fin.finalizacao.naoGerarDoEditar(); continue; }
       const t = (document.getElementById('modal-title') || {}).textContent || '';
       if (t) vistos.push(t);
       if (/Fechamento do atendimento/i.test(t)) break;
@@ -7176,6 +7178,15 @@ await test('Pré e Termo vão para a impressão ao finalizar, e a pré gera o fi
       try { document.getElementById('print-preview-overlay').classList.remove('show'); } catch (e) {}
       return r2;
     };
+    /* 18/12: a pré finalizada imprime pelo par gravado (pré + TCLE), que mostra pelo _mostrar */
+    const origMostrar = printPreview._mostrar;
+    printPreview._mostrar = function () {
+      imprimiu++;
+      const r2 = origMostrar.apply(printPreview, arguments);
+      try { conteudo = (document.getElementById('ppp') || {}).innerHTML || ''; } catch (e) {}
+      try { document.getElementById('print-preview-overlay').classList.remove('show'); } catch (e) {}
+      return r2;
+    };
     const origModal = modal.open;
     /* O modal era desligado AQUI, para a pergunta do termo não atrapalhar. Não
        dá mais: a cobrança da pré agora passa por uma janela, e desligar o
@@ -7206,7 +7217,7 @@ await test('Pré e Termo vão para a impressão ao finalizar, e a pré gera o fi
     const esperarCobranca = async (ms) => {
       const t0 = Date.now();
       while (Date.now() - t0 < ms) {
-        if (document.getElementById('form-fin-final')) return true;
+        if (document.getElementById('form-fin-final') || financeiro._daFinalizacao) return true;
         try { const bd = document.getElementById('modal-backdrop');
               if (bd && bd.classList.contains('show')) modal.close(); } catch (e) {}
         await new Promise(r2 => setTimeout(r2, 120));
@@ -7214,7 +7225,7 @@ await test('Pré e Termo vão para a impressão ao finalizar, e a pré gera o fi
       return false;
     };
     out.abriuAJanela = await esperarCobranca(6000);
-    fin.finalizacao.confirmar();
+    if (financeiro._daFinalizacao) { const an = document.querySelector('#form-financeiro [name="anestesista"]'); if (an && !an.value && an.options.length > 1) an.selectedIndex = 1; financeiro.salvar(); } else fin.finalizacao.confirmar();
     await new Promise(res => setTimeout(res, 300));
 
     /* financeiro criado, com pagador */
@@ -7263,7 +7274,7 @@ await test('Pré e Termo vão para a impressão ao finalizar, e a pré gera o fi
     out.avisaAoEntrar = abriu === 1;
 
     pendencias.abrir = origAbrir; pendencias.renderDashboard = origRender; pendencias.podeVer = origPode;
-    printPreview.abrir = origPrint; modal.open = origModal;
+    printPreview.abrir = origPrint; printPreview._mostrar = origMostrar; modal.open = origModal;
     store.setList('pre', []); store.setList('termo', []); store.setList('financeiro', []);
     return out;
   });
@@ -14346,7 +14357,7 @@ await test('Data de produção é a da finalização, não se move em correção
       const esperarCobranca = async (ms) => {
         const t0 = Date.now();
         while (Date.now() - t0 < ms) {
-            if (document.getElementById('form-fin-final')) return true;
+            if (document.getElementById('form-fin-final') || financeiro._daFinalizacao) return true;
             try { const bd = document.getElementById('modal-backdrop');
                     if (bd && bd.classList.contains('show')) modal.close(); } catch (e) {}
             await new Promise(r2 => setTimeout(r2, 120));
@@ -14354,7 +14365,7 @@ await test('Data de produção é a da finalização, não se move em correção
         return false;
       };
       if (await esperarCobranca(6000)) {
-        fin.finalizacao.confirmar();
+        if (financeiro._daFinalizacao) { const an = document.querySelector('#form-financeiro [name="anestesista"]'); if (an && !an.value && an.options.length > 1) an.selectedIndex = 1; financeiro.salvar(); } else fin.finalizacao.confirmar();
         await new Promise(res => setTimeout(res, 400));
       }
       try { modal.close(); } catch (e) {}
@@ -15277,7 +15288,7 @@ await test('Pré com exames pendentes: finaliza, cobra na data da avaliação, e
     const esperarCobranca = async (ms) => {
       const t0 = Date.now();
       while (Date.now() - t0 < ms) {
-        if (document.getElementById('form-fin-final')) return true;
+        if (document.getElementById('form-fin-final') || financeiro._daFinalizacao) return true;
         try { const bd = document.getElementById('modal-backdrop');
               if (bd && bd.classList.contains('show')) modal.close(); } catch (e) {}
         await new Promise(r2 => setTimeout(r2, 120));
@@ -15285,7 +15296,7 @@ await test('Pré com exames pendentes: finaliza, cobra na data da avaliação, e
       return false;
     };
     if (await esperarCobranca(6000)) {
-      fin.finalizacao.confirmar();
+      if (financeiro._daFinalizacao) { const an = document.querySelector('#form-financeiro [name="anestesista"]'); if (an && !an.value && an.options.length > 1) an.selectedIndex = 1; financeiro.salvar(); } else fin.finalizacao.confirmar();
       await new Promise(res => setTimeout(res, 300));
     }
     try { modal.close(); } catch (e) {}
@@ -25576,9 +25587,12 @@ await test('Cobrança respondida enquanto esperava a vez não reabre "como se n�
     /* sem resposta, ela continua abrindo sozinha (é o que evita cobrança esquecida) */
     const doc2 = store.save('anestesia', { paciente: { nome: 'Cobranca Sem Resposta' }, procedimento: { descricao: 'Colecistectomia sem colangiografia', data: utils.hojeISO() }, _finalizado: true });
     fin.finalizacao.abrirQuandoLivre('anestesia', doc2, null);
-    await espera(200);
-    out.abreSemResposta = document.getElementById('modal-backdrop').classList.contains('show') && /financeiro/i.test(document.getElementById('modal-title').textContent);
+    await espera(600);
+    /* 18/12: abre na própria tela de edição do Financeiro (ou, se divide em várias linhas, na janela) */
+    out.abreSemResposta = (!!financeiro._daFinalizacao && financeiro._daFinalizacao.docId === doc2._id) ||
+      (document.getElementById('modal-backdrop').classList.contains('show') && /financeiro/i.test(document.getElementById('modal-title').textContent));
     try { modal.close(); } catch (e) {}
+    try { fin.finalizacao.naoGerarDoEditar(); } catch (e) {}
     store.setList('financeiro', []);
     return out;
   });
@@ -27107,6 +27121,330 @@ await test('TCLE como última seção da pré: o mesmo termo, finaliza junto se 
   await page.close();
 });
 
+await test('TCLE independente na pré (18/12): 💾 Gravar TCLE sem trancar a pré, pré finaliza sem fechar o termo, linha do tempo, impressão dos registros, módulo TCLE com Gravar', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    window.confirm = () => false; /* recusa o envio ao portal e o "fechar como assinado" */
+    const s = { par: printPreview.imprimirPar, deve: fin.finalizacao.deveAbrir, fech: fechamento.abrir, rem: rascunhos.removerAtivo };
+    let impresso = null, ordem = [];
+    printPreview.imprimirPar = (m1, d1, m2, d2, o) => { impresso = { m1, d1, m2, d2, o }; ordem.push('imprimir'); };
+    rascunhos.removerAtivo = function (m) { ordem.push('descartar:' + m); return s.rem.apply(this, arguments); };
+    fin.finalizacao.deveAbrir = () => false; fechamento.abrir = () => {};
+    try {
+      store.setList('pre', []); store.setList('termo', []);
+      ui.navegar('pre'); await new Promise(res => setTimeout(res, 250));
+      pre._zerar();
+      const fp = document.getElementById('form-pre');
+      fp.querySelector('[name="nome"]').value = 'Wanda Sintetica Teste';
+      preTcle.abrir({ silencioso: true });
+      out.botaoGravar = document.getElementById('pre-tcle-gravar').style.display !== 'none';
+      /* 1) Gravar TCLE: grava a pré (sem finalizar) e o termo ligado, sem fechar nenhum */
+      preTcle.gravar();
+      await new Promise(res => setTimeout(res, 150));
+      let p = store.list('pre')[0], t = store.list('termo')[0];
+      out.gravouOsDois = !!p && !!t && !p._finalizado && !t._finalizado && p._links && p._links.termo_id === t._id;
+      out.linhaDoTempo = Array.isArray(t._tcleHist) && t._tcleHist.some(h => h.ev === 'gravado');
+      out.seloGravado = portalPaciente.seloTcle(t).estado === 'gravado' && /Gravado em/.test(document.getElementById('pre-tcle-selo').textContent);
+      /* 2) grava de novo depois de mexer: continua editável, conta as gravações */
+      document.querySelector('#form-termo [name="procedimento"]').value = 'Herniorrafia';
+      preTcle.gravar();
+      t = store.list('termo')[0];
+      out.regrava = !t._finalizado && t.procedimento === 'Herniorrafia' && t._tcleHist.filter(h => h.ev === 'gravado').length >= 2;
+      /* o envio ao portal fica no registro (não só no aparelho) e sobrevive a regravar */
+      store.save('termo', Object.assign({}, t, { _portal: { docId: 'd1', status: 'pendente', enviadoEm: new Date().toISOString() }, _tcleHist: t._tcleHist.concat({ ev: 'enviado', em: new Date().toISOString() }) }));
+      preTcle.gravar();
+      t = store.list('termo')[0];
+      out.envioSobrevive = t._portal && t._portal.status === 'pendente' && portalPaciente.seloTcle(t).estado === 'aguardando';
+      /* 3) finaliza a pré: o termo NÃO fecha (sem assinatura); o rascunho sai ANTES da impressão, que vem dos registros */
+      ordem = [];
+      pre.salvar({ finalizar: true, _herdOk: true, _dupOk: true });
+      await new Promise(res => setTimeout(res, 150));
+      p = store.list('pre')[0]; t = store.list('termo')[0];
+      out.preFinalizadaTermoAberto = p._finalizado === true && !t._finalizado;
+      out.descartaAntesDeImprimir = ordem.indexOf('descartar:pre') >= 0 && ordem.indexOf('descartar:pre') < ordem.indexOf('imprimir');
+      out.imprimeOsRegistros = !!impresso && impresso.m1 === 'pre' && impresso.d1._id === p._id && impresso.m2 === 'termo' && impresso.d2._id === t._id;
+      /* 4) assinado na tela: Gravar com OK fecha como assinado */
+      window.confirm = () => true;
+      ui.navegar('termo'); await new Promise(res => setTimeout(res, 200));
+      termo.carregar(t);
+      document.querySelector('#form-termo [name="sig_paciente_dataurl"]').value = 'data:image/png;base64,iVBORw0KGgo=';
+      const sAb = printPreview.abrir; printPreview.abrir = () => {};
+      try { termo.gravar(); } finally { printPreview.abrir = sAb; }
+      t = store.list('termo')[0];
+      out.fechaComAssinaturaNaTela = t._finalizado === true && portalPaciente.situacaoTcle(t).estado === 'assinado' && portalPaciente.situacaoTcle(t).metodo === 'tela';
+      /* 5) módulo TCLE: botão Gravar, sem Finalizar */
+      const barra = document.querySelector('#module-termo .action-bar').textContent;
+      out.barraGravar = /Gravar/.test(barra) && !/Finalizar/.test(barra);
+      /* 6) histórico: selo do TCLE na pré e no termo; filtro pela situação */
+      const linhasPre = historico._renderLinhas('pre', '');
+      out.historicoPre = /TCLE assinado/.test(linhasPre) && /✅ TCLE/.test(linhasPre);
+      out.filtroTcle = historico._renderLinhas('termo', 'TCLE assinado').indexOf('Wanda') >= 0 && historico._renderLinhas('termo', 'aguardando assinatura').indexOf('Wanda') < 0;
+      out.statusTermo = historico._statusDe('termo', t).rot === 'Assinado';
+      /* 7) linha do tempo completa */
+      const lin = portalPaciente.htmlTcleLinha(t);
+      out.linhaCompleta = /Gravado em/.test(lin) && /Enviado ao portal/.test(lin) && /Assinado na tela/.test(lin) && /Ver assinado/.test(lin);
+    } finally {
+      printPreview.imprimirPar = s.par; fin.finalizacao.deveAbrir = s.deve; fechamento.abrir = s.fech; rascunhos.removerAtivo = s.rem;
+      try { preTcle.fechar(); } catch (e) {}
+      store.setList('pre', []); store.setList('termo', []);
+    }
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Portal → cadastro (18/12): campos em branco preenchidos direto, diferentes viram sugestão, acomodação da foto marca a caixa; OCR lê apartamento/enfermaria', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    store.setList('pacientes', [{ _id: 'pc1', nome: 'Xenia Sintetica Teste', nascimento: '1980-02-03', telefone: '(73) 99999-0000', plano: '', carteirinha: '' }]);
+    store.setList('agenda', []);
+    const ped = { id: 'pp1', protocolo: 'P1', tipo: 'pre', status: 'aguardando', inicio: '2026-12-20T13:00:00Z', fim: '2026-12-20T13:30:00Z', alteracoes: [],
+      paciente: { nome: 'Xenia Sintetica Teste', cpf: '52998224725', nascimento: '1980-02-03', celular: '73988887777', pagamento: 'plano', plano: 'Unimed',
+        carteirinha: '00320000123456780', acomodacao: 'apartamento', carteirinha_validade: '12/2027', carteirinha_produto: 'Unifacil' } };
+    portalPaciente.aplicarPedido(ped);
+    const c = store.getById('pacientes', 'pc1');
+    out.cpfPreenchido = /529\.982\.247-25/.test(c.cpf || '');
+    out.planoPreenchido = c.plano === 'Unimed' && !!c.carteirinha;
+    out.celularDiferenteViraSugestao = /99999-0000/.test(c.telefone) && c._atualizacaoSugerida && /98888-7777/.test(c._atualizacaoSugerida.telefone);
+    out.acomodacaoMarcada = c.apartamento === '1' && !c.enfermaria;
+    out.validadeEProdutoNosCampos = c.carteirinha_validade === '12/2027' && c.carteirinha_produto === 'Unifacil';
+    out.marcaQueVeioDoPortal = c._atualizadoVia === 'portal';
+    out.registraPreenchidos = c._preenchidoPeloPortal && c._preenchidoPeloPortal.campos.indexOf('CPF') >= 0;
+    /* cadastro já com enfermaria marcada: a foto dizendo apartamento vira sugestão */
+    store.setList('pacientes', [Object.assign({}, c, { apartamento: '', enfermaria: '1', _atualizacaoSugerida: undefined })]);
+    portalPaciente.aplicarPedido(Object.assign({}, ped, { id: 'pp2' }));
+    const c2 = store.getById('pacientes', 'pc1');
+    out.conflitoAcomodacaoSugere = c2.enfermaria === '1' && c2._atualizacaoSugerida && c2._atualizacaoSugerida.acomodacao === 'apartamento';
+    /* celular com +55 cortado no pedido: o WhatsApp usa o do cadastro */
+    store.setList('pacientes', [{ _id: 'pc2', nome: 'Wanda Sintetica Teste', telefone: '(73) 99822-2612', anexos: [] }]);
+    store.setList('agenda', [{ _id: 'ag2', paciente: 'Wanda Sintetica Teste', data: '2026-12-20', hora: '10:00', _patientRef: 'pc2', _portal: { id: 'x', celular: '55739982226' } }]);
+    let aberto = ''; const wo = window.open; window.open = (u) => { aberto = String(u); return null; };
+    portalPaciente.whatsapp('ag2');
+    out.whatsUsaOCadastro = /wa\.me\/5573998222612\?/.test(aberto);
+    store.setList('pacientes', [{ _id: 'pc2', nome: 'Wanda Sintetica Teste', telefone: '' }]);
+    aberto = ''; portalPaciente.whatsapp('ag2');
+    out.cortadoNaoAbre = aberto === '';
+    window.open = wo;
+    out.normaliza = portalPaciente.normCel('+55 73 99822-2612') === '73998222612' && !portalPaciente.celValido('55739982226') && portalPaciente.celValido('(55) 99999-0000');
+    out.mascaraApp = utils._telefoneParcial('5573998222612') === '(73) 99822-2612' && utils._telefoneParcial('+55 73 99') === '+557399' && utils._telefoneParcial('073998222612') === '(73) 99822-2612';
+    /* a janela "Dados enviados pelo paciente" é editável e grava no cadastro */
+    store.setList('pacientes', [{ _id: 'pc3', nome: 'Vera Sintetica Teste', cpf: '', telefone: '55739982226', plano: 'Unimed', carteirinha: '0286', _conferir: true,
+      _anexosPortal: [{ path: 'a/b.jpg', nome: 'Carteirinha do plano.jpg', tipo: 'application/pdf' }], _atualizacaoSugerida: { acomodacao: 'apartamento', em: 'x' } }]);
+    patientsView.conferirPortal('pc3');
+    const m = document.getElementById('modal');
+    out.janelaEditavel = !!m.querySelector('#pp-conf-form [name="telefone"]') && !!m.querySelector('[name="pp_acomodacao"][value="enfermaria"]') && !!m.querySelector('.pp-cel-ruim');
+    m.querySelector('[data-pp-salvar]').click();
+    out.bloqueiaCelularRuim = store.getById('pacientes', 'pc3')._conferir === true;
+    m.querySelector('[name="telefone"]').value = '(73) 99822-2612';
+    m.querySelector('[name="cpf"]').value = '529.982.247-25';
+    m.querySelector('[data-pp-usar="acomodacao"]').click();
+    m.querySelector('[name="carteirinha_validade"]').value = '12/2027';
+    m.querySelector('[data-pp-salvar]').click();
+    const c3 = store.getById('pacientes', 'pc3');
+    out.gravouNoCadastro = c3.telefone === '(73) 99822-2612' && c3.apartamento === '1' && !c3.enfermaria && c3.carteirinha_validade === '12/2027' && !c3._conferir && !c3._atualizacaoSugerida && /529\.982/.test(c3.cpf);
+    /* Editar não perde o que veio do portal; rodapé com a última atualização */
+    pacientes.editar('pc3');
+    out.rodape = /Cadastro atualizado em/.test(document.getElementById('pac-atualizado').textContent) && /conferido/.test(document.getElementById('pac-atualizado').textContent);
+    out.editarTemValidade = document.querySelector('#form-pacientes [name="carteirinha_validade"]').value === '12/2027';
+    pacientes.salvar();
+    const c4 = store.getById('pacientes', 'pc3');
+    out.editarNaoPerdeAnexos = Array.isArray(c4._anexosPortal) && c4._anexosPortal.length === 1 && c4._atualizadoVia === 'cadastro';
+    store.setList('pacientes', []); store.setList('agenda', []);
+    return out;
+  });
+  /* OCR (portal): a leitura do texto da carteirinha — as funções puras do portal.js */
+  const fonte = await readFile(resolve(APP_ROOT, 'src/portal/portal.js'), 'utf8');
+  const trecho = fonte.slice(fonte.indexOf('  const OPERADORAS = '), fonte.indexOf('  async function lerCarteirinha('));
+  const extrair = new Function(trecho + '\nreturn extrairCarteirinha;')();
+  const a = extrair('UNIMED\nNome: FULANO\n0032 000012345678 0\nAcomodação: APARTAMENTO\nValidade: 31/12/2027\nPlano: UNIFACIL');
+  const b = extrair('UNIMED\n0032000012345678 0\nPadrão: Coletivo');
+  const c = extrair('UNIMED\n0032000012345678 0\nContrato: Coletivo Empresarial');
+  const d = extrair('BRADESCO SAUDE\n123456789012\nAcomodacao: Enfermaria');
+  Object.assign(r, { ocrApto: a.acomodacao === 'apartamento', ocrValidade: a.validade === '31/12/2027', ocrProduto: /UNIFACIL/.test(a.produto),
+    ocrColetivoNoPadrao: b.acomodacao === 'enfermaria', ocrContratoNaoConta: c.acomodacao === '', ocrEnfermaria: d.acomodacao === 'enfermaria' });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Pacientes: 👥 Juntar cadastros repetidos limpa o rodapé do extrato no nome e abre os parecidos para conferir (homônimos com CPF/nascimento diferentes nunca entram)', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const W = ms => new Promise(res => setTimeout(res, ms));
+    const t0 = window.toast; const toasts = []; window.toast = (m, k) => { toasts.push([m, k]); };
+    window.confirm = () => true;
+    store.setList('pacientes', []); store.setList('financeiro', []);
+    store.save('pacientes', { _id: 'z1', nome: 'Zilma Zanella', convenio: 'CASSI', telefone: '71999990000' });
+    store.save('pacientes', { _id: 'z2', nome: 'Zilmar Zanella' });
+    store.save('pacientes', { _id: 'z3', nome: 'Zilma Zanella Cooperativa Medicos Anestesiologistas Da Bahia Anita Garibaldi 1815 - Federacao Tel (71) 3237-9950' });
+    store.save('pacientes', { _id: 'm1', nome: 'Rosangela Pereira Lima Souza', cpf: '52998224725' });
+    store.save('pacientes', { _id: 'm2', nome: 'Rosangela Pereira Lima Sousa', cpf: '11144477735' });
+    store.save('pacientes', { _id: 'm3', nome: 'Joana Batista Moreira', nascimento: '1970-01-01' });
+    store.save('pacientes', { _id: 'm4', nome: 'Joana Batista Moreira Neta' });
+    store.save('financeiro', { _id: 'fz', paciente: 'Zilma Zanella Cooperativa Medicos Anestesiologistas Da Bahia Anita Garibaldi 1815 - Federacao Tel (71) 3237-9950', data_proc: '2025-10-24', valor_previsto: 361, status: 'pendente' });
+    store.save('financeiro', { _id: 'fz2', paciente: 'Zilmar Zanella', _patientRef: 'z2', data_proc: '2025-10-20', valor_previsto: 100, status: 'pendente' });
+    out.limpaNome = pacientes._nomeSemRodape(store.getById('pacientes', 'z3').nome) === 'Zilma Zanella' && pacientes._nomeSemRodape('Maria da Silva') === null;
+    pacientes.mesclarDuplicados(); await W(80);
+    out.rodapeLimpo = store.getById('pacientes', 'z3').nome === 'Zilma Zanella' && store.getById('financeiro', 'fz').paciente === 'Zilma Zanella';
+    const gs = pacientes._par;
+    const gz = gs.find(g => [g.fica].concat(g.outros.map(o => o.p)).some(p => p._id === 'z1'));
+    out.grupoZilma = !!gz && gz.fica._id === 'z1' && gz.outros.length === 2 && gz.outros.find(o => o.p._id === 'z3').marcado === true && gz.outros.find(o => o.p._id === 'z2').marcado === false;
+    out.homonimoFora = !gs.some(g => [g.fica].concat(g.outros.map(o => o.p)).some(p => p._id === 'm1' || p._id === 'm2'));
+    const gj = gs.find(g => [g.fica].concat(g.outros.map(o => o.p)).some(p => p._id === 'm4'));
+    out.nomeAMaisDesmarcado = !!gj && gj.outros.every(o => !o.marcado);
+    const mb = document.getElementById('modal-body');
+    out.tela = /Cadastros parecidos para conferir/.test(document.body.textContent) && !!mb.querySelector('[data-par-junta][value="z3"]:checked');
+    const iz = gs.indexOf(gz);
+    mb.querySelector('[data-par-junta="' + iz + '"][value="z2"]').checked = true;
+    pacientes.juntarParecidos(); await W(50);
+    out.juntou = !store.getById('pacientes', 'z2') && !store.getById('pacientes', 'z3') && !!store.getById('pacientes', 'z1') &&
+      store.getById('financeiro', 'fz2')._patientRef === 'z1' && store.getById('financeiro', 'fz2').paciente === 'Zilma Zanella' &&
+      !!store.getById('pacientes', 'm1') && !!store.getById('pacientes', 'm2') && !!store.getById('pacientes', 'm4');
+    window.toast = t0;
+    try { modal.close(); } catch (e) {}
+    store.setList('pacientes', []); store.setList('financeiro', []);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Pacote 18/12 (tarde): Meu dia uma linha por paciente; cadastros para conferir com WhatsApp e Tirar da lista; lista de espera com plano/acomodação/antecipar; CPF já cadastrado só na nuvem é juntado', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    window.confirm = () => true;
+    const hoje = utils.hojeISO();
+    /* MEU DIA: agenda + pré numa linha, o lançamento de hoje sem vínculo e um de outra data ligado à pré */
+    store.setList('agenda', []); store.setList('pre', []); store.setList('financeiro', []); store.setList('consulta', []); store.setList('anestesia', []); store.setList('recuperacao', []);
+    store.save('agenda', { _id: 'agX', paciente: 'Ilza Sintetica Teste', data: hoje, hora: '09:00', tipo: 'Consulta' });
+    const preX = store.save('pre', { nome: 'Ilza Sintetica Teste', data: hoje, cirurgia: 'Biópsia', convenio: 'Particular', _finalizado: true });
+    store.save('financeiro', { paciente: 'Ilza Sintetica Teste', data_proc: '2026-01-02', _origemId: preX._id, _origemTipo: 'pre', cbhpm_codigo: '1.01.01.01-2', valor_previsto: 100, status: 'pendente' });
+    store.save('financeiro', { paciente: 'Ilza Sintetica Teste', data_proc: hoje, cbhpm_codigo: '1.01.01.01-2', valor_previsto: 100, status: 'pendente' });
+    store.save('agenda', { _id: 'agY', paciente: 'Rui Sintetico Teste', data: hoje, hora: '10:00', tipo: 'Consulta' });
+    store.save('agenda', { _id: 'agZ', paciente: 'Rui Sintetico Teste', data: hoje, hora: '15:00', tipo: 'Cirurgia' });
+    const casos = meuDia.coletar();
+    const ilza = casos.filter(c => /Ilza/.test(c.nome));
+    out.umaLinhaIlza = ilza.length === 1 && !!ilza[0].agenda && !!ilza[0].pre && !!ilza[0].fin && ilza[0].fin.data_proc === hoje && !ilza[0].finOutraData;
+    out.doisHorariosSeparados = casos.filter(c => /Rui/.test(c.nome)).length === 2;
+    store.setList('agenda', []); store.setList('pre', []); store.setList('financeiro', []);
+    /* CADASTROS PARA CONFERIR: Conferir, WhatsApp e Tirar da lista */
+    store.setList('pacientes', [{ _id: 'cf1', nome: 'Luna Sintetica Teste', telefone: '(73) 99822-2612', _conferir: true }, { _id: 'cf2', nome: 'Lia Sintetica Teste', telefone: '55739982226', _conferir: true }]);
+    const html = pacienteConectado.novidades();
+    out.botoesNaLinha = /data-cx-pacwa="cf1"/.test(html) && /data-cx-pacok="cf1"/.test(html) && /data-cx-pacokall/.test(html) && /99822-2612/.test(html);
+    ui.navegar('conectado'); await new Promise(res => setTimeout(res, 300));
+    const host = document;
+    let aberto = ''; const wo = window.open; window.open = (u) => { aberto = String(u); return null; };
+    const bwa = host.querySelector('[data-cx-pacwa="cf1"]'); if (bwa) bwa.click();
+    out.whatsDoCadastro = /wa\.me\/5573998222612/.test(aberto);
+    aberto = ''; const bwa2 = host.querySelector('[data-cx-pacwa="cf2"]'); if (bwa2) bwa2.click();
+    out.celularRuimNaoAbre = aberto === '';
+    window.open = wo;
+    const bok = host.querySelector('[data-cx-pacok="cf1"]'); if (bok) bok.click();
+    out.tirouDaLista = !store.getById('pacientes', 'cf1')._conferir && store.getById('pacientes', 'cf1').telefone === '(73) 99822-2612' && store.getById('pacientes', 'cf2')._conferir === true;
+    /* LISTA DE ESPERA: plano + acomodação + consulta a antecipar */
+    const reqOrig = nuvemReq.req;
+    nuvemReq.req = async () => [{ id: 'e1', protocolo: 'P9', tipo: 'pre', created_at: new Date().toISOString(), paciente: { nome: 'Nina Sintetica Teste', celular: '73999990000', pagamento: 'plano', plano: 'Unimed', acomodacao: 'apartamento', antecipar: { id: 'velho1', data: '2026-12-28', hora: '10:00' } } },
+      { id: 'e2', protocolo: 'P8', tipo: 'pre', created_at: new Date().toISOString(), paciente: { nome: 'Olga Sintetica Teste', celular: '73999990001', pagamento: 'particular' } }];
+    await portalPaciente.carregarEspera();
+    nuvemReq.req = reqOrig;
+    const he = portalPaciente.htmlEspera();
+    out.esperaMostraPlano = /Unimed<\/b> · 🏨 Apartamento/.test(he) && /Particular<\/b>/.test(he) && /já marcado para 28\/12\/2026 às 10:00 — quer antecipar/.test(he);
+    /* ➕ Marcar de quem quer antecipar: ao salvar a nova, a anterior é desmarcada */
+    const rpcs = []; const rpcOrig = nuvemReq.rpc; nuvemReq.rpc = async (fn, a) => { rpcs.push([fn, a]); return {}; };
+    store.setList('agenda', [{ _id: 'agVelho', paciente: 'Nina Sintetica Teste', data: '2026-12-28', hora: '10:00', status: 'agendado', _portal: { id: 'velho1', status: 'confirmado' } }]);
+    portalPaciente.ligarEspera(document.body);
+    const box = document.createElement('div'); box.innerHTML = he; document.body.appendChild(box);
+    box.querySelector('[data-pe-acao="marcar"][data-pe-id="e1"]').click();
+    await new Promise(res => setTimeout(res, 400));
+    const fa = document.getElementById(agenda.formId);
+    fa.querySelector('[name="data"]').value = '2026-12-22'; fa.querySelector('[name="hora"]').value = '08:00';
+    agenda.salvar();
+    await new Promise(res => setTimeout(res, 300));
+    box.remove(); nuvemReq.rpc = rpcOrig;
+    out.anteriorDesmarcada = rpcs.some(x => x[1].p_id === 'velho1' && x[1].p_status === 'cancelado_clinica') && rpcs.some(x => x[1].p_id === 'e1' && x[1].p_status === 'espera_atendida') &&
+      store.getById('agenda', 'agVelho').status === 'cancelado';
+    store.setList('agenda', []);
+    /* CPF JÁ CADASTRADO SÓ NA NUVEM: o cadastro da nuvem desce e os dois viram um */
+    store.setList('pacientes', [{ _id: 'pLocal', nome: 'Daniela Sintetica Teste', cpf: '529.982.247-25', telefone: '(73) 99999-1111' }]);
+    store.setList('consulta', [{ _id: 'cLocal', nome: 'Daniela Sintetica Teste', _patientRef: 'pLocal', data: hoje }]);
+    const linhaOrig = cloudRel._pacienteLinhaPorCpf, tokOrig = cloud._garantirToken, orgOrig = cloudRel._org;
+    cloudRel._pacienteLinhaPorCpf = async () => ({ id: 'uuid-1', organization_id: 'org-t', legacy_id: 'pNuvem', nome: 'Daniela Sintetica Teste', cpf: '52998224725', nascimento: '1986-04-08', data: {}, version: 3 });
+    cloud._garantirToken = async () => true; cloudRel._org = () => 'org-t';
+    const ok = await cloudRel.juntarCpfDaNuvem(store.getById('pacientes', 'pLocal'), null);
+    cloudRel._pacienteLinhaPorCpf = linhaOrig; cloud._garantirToken = tokOrig; cloudRel._org = orgOrig;
+    const pn = store.list('pacientes').filter(p => /Daniela/.test(p.nome));
+    out.juntouComANuvem = ok && pn.length === 1 && pn[0]._id !== 'pLocal' && store.getById('consulta', 'cLocal')._patientRef === pn[0]._id && pn[0].telefone === '(73) 99999-1111';
+    store.setList('pacientes', []); store.setList('consulta', []);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
+await test('Finalização abre a mesma tela de Editar lançamento do Financeiro (18/12): preenchida, salvar liga à origem, fechar deixa "Sem lançamento", Não gerar registra; Dashboard mostra pré sem finalizar e TCLE sem assinatura', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    window.confirm = () => true;
+    store.setList('pre', []); store.setList('financeiro', []); store.setList('termo', []);
+    const pre1 = store.save('pre', { nome: 'Yara Sintetica Teste', data: utils.hojeISO(), cirurgia: 'Colecistectomia', convenio: 'Particular', _finalizado: true });
+    let fechou = null;
+    fin.finalizacao.abrirNoEditar('pre', pre1, (item) => { fechou = { item }; });
+    await new Promise(res => setTimeout(res, 500));
+    const f = document.getElementById('form-financeiro');
+    out.abriuOEditar = document.getElementById('financeiro-form-card').style.display !== 'none' && state.currentModule === 'financeiro';
+    out.preenchido = f.querySelector('[name="paciente"]').value === 'Yara Sintetica Teste' && f.querySelector('[name="_origemId"]').value === pre1._id;
+    out.faixa = /confira/i.test(document.getElementById('fin-finalizacao-faixa').textContent) && /Não gerar/.test(document.getElementById('fin-finalizacao-faixa').textContent);
+    out.semLancamentoAinda = !store.list('financeiro').length;
+    const an = f.querySelector('[name="anestesista"]'); if (an && an.options.length > 1) an.selectedIndex = 1;
+    financeiro.salvar();
+    await new Promise(res => setTimeout(res, 150));
+    const l = store.list('financeiro');
+    out.salvouLigado = l.length === 1 && l[0]._origemId === pre1._id && l[0]._origemTipo === 'pre' && !!fechou && !!fechou.item;
+    /* fechar sem salvar: nada é criado e o aviso explica */
+    const pre2 = store.save('pre', { nome: 'Zelia Sintetica Teste', data: utils.hojeISO(), cirurgia: 'Biópsia', convenio: 'Particular', _finalizado: true });
+    fechou = null;
+    fin.finalizacao.abrirNoEditar('pre', pre2, (item) => { fechou = { item }; });
+    await new Promise(res => setTimeout(res, 500));
+    ui.painel.fechar(financeiro.cardId);
+    await new Promise(res => setTimeout(res, 150));
+    out.fecharNaoCria = !store.list('financeiro').some(x => x._origemId === pre2._id) && !!fechou && fechou.item === null && fin.finalizacao.decisaoDe(store.getById('pre', pre2._id)) === null;
+    /* Não gerar: registra a decisão */
+    fin.finalizacao.abrirNoEditar('pre', store.getById('pre', pre2._id), () => {});
+    await new Promise(res => setTimeout(res, 500));
+    fin.finalizacao.naoGerarDoEditar();
+    await new Promise(res => setTimeout(res, 150));
+    out.naoGerarRegistra = fin.finalizacao.decisaoDe(store.getById('pre', pre2._id)) === false;
+    /* Dashboard: pré gravada sem finalizar e TCLE sem assinatura */
+    store.save('pre', { nome: 'Abel Sintetico Teste', data: utils.hojeISO(), cirurgia: 'Hernia' });
+    store.save('termo', { nome: 'Abel Sintetico Teste', procedimento: 'Hernia' });
+    ui.navegar('dashboard'); await new Promise(res => setTimeout(res, 300));
+    { const esc = document.getElementById('dash-escopo'); if (esc) { if (![...esc.options].some(o => o.value === 'clinica')) esc.add(new Option('Clínica', 'clinica')); esc.value = 'clinica'; } }
+    try { dashboard.atualizar({ semPuxar: true }); } catch (e) {}
+    await new Promise(res => setTimeout(res, 200));
+    const kpi = document.getElementById('kpi-grid').textContent;
+    out.preSemFinalizar = /\+1 gravada sem finalizar/.test(kpi);
+    if (!out.preSemFinalizar) out.kpiTexto = kpi.replace(/\s+/g, ' ').slice(0, 300) || 'vazio';
+    out.tcleSemAssinatura = /TCLE sem assinatura/.test(kpi) && /só gravado/.test(kpi);
+    dashboard.preSemFinalizar();
+    out.listaClicavel = /Abel Sintetico Teste/.test(document.getElementById('modal').textContent) && /Abrir para finalizar/.test(document.getElementById('modal').textContent);
+    modal.close();
+    store.setList('pre', []); store.setList('financeiro', []); store.setList('termo', []);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
 await test('Agenda em visão única: Hoje/Semana/Quinzena/Mês, faixa automática, sobrepostos lado a lado, balão com ações e relatório do período', async () => {
   const page = await novaPagina();
   await page.setViewportSize({ width: 1400, height: 900 });
@@ -28225,10 +28563,15 @@ await test('TCLE no portal: PDF com assinaturas, criança sem CPF pelo responsá
     f.querySelector('[name="resp_nome"]').value = 'Ana Mae Teste';
     f.querySelector('[name="resp_documento"]').value = '529.982.247-25';
     f.querySelector('[name="resp_vinculo"]').value = 'mãe';
+    /* o PDF do portal é a folha da impressão: a linha da assinatura entra na imagem */
+    let marcaNaFolha = null; const pigI = printPreview._pdfIgualImpressao;
+    printPreview._pdfIgualImpressao = function (J, ppp) { marcaNaFolha = /Assinatura eletrônica no portal/.test(ppp.textContent); return pigI.apply(this, arguments); };
     termo.salvar();
     out.enviaComCpfDoResponsavel = await ate(() => chamadas.length === 1) && chamadas[0].cpf === '52998224725' && chamadas[0].nascimento === '2019-06-10' &&
       chamadas[0].responsavel && chamadas[0].responsavel.nome === 'Ana Mae Teste' && chamadas[0].responsavel.vinculo === 'mãe' && !('resp_documento' in chamadas[0]);
-    out.pdfComLinhaDoPortal = !!chamadas[0] && /Assinatura eletr/.test(atob(chamadas[0].pdf));
+    printPreview._pdfIgualImpressao = pigI;
+    { const bin = chamadas[0] ? atob(chamadas[0].pdf) : '';
+      out.pdfComLinhaDoPortal = !!chamadas[0] && (/Assinatura eletr/.test(bin) || (marcaNaFolha === true && /\/Subtype \/Image/.test(bin))); }
     out.avisoAoResponsavel = await ate(() => /Ana Mae Teste/.test(document.getElementById('modal-body').textContent) && /CPF do responsável/.test(document.getElementById('modal-body').textContent)) &&
       /^Olá, Ana/.test(document.getElementById('tcle-msg').value);
     try { modal.close(); } catch (e) {}
@@ -28245,7 +28588,7 @@ await test('TCLE no portal: PDF com assinaturas, criança sem CPF pelo responsá
     const t = store.getById('termo', id);
     out.adendoComQuemAssinou = (t._adendos || []).some(a => a.motivo === 'assinatura_portal' && /assinado por Ana Mae Teste \(mãe\)/.test(JSON.stringify(a)));
     const linha = portalPaciente.htmlTcleLinha(t);
-    out.linhaAssinado = /Assinado por Ana Mae Teste \(mãe\)/.test(linha) && /XYZ987ABCD/.test(linha) && /Termo assinado/.test(linha);
+    out.linhaAssinado = /Assinado por Ana Mae Teste \(mãe\)/.test(linha) && /XYZ987ABCD/.test(linha) && /Ver assinado/.test(linha) && /Baixar/.test(linha);
     /* C: prontuário (resumo + linha do tempo) */
     const pac0 = (store.list('pacientes') || []).find(p => p.nome === 'Crianca Sem Cpf Teste');
     const lt = store.list('termo'); lt.forEach(x => { if (x._id === id) x._patientRef = pac0._patientRef || pac0._id; }); store.setList('termo', lt);
@@ -28257,7 +28600,7 @@ await test('TCLE no portal: PDF com assinaturas, criança sem CPF pelo responsá
     /* baixar o termo assinado pela linha do tempo */
     let baixou = ''; const bO = portalPaciente.baixarArquivo; portalPaciente.baixarArquivo = (p) => { baixou = p; };
     const d0 = document.createElement('div'); d0.innerHTML = pront; document.body.appendChild(d0);
-    const bt = d0.querySelector('[data-tcle-id]');
+    const bt = [...d0.querySelectorAll('[data-tcle-id]')].find(b => /Baixar/.test(b.textContent));
     const bA = portalPaciente.baixarTermoAssinado; let pediu = '';
     portalPaciente.baixarTermoAssinado = x => { pediu = x; };
     bt.click(); d0.remove();
@@ -28932,6 +29275,8 @@ await test('Ficha aberta + ⚡ SRPA automática: fica na ficha, Finalizar finali
       const t = (document.getElementById('modal-title') || {}).textContent || '';
       if (/Conferir/.test(t)) { const b = Array.from(document.querySelectorAll('#modal button')).find(x => /mesmo assim/i.test(x.textContent)); if (b) b.click(); }
       if (/financeiro/i.test(t) && document.getElementById('modal-backdrop').classList.contains('show')) { viuCobranca = true; break; }
+      /* 18/12: a cobrança abre na própria tela de edição do Financeiro */
+      if (financeiro._daFinalizacao) { viuCobranca = true; try { ui.painel.fechar(financeiro.cardId); } catch (e) {} break; }
     }
     out.abriuCobranca = viuCobranca;
     const fx = store.list('anestesia')[0];
@@ -29151,6 +29496,7 @@ await test('Portal do paciente (portal.html): agenda só nos horários livres, e
     out.soLivres = (await page.$$eval('.pt-hora', b => b.map(x => x.textContent))).join(',') === '10:00,10:30';
     await page.click('.pt-hora >> nth=1');
     await page.click('text=Continuar');
+    await page.waitForSelector('text=Falta pouco! Seu cadastro');
     const campos = await page.$$('.pt-campo input');
     out.cpfJaPreenchido = (await campos[1].inputValue()).replace(/\D/g, '') === '52998224725';
     /* data DIGITADA com barras automáticas (sem o calendário do celular) */
@@ -29191,8 +29537,9 @@ await test('Portal do paciente (portal.html): agenda só nos horários livres, e
     const hj = await page.evaluate(() => { const h = new Date(); return h.getFullYear() + '-' + String(h.getMonth() + 1).padStart(2, '0') + '-' + String(h.getDate()).padStart(2, '0'); });
     await campos[2].fill(hj);
     out.mensagemAmigavel = /Ótima escolha/.test(await page.textContent('#pt-app')) && /pequeno cadastro/.test(await page.textContent('#pt-app'));
-    out.pesquisaOpcional = !!(await page.$('.pt-pesquisa input[type="checkbox"]')) && !(await page.$eval('.pt-pesquisa input[type="checkbox"]', e => e.checked)) && /ANÔNIMA/.test(await page.textContent('.pt-pesquisa'));
-    await page.check('text=Li e concordo com o envio');
+    /* (18/12) LGPD e pesquisa num aceite só; o "não autorizo" fica no fim da caixa que rola, desmarcado */
+    out.pesquisaNoMesmoAceite = !!(await page.$('.pt-lgpd .pt-nao-pesquisa input[type="checkbox"]')) && !(await page.$eval('.pt-nao-pesquisa input', e => e.checked)) && /ANÔNIMA/.test(await page.textContent('.pt-lgpd'));
+    await page.check('text=Li e concordo com o tratamento');
     out.nascHojeFalta = /Data de nascimento/.test(await page.textContent('.pt-erro')) && t.pedidos.length === 0;
     await campos[2].fill('1980-05-01');
     out.liberaComTudo = !(await btn.isDisabled()) && await page.$eval('.pt-erro', e => e.classList.contains('pt-oculto'));
@@ -29200,21 +29547,27 @@ await test('Portal do paciente (portal.html): agenda só nos horários livres, e
     await page.waitForSelector('text=Tudo certo! Recebemos o seu pedido');
     const fim = await page.textContent('#pt-app');
     out.infoDepois = /Mais informações serão dadas por nossa equipe pelo WhatsApp\. Fique atento!/.test(fim) && /Dificuldades e dúvidas/.test(fim) && /Local:/.test(fim);
-    out.gravou = t.pedidos.length === 1 && t.pedidos[0].paciente.nome === 'Paciente Sintetico Portal' && t.pedidos[0].status === 'aguardando' && t.pedidos[0].paciente.pesquisa === false;
+    out.gravou = t.pedidos.length === 1 && t.pedidos[0].paciente.nome === 'Paciente Sintetico Portal' && t.pedidos[0].status === 'aguardando' && t.pedidos[0].paciente.pesquisa === true;
+    out.ofereceEsperaDepois = !!(await page.$('text=Quero uma data mais próxima'));
     /* a equipe envia o TCLE (rota da equipe, com login) */
     const env = await (await h(new Request('https://x/functions/v1/portal?op=staff_documento', { method: 'POST', headers: { Authorization: 'Bearer jwt-ok' },
       body: JSON.stringify({ org: ORG, tipo: 'tcle', titulo: 'Termo de consentimento', nome: 'Paciente', cpf: '52998224725', nascimento: '1980-05-01', pdf: pdfMin.toString('base64') }) }))).json();
     out.enviou = !!env.id;
     await page.click('text=Voltar ao início');
-    await page.click('text=Assinar termo de consentimento');
-    const ids = await page.$$('.pt-campo input');
-    await ids[0].fill('52998224725'); await ids[1].fill('1980-05-01');
-    await page.click('button.pt-btn:has-text("Entrar")');
-    await page.waitForSelector('text=Meus agendamentos');
+    /* (18/12) sem o botão "Meus agendamentos e termo": cada botão abre direto o seu assunto */
+    out.semBotaoMeus = !(await page.$('text=Meus agendamentos e termo'));
+    const logar = async () => { const ids = await page.$$('.pt-campo input'); await ids[0].fill('52998224725'); await ids[1].fill('1980-05-01'); await page.click('button.pt-btn:has-text("Entrar")'); };
+    await page.click('text=Desmarcar');
+    await logar();
+    await page.waitForSelector('text=Tem certeza que quer desmarcar');
     const areaTxt = await page.textContent('#pt-app');
-    out.areaSoPrimeiroNome = /Olá, Paciente!/.test(areaTxt) && !/52998224725|99999/.test(areaTxt);
-    out.veAgendamento = /10:30/.test(areaTxt);
-    await page.click('text=Ler e assinar');
+    out.desmarcarDireto = /10:30/.test(areaTxt) && !/52998224725|99999/.test(areaTxt);
+    await page.click('.pt-voltar');
+    await page.waitForSelector('text=Desmarcar esta');
+    out.voltarMostraLista = /Olá, Paciente!/.test(await page.textContent('#pt-app'));
+    await page.click('text=Voltar ao início');
+    await page.click('text=Assinar termo de consentimento');
+    await logar();
     await page.waitForSelector('.pt-pdf canvas');
     await page.$eval('.pt-pdf', e => { e.scrollTop = e.scrollHeight; e.dispatchEvent(new Event('scroll')); });
     await page.waitForFunction(() => !document.querySelector('.pt-check input').disabled);
@@ -29240,6 +29593,34 @@ await test('Portal do paciente (portal.html): agenda só nos horários livres, e
     const d0 = t.docs[0];
     out.assinou = d0.status === 'assinado' && d0.evidencias.pdf_hash_visto === d0.pdf_hash && t.arquivos.has(d0.evidencias.selfie_path);
     out.temCopia = !!(await page.$('text=Baixar minha cópia'));
+    /* JÁ TEM CONSULTA MARCADA (mesmo CPF): ao escolher a data nova, aviso com as duas datas — manter a anterior ou ficar com a nova */
+    const marcarDeNovo = async () => {
+      await page.goto('http://127.0.0.1:' + server.address().port + '/portal.html?v=' + Math.random() + '#o=' + ORG + '&p=' + PROJ);
+      await page.click('text=Agendar consulta');
+      await page.click('text=Pré-anestésico — vou fazer uma cirurgia');
+      const ii = await page.$$('.pt-campo input');
+      await ii[0].fill('52998224725'); await ii[1].fill('1980-05-01');
+      await page.click('button.pt-btn:has-text("Continuar")');
+      await page.waitForSelector('.pt-hora');
+      await page.click('.pt-hora:text-is("10:00")');
+      await page.click('button.pt-btn:has-text("Continuar")');
+      await page.waitForSelector('text=Você já tem consulta marcada');
+    };
+    await marcarDeNovo();
+    const aviso = await page.textContent('#pt-app');
+    out.avisoDuasDatas = /Já marcada:.*10:30/.test(aviso) && /Data nova:.*10:00/.test(aviso) && !!(await page.$('text=Manter a anterior')) && !!(await page.$('text=Ficar com a data nova'));
+    const nAntes = t.pedidos.length;
+    await page.click('text=Manter a anterior');
+    await page.waitForSelector('text=Sua consulta continua marcada');
+    out.manteve = t.pedidos.length === nAntes && t.pedidos[0].status === 'aguardando' && /10:30/.test(await page.textContent('#pt-app'));
+    await marcarDeNovo();
+    await page.click('text=Ficar com a data nova');
+    await page.waitForSelector('text=Falta pouco! Seu cadastro');
+    await page.check('text=Li e concordo com o tratamento');
+    await page.locator('button.pt-btn', { hasText: 'Agendar' }).click();
+    await page.waitForSelector('text=Tudo certo!');
+    out.trocou = /Consulta anterior desmarcada:.*10:30/.test(await page.textContent('#pt-app')) && t.pedidos[0].status === 'cancelado_paciente' &&
+      t.pedidos.length === nAntes + 1 && /às 10:30/.test(t.pedidos[nAntes].paciente.substitui || '');
     /* lista de espera: mesmos dados obrigatórios + "cirurgia na próxima semana" */
     await page.goto('http://127.0.0.1:' + server.address().port + '/portal.html?v=2#o=' + ORG + '&p=' + PROJ);
     await page.click('text=Agendar consulta');
@@ -29256,7 +29637,7 @@ await test('Portal do paciente (portal.html): agenda só nos horários livres, e
     const be = page.locator('button.pt-btn', { hasText: 'Entrar na lista de espera' });
     const antes = t.pedidos.length; await be.click();
     out.esperaTravadaSemLgpd = /Aceite da LGPD/.test(await page.textContent('.pt-erro')) && t.pedidos.length === antes;
-    await page.check('text=Li e concordo com o envio');
+    await page.check('text=Li e concordo com o tratamento');
     await be.click();
     await page.waitForSelector('text=Pronto! Você está na lista de espera');
     const pe = t.pedidos.find(p => p.status === 'espera');
@@ -29277,7 +29658,7 @@ await test('Portal do paciente (portal.html): agenda só nos horários livres, e
     out.conhecidoNome = (await cc[0].inputValue()) === 'Joana Conhecida Teste';
     out.conhecidoMascara = (await cc[3].inputValue()) === '(73) •••••-4321' && await cc[3].evaluate(e => e.readOnly) &&
       (await page.$eval('.pt-campo input[maxlength="40"]', e => e.value)) === '••••7788' && (await page.$eval('.pt-campo select', e => e.value)) === 'Unimed';
-    await page.check('text=Li e concordo com o envio');
+    await page.check('text=Li e concordo com o tratamento');
     await page.locator('button.pt-btn', { hasText: 'Agendar' }).click();
     await page.waitForSelector('text=Tudo certo!');
     const pc = t.pedidos.find(p => p.paciente && p.paciente.nome === 'Joana Conhecida Teste');
@@ -29426,7 +29807,7 @@ await test('Portal: aviso de novo agendamento ganha 🔎 Checar dados, que abre 
     out.enxuto = !/carteirinha por foto|Carteirinha 0286/.test(host.textContent) && !host.querySelector('[data-pp-acao="fotocart"]');
     out.botoes = !!host.querySelector('[data-pp-acao="checar"][data-pp-id="portal_p-dig"]') && !!host.querySelector('[data-pp-acao="checar"][data-pp-id="portal_p-foto"]');
     host.querySelector('[data-pp-acao="checar"][data-pp-id="portal_p-dig"]').click(); await W(150);
-    out.checar = /Dados enviados pelo paciente/.test(document.getElementById('modal-title').textContent) && /0286\.250100120600-4/.test(document.getElementById('modal-body').textContent);
+    out.checar = /Dados enviados pelo paciente/.test(document.getElementById('modal-title').textContent) && /0286\.250100120600-4/.test((document.querySelector('#modal-body [name="carteirinha"]') || {}).value || '');
     modal.close();
     /* anexo de imagem aparece na janela; PDF fica só no Baixar */
     const px = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -29545,6 +29926,27 @@ await test('Financeiro: 🧹 Duplicados do extrato junta o pagamento do lançame
     const r0 = store.getById('financeiro', 'r0');
     out.naoSomou = r0.valor_recebido === 312.98 && r0.status === 'recebido' && store.getById('financeiro', 'r1').status === 'cancelado' && store.getById('financeiro', 'r2').status === 'cancelado' &&
       r0._conciliacoes.length >= 1 && r0._conciliacoes.every(c => c.valor === 0) && /não somado/.test(r0.observacoes);
+    try { modal.close(); } catch (e) {}
+    try { modal.close(); } catch (e) {}
+    /* MESMO ATO (18/12): 3 lançamentos do Soft no mesmo dia e código, nada
+       recebido — o com hospital vira original, os outros vêm marcados */
+    store.setList('financeiro', []);
+    const base = { paciente: 'Joaquim Alves da Rocha', data_proc: '2026-10-29', convenio: 'Unimed', cbhpm_codigo: '1.01.01.01-2', procedimento: 'Consulta em consultório', valor_previsto: 122, valor_recebido: 0, status: 'pendente' };
+    store.save('financeiro', Object.assign({ _id: 'a1' }, base));
+    store.save('financeiro', Object.assign({ _id: 'a2', hospital: 'Hospital José Ramos Neto' }, base));
+    store.save('financeiro', Object.assign({ _id: 'a3' }, base));
+    store.save('financeiro', { _id: 'ax', paciente: 'Joaquim Alves Da Rocha', data_proc: '2026-10-29', convenio: 'Unimed', cbhpm_codigo: '10101012', valor_previsto: 122, valor_recebido: 122, status: 'recebido', _origemTipo: 'extrato',
+      _conciliacoes: [{ chave: 'Unimed|11/2026', competencia: '11/2026', fonte: 'Unimed', valor: 122, linhas: ['j1'] }] });
+    const dj = extratoConc.duplicados().find(d => d.ext._id === 'ax');
+    out.atoAchado = !!dj && dj.mesmoAto && dj.claro && dj.cands[0].fin._id === 'a2' && dj.cands.length === 3 && dj.juntos.length === 2 && dj.modo === 'somar';
+    extratoConc.abrirDuplicados(); await W(50);
+    const mj = document.getElementById('modal-body');
+    out.atoTela = /é o mesmo ato/.test(mj.textContent) && mj.querySelectorAll('[data-dup-junto]:checked').length === 2 && !mj.querySelector('[data-dup-junto][value="a2"]').checked &&
+      mj.querySelector('[data-dup-orig][value="a2"]').checked;
+    await extratoConc.juntarDuplicados(); await W(50);
+    const a2 = store.getById('financeiro', 'a2');
+    out.atoJuntou = a2.valor_recebido === 122 && a2.status === 'recebido' && ['a1', 'a3', 'ax'].every(id => store.getById('financeiro', id).status === 'cancelado' && store.getById('financeiro', id)._juntadoEm === 'a2') &&
+      /mesmo ato juntado/.test(a2.observacoes) && !extratoConc.duplicados().length;
     try { modal.close(); } catch (e) {}
     try { modal.close(); } catch (e) {}
     store.setList('financeiro', []);
@@ -29790,6 +30192,29 @@ await test('Extrato: conciliar de novo o mesmo extrato avisa no topo e não apli
     const mt = document.getElementById('modal-body');
     out.naoLancaProvavel = !mt.querySelector('.extrato-lancar[data-i="' + iEd + '"]').checked && mt.querySelector('.extrato-lancar[data-i="' + iLonge + '"]').checked &&
       /já existe provável no Soft/.test(mt.textContent);
+    try { modal.close(); } catch (e) {}
+    /* JÁ RECEBIDO (18/12): o provável já entrou com o valor da linha —
+       nada vem marcado, aviso de duplicado, e associar não soma de novo */
+    store.save('financeiro', { _id: 'f9', paciente: 'Islane Recebida Teste Moura', data_proc: '2026-10-10', convenio: 'Unimed', tipo_pagamento: 'Convênio', cbhpm_codigo: '30715016',
+      valor_previsto: 122, valor_recebido: 122, status: 'recebido', guia_operadora: 'G-ANT' });
+    const jr = { fonte: 'Unimed', competencia: '12/2026', arquivo: 'dez.pdf', glosas: [], linhas: [
+      linha({ ref: 'Guia 90', guia: '90', paciente: 'ISLANE RECEBIDA TESTE MOURA', data: '2026-10-21', codigo: '31602223', pago: 122 })] };
+    const rj = extratoConc.conciliar(jr);
+    const sJr = rj.semLancamento.find(x => x.linha.ref === 'Guia 90');
+    out.jaRecebidoNaoSugere = !!sJr && sJr.candidatos.some(c => c.fin._id === 'f9') && sJr.sugerido === '';
+    orcamento.salvarCfg({ valoresPagos: {}, valoresPagosDuvidas: [] });
+    for (let k = 0; k < 6; k++) { try { modal.close(); } catch (e) {} await W(30); }
+    extratoConc.revisar(jr); await W(50);
+    const mj = document.getElementById('modal-body');
+    const iJr = rj.semLancamento.indexOf(sJr);
+    out.jaRecebidoAviso = !!mj.querySelector('[data-extrato-jarecebido="' + iJr + '"]') && /já recebido — associar somaria de novo/.test(mj.textContent) &&
+      mj.querySelector('.extrato-assoc[data-i="' + iJr + '"][value=""]').checked;
+    const rJr = mj.querySelector('.extrato-assoc[data-i="' + iJr + '"][value="f9"]');
+    if (rJr) { rJr.checked = true; rJr.dispatchEvent(new Event('change', { bubbles: true })); }
+    extratoConc.aplicar(); await W(50);
+    const f9 = store.getById('financeiro', 'f9');
+    out.jaRecebidoNaoSoma = f9.valor_recebido === 122 && f9.status === 'recebido' && (f9._conciliacoes || []).length === 1 && f9._conciliacoes[0].valor === 0 &&
+      f9._conciliacoes[0].jaRecebido === true && /conferida sem somar/.test(f9.observacoes) && extratoConc.conciliar(jr).semLancamento.length === 0 && extratoConc.conciliar(jr).jaAplicado.length === 1;
     try { modal.close(); } catch (e) {}
     window.toast = t0;
     store.setList('financeiro', []);

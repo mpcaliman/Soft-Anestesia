@@ -15,7 +15,7 @@
 //     assinou no assinador do governo.
 //   * Ninguém grava direto no banco: tudo passa por aqui (service role).
 // Rotas (POST, corpo JSON, ?op=):
-//   públicas: config, horarios, agendar, anexo, entrar, meus, remarcar,
+//   públicas: config, horarios, marcadas, agendar, anexo, entrar, meus, remarcar,
 //             desmarcar, documento, assinar, govbr
 //   da equipe (login): staff_documento, staff_arquivo
 // Sem dependências: o comportamento é testável em Node.
@@ -33,6 +33,10 @@ const HEADERS = {
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: HEADERS });
 const texto = (v, max) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 const digitos = (v) => String(v == null ? '' : v).replace(/\D+/g, '');
+/* celular (18/12): tira 00/+55/0 da frente; fica DDD + número. Celular
+   válido = 11 dígitos com o 9 depois do DDD, ou fixo de 10 dígitos. */
+export const normCel = (v) => { let d = digitos(v); if (d.length > 11 && d.slice(0, 2) === '00') d = d.slice(2); if (d.length >= 12 && d.slice(0, 2) === '55') d = d.slice(2); if ((d.length === 11 || d.length === 12) && d[0] === '0') d = d.slice(1); return d; };
+export const celValido = (v) => { const d = normCel(v); return d[0] !== '0' && ((d.length === 11 && d[2] === '9') || (d.length === 10 && /[2-8]/.test(d[2]))); };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TZ = '-03:00';                       /* Brasília, sem horário de verão */
 const MIN = 60e3, HORA = 3600e3, DIA = 864e5;
@@ -200,7 +204,7 @@ export function validarPaciente(c, agoraMs) {
   const nome = texto(c.nome, 120);
   const cpf = digitos(c.cpf);
   const nascimento = texto(c.nascimento, 10);
-  const celular = digitos(c.celular);
+  const celular = normCel(c.celular);
   const pagamento = c.pagamento === 'plano' ? 'plano' : c.pagamento === 'particular' ? 'particular' : '';
   const plano = texto(c.plano, 80), carteirinha = texto(c.carteirinha, 40);
   const especial = c.especial === true;
@@ -209,7 +213,7 @@ export function validarPaciente(c, agoraMs) {
   if (!cpfValido(cpf)) faltam.push('CPF válido');
   const idade = dataValida(nascimento) ? idadeEm(nascimento, agoraMs) : null;
   if (idade == null || idade < 0 || idade > 130) faltam.push('data de nascimento');
-  if (!(celular.length === 10 || celular.length === 11)) faltam.push('celular com DDD');
+  if (!celValido(celular)) faltam.push('celular com DDD (sem o +55)');
   if (!pagamento) faltam.push('plano de saúde ou particular');
   if (pagamento === 'plano' && !plano) faltam.push('nome do plano');
   /* carteirinha por foto: o paciente pode mandar a foto (anexo) em vez de digitar */
@@ -223,7 +227,12 @@ export function validarPaciente(c, agoraMs) {
   return { nome, cpf, nascimento, celular, pagamento, plano: pagamento === 'plano' ? plano : '', carteirinha: pagamento === 'plano' ? carteirinha : '',
     especial, responsavel: precisaResp ? { nome: respNome, cpf: respCpf } : null, idade,
     /* autorização OPCIONAL para pesquisa científica anônima (separada da LGPD) */
-    pesquisa: c.pesquisa === true, carteirinhaFoto };
+    pesquisa: c.pesquisa === true, carteirinhaFoto,
+    /* lidos da FOTO da carteirinha no aparelho do paciente (opcionais): a
+       acomodação do plano, a validade e o produto — vão para o cadastro */
+    acomodacao: pagamento === 'plano' && (c.acomodacao === 'apartamento' || c.acomodacao === 'enfermaria') ? c.acomodacao : '',
+    carteirinhaValidade: pagamento === 'plano' && /^(\d{2}\/)?\d{2}\/\d{4}$/.test(texto(c.carteirinha_validade, 10)) ? texto(c.carteirinha_validade, 10) : '',
+    carteirinhaProduto: pagamento === 'plano' ? texto(c.carteirinha_produto, 60) : '' };
 }
 const primeiroNome = (n) => texto(String(n || '').split(' ')[0], 40);
 const cpfMascarado = (d) => (d = digitos(d)).length === 11 ? '***.' + d.slice(3, 6) + '.' + d.slice(6, 9) + '-**' : '';
@@ -272,7 +281,7 @@ export function createPortalHandler({ env, getUser, db, storage, pdf, agora = ()
     const d = deCad && dePed ? (String(dePed.em || '') > String(deCad.em || '') ? dePed : deCad) : (deCad || dePed);
     if (!d || !texto(d.nome, 120)) return null;
     const pag = d.pagamento === 'plano' || (d.plano && !/particular/i.test(String(d.plano))) ? 'plano' : 'particular';
-    return { nome: texto(d.nome, 120), celular: digitos(d.celular).slice(0, 11), pagamento: pag, plano: pag === 'plano' ? texto(d.plano, 80) : '',
+    return { nome: texto(d.nome, 120), celular: normCel(d.celular).slice(0, 11), pagamento: pag, plano: pag === 'plano' ? texto(d.plano, 80) : '',
       carteirinha: pag === 'plano' ? texto(d.carteirinha, 40) : '' };
   }
   /* ao paciente, só parcialmente: celular e carteirinha com os 4 últimos dígitos */
@@ -318,6 +327,15 @@ export function createPortalHandler({ env, getUser, db, storage, pdf, agora = ()
     return { id: d.id, tipo: d.tipo, titulo: d.titulo, status: d.status, assinado: d.status === 'assinado' || d.status === 'assinado_govbr',
       responsavel: sug && sug.nome ? { nome: texto(sug.nome, 120), vinculo: texto(sug.vinculo, 60) } : null };
   };
+
+  /* CONSULTA JÁ MARCADA PELO MESMO CPF + nascimento: o paciente escolhe entre
+     manter a anterior ou ficar com a nova — a anterior é desmarcada e o
+     horário dela volta a ficar livre */
+  async function marcadasDe(org, cpfH, nasc) {
+    return (await db.pedidosDaPessoa(org, cpfH, nasc)).filter(p => ATIVOS.includes(p.status) && p.inicio && Date.parse(p.inicio) > agora())
+      .sort((a, b) => String(a.inicio).localeCompare(String(b.inicio)));
+  }
+  const resumoMarcada = (p, cfg) => { const r = resumoPedido(p, cfg); return { id: r.id, protocolo: r.protocolo, tipo: r.tipo, data: r.data, hora: r.hora, local: r.local, podeAlterar: r.podeAlterar }; };
 
   async function meus(org, s) {
     const cfg = await db.config(org) || {};
@@ -375,6 +393,18 @@ export function createPortalHandler({ env, getUser, db, storage, pdf, agora = ()
       }
       return json({ dias: await livres(c.org, cfg, c.tipo) });
     },
+    /* ao escolher a data: já existe consulta marcada com este CPF + nascimento? */
+    async marcadas(c, req) {
+      const cfg = await configAtiva(c.org);
+      if (!cfg) return json({ erro: 'O agendamento online desta clínica não está ativo.' }, 404);
+      if (!cpfValido(digitos(c.cpf)) || !dataValida(texto(c.nascimento, 10))) return json({ erro: 'Confira o CPF e a data de nascimento.' }, 400);
+      if (await restrito(c.org, cfg, c.cpf)) return recusaRestrito();
+      const kIp = await chave('mc', c.org, ipDe(req));
+      if ((await db.falhas(c.org, kIp, new Date(agora() - HORA).toISOString(), true)) >= 30) return json({ erro: 'Muitas tentativas. Aguarde e tente de novo.' }, 429);
+      await db.registrarTentativa(c.org, kIp, false);
+      const ms = await marcadasDe(c.org, await cpfHash(c.org, c.cpf), texto(c.nascimento, 10));
+      return json({ marcadas: ms.map(p => resumoMarcada(p, cfg)), prazoAlteracaoH: Number(cfg.prazo_alteracao_h) || 0 });
+    },
     async agendar(c, req) {
       if (texto(c.site, 10)) return json({ ok: true, protocolo: 'OK' });       /* armadilha para robôs */
       const cfg = await configAtiva(c.org);
@@ -394,13 +424,27 @@ export function createPortalHandler({ env, getUser, db, storage, pdf, agora = ()
       if (!dentro(dias, data, hora)) return json({ erro: 'Este horário não está mais disponível. Escolha outro.' }, 409);
       const slot = dias.find(d => d.data === data).horarios.find(h => h.hora === hora);
       const ini = instante(data, hora), dur = Number(slot.dur) || Math.max(10, Number(t.duracao) || 30);
+      /* JÁ TEM CONSULTA MARCADA: sem a escolha "ficar com a nova", nada é marcado */
+      const chP = await cpfHash(c.org, v.cpf);
+      const anteriores = await marcadasDe(c.org, chP, v.nascimento);
+      if (anteriores.length) {
+        const ids = Array.isArray(c.substituir) ? c.substituir.map(x => texto(x, 36)) : [];
+        if (c.decisao !== 'nova' || !anteriores.every(p => ids.includes(p.id)))
+          return json({ erro: 'Você já tem consulta marcada. Escolha se mantém a anterior ou fica com a nova data.', conflito: true, marcadas: anteriores.map(p => resumoMarcada(p, cfg)) }, 409);
+        const presa = anteriores.find(p => !resumoPedido(p, cfg).podeAlterar);
+        if (presa) { const r0 = resumoPedido(presa, cfg);
+          return json({ erro: 'A consulta de ' + r0.data.split('-').reverse().join('/') + ' às ' + r0.hora + ' não pode mais ser trocada pelo site (prazo de ' + (Number(cfg.prazo_alteracao_h) || 0) + ' h). Fale com a clínica.' }, 409); }
+      }
       const anexoToken = aleatorio(24);
+      const deQuando = p => { const r0 = resumoPedido(p, cfg); return r0.data.split('-').reverse().join('/') + ' às ' + r0.hora + ' (protocolo ' + p.protocolo + ')'; };
       const linha = {
         organization_id: c.org, protocolo: protocolo(), tipo: t.k, inicio: new Date(ini).toISOString(), fim: new Date(ini + dur * MIN).toISOString(),
         local: slot.local || null, status: cfg.confirmacao === 'auto' ? 'confirmado' : 'aguardando',
         cpf_hash: await cpfHash(c.org, v.cpf), nascimento: v.nascimento,
         paciente: { nome: v.nome, cpf: v.cpf, nascimento: v.nascimento, celular: v.celular, pagamento: v.pagamento, plano: v.plano, carteirinha: v.carteirinha,
-          especial: v.especial, responsavel: v.responsavel, pesquisa: v.pesquisa, pesquisa_em: v.pesquisa ? new Date(agora()).toISOString() : null, carteirinha_por_foto: v.carteirinhaFoto },
+          especial: v.especial, responsavel: v.responsavel, pesquisa: v.pesquisa, pesquisa_em: v.pesquisa ? new Date(agora()).toISOString() : null, carteirinha_por_foto: v.carteirinhaFoto,
+          acomodacao: v.acomodacao || undefined, carteirinha_validade: v.carteirinhaValidade || undefined, carteirinha_produto: v.carteirinhaProduto || undefined,
+          substitui: anteriores.length ? anteriores.map(deQuando).join('; ') : undefined },
         lgpd_aceite_em: new Date(agora()).toISOString(), lgpd_texto_hash: cfg.lgpd_texto ? await sha256(String(cfg.lgpd_texto)) : null,
         anexo_token_hash: await sha256(anexoToken),
       };
@@ -408,7 +452,17 @@ export function createPortalHandler({ env, getUser, db, storage, pdf, agora = ()
       let r;
       try { r = await db.inserirPedido(linha); }
       catch (e) { if (e && e.code === '23505') return json({ erro: 'Este horário acabou de ser ocupado. Escolha outro.' }, 409); throw e; }
-      return json({ ok: true, id: r.id, protocolo: linha.protocolo, status: linha.status, anexoToken, data, hora, local: linha.local || '', endereco: slot.endereco || '' });
+      /* ficou com a nova: a anterior é desmarcada (a Agenda libera o horário) */
+      const trocadas = [];
+      for (const p of anteriores) {
+        const em = new Date(agora()).toISOString();
+        const hist = Array.isArray(p.alteracoes) ? p.alteracoes.slice(-20) : [];
+        hist.push({ acao: 'trocou', de: p.inicio, para: linha.inicio, protocolo_novo: linha.protocolo,
+          motivo: 'trocou pela nova data ' + data.split('-').reverse().join('/') + ' às ' + hora + ' (protocolo ' + linha.protocolo + ')', em });
+        await db.atualizarPedido(p.id, { status: 'cancelado_paciente', alteracoes: hist, processado_em: null, updated_at: em });
+        trocadas.push(resumoMarcada(p, cfg));
+      }
+      return json({ ok: true, id: r.id, protocolo: linha.protocolo, status: linha.status, anexoToken, data, hora, local: linha.local || '', endereco: slot.endereco || '', trocadas });
     },
     /* LISTA DE ESPERA: sem horário livre, o paciente deixa os mesmos dados
        obrigatórios e diz se a cirurgia está prevista para a próxima semana */
@@ -427,15 +481,22 @@ export function createPortalHandler({ env, getUser, db, storage, pdf, agora = ()
       if ((await db.falhas(c.org, kIp, hora1, true)) >= 10 || (await db.falhas(c.org, kCpf, dia1, true)) >= 3)
         return json({ erro: 'Muitos pedidos seguidos. Tente mais tarde ou fale com a clínica.' }, 429);
       const ch = await cpfHash(c.org, v.cpf);
-      const ja = (await db.pedidosDaPessoa(c.org, ch, v.nascimento)).find(p => p.status === 'espera' && p.tipo === t.k);
+      const daPessoa = await db.pedidosDaPessoa(c.org, ch, v.nascimento);
+      const ja = daPessoa.find(p => p.status === 'espera' && p.tipo === t.k);
       if (ja) return json({ erro: 'Você já está na lista de espera (protocolo ' + ja.protocolo + '). A clínica vai chamar assim que abrir uma vaga.' }, 409);
+      /* (18/12) já tem consulta marcada: a espera é para ANTECIPAR — a equipe
+         vê a data atual e, ao marcar a nova, desmarca a anterior */
+      const marcada = daPessoa.filter(p => ATIVOS.includes(p.status) && p.inicio && Date.parse(p.inicio) > agora())
+        .sort((a, b) => Date.parse(a.inicio) - Date.parse(b.inicio))[0] || null;
       const anexoToken = aleatorio(24);
       const linha = {
         organization_id: c.org, protocolo: protocolo(), tipo: t.k, inicio: null, fim: null, local: null, status: 'espera',
         cpf_hash: ch, nascimento: v.nascimento,
         paciente: { nome: v.nome, cpf: v.cpf, nascimento: v.nascimento, celular: v.celular, pagamento: v.pagamento, plano: v.plano, carteirinha: v.carteirinha,
           especial: v.especial, responsavel: v.responsavel, cirurgia_proxima_semana: c.cirurgia_proxima_semana === true,
-          pesquisa: v.pesquisa, pesquisa_em: v.pesquisa ? new Date(agora()).toISOString() : null, carteirinha_por_foto: v.carteirinhaFoto },
+          pesquisa: v.pesquisa, pesquisa_em: v.pesquisa ? new Date(agora()).toISOString() : null, carteirinha_por_foto: v.carteirinhaFoto,
+          acomodacao: v.acomodacao || undefined, carteirinha_validade: v.carteirinhaValidade || undefined, carteirinha_produto: v.carteirinhaProduto || undefined,
+          antecipar: marcada ? { id: marcada.id, protocolo: marcada.protocolo, data: doDia(Date.parse(marcada.inicio)), hora: daHora(Date.parse(marcada.inicio)) } : undefined },
         lgpd_aceite_em: new Date(agora()).toISOString(), lgpd_texto_hash: cfg.lgpd_texto ? await sha256(String(cfg.lgpd_texto)) : null,
         anexo_token_hash: await sha256(anexoToken),
       };

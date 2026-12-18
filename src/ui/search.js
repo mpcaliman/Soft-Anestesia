@@ -158,10 +158,20 @@ const historico = {
         <button class="btn btn-sm" title="Varre o banco da clínica e o backup da conta pelo nome do paciente — acha até o que foi feito em outro aparelho"
                 onclick="arquivo.uiProcurarNaNuvem((document.getElementById('hist-search-input')||{}).value)">🔎 Procurar na nuvem</button>
       </div>
+      ${(mod === 'termo' || mod === 'pre') ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin:-4px 0 10px">
+        <button type="button" class="btn btn-xs" onclick="historico.filtrarTcle('aguardando assinatura')" title="Só os TCLE enviados ao portal e ainda sem a assinatura do paciente">⏳ TCLE aguardando assinatura</button>
+        <button type="button" class="btn btn-xs" onclick="historico.filtrarTcle('TCLE gravado')">💾 TCLE gravado</button>
+        <button type="button" class="btn btn-xs" onclick="historico.filtrarTcle('TCLE assinado')">✅ TCLE assinado</button>
+        <button type="button" class="btn btn-xs" onclick="historico.filtrarTcle('')">Todos</button></div>` : ''}
       <div id="hist-table-host" style="max-height:60vh;overflow:auto">${historico._tabelaHTML(mod, filtro)}</div>
     `;
   },
 
+  /* atalhos de filtro pela situação do TCLE: escrevem na busca */
+  filtrarTcle(txt) {
+    const i = document.getElementById('hist-search-input'); if (!i) return;
+    i.value = txt; i.dispatchEvent(new Event('input', { bubbles: true }));
+  },
   _tabelaHTML(mod, filtro) {
     const th = (campo, rot, extra) => `<th style="cursor:pointer;user-select:none;${extra || ''}" onclick="historico.ordenar(${utils.jsArg(mod)},${utils.jsArg(campo)})" title="Ordenar por ${utils.escapeAttr(rot.toLowerCase())}">${utils.escapeHTML(rot)}${historico._setaSort(campo)}</th>`;
     return `
@@ -221,7 +231,12 @@ const historico = {
       const senhaTd = senha ? utils.escapeHTML(senha) : '<span style="color:var(--text-mute)">—</span>';
       const det = utils.escapeHTML(historico._detalheDe(mod, it).slice(0, 70)) || '<span style="color:var(--text-mute)">—</span>';
       const st = historico._statusDe(mod, it);
-      const stTd = st.rot ? `<span class="status-pill ${st.cls}" style="font-size:.68rem">${utils.escapeHTML(st.rot)}</span>` : '<span style="color:var(--text-mute)">—</span>';
+      const tcle = historico._tcleDe(mod, it);
+      let seloPre = '';
+      try { if (mod === 'pre' && tcle) seloPre = '<div style="margin-top:3px">' + portalPaciente.seloTcleHTML(tcle) + '</div>'; } catch (e) {}
+      let assinado = false;
+      try { assinado = !!(tcle && portalPaciente.seloTcle(tcle).estado === 'assinado'); } catch (e) {}
+      const stTd = (st.rot ? `<span class="status-pill ${st.cls}" style="font-size:.68rem">${utils.escapeHTML(st.rot)}</span>` : '<span style="color:var(--text-mute)">—</span>') + seloPre;
       const nAnexos = historico._contaAnexos(it);
       const anexoBtn = nAnexos
         ? `<button class="btn btn-xs" onclick="historico.abrirItem(${utils.jsArg(mod)},${utils.jsArg(it._id)})" title="${nAnexos} anexo(s)">📎${nAnexos}</button>`
@@ -239,6 +254,7 @@ const historico = {
           <button class="btn btn-xs" onclick="historico.pdfItem(${utils.jsArg(mod)},${utils.jsArg(it._id)})" title="Exportar PDF">📄</button>
           ${historico._nRetificacoes(mod, it) ? `<button class="btn btn-xs" onclick="historico.imprimirOriginal(${utils.jsArg(mod)},${utils.jsArg(it._id)})" title="Versão original, como foi assinada (antes das retificações)">📜 Original</button>` : ''}
           ${anexoBtn}
+          ${assinado ? `<button class="btn btn-xs" onclick="portalPaciente.verAssinado(${utils.jsArg(tcle._id)})" title="Ver o TCLE assinado pelo paciente">✅ TCLE</button>` : ''}
           <button class="btn btn-xs btn-danger" onclick="historico.excluirItem(${utils.jsArg(mod)},${utils.jsArg(it._id)})" title="Apagar">🗑</button>
         </td>
       </tr>`;
@@ -284,6 +300,10 @@ const historico = {
     if (mod === 'financeiro') {
       const s = it.status || '';
       return { rot: s || '', cls: s };
+    }
+    /* TCLE: a situação do termo (gravado / aguardando assinatura / assinado) */
+    if (mod === 'termo') {
+      try { const sl = portalPaciente.seloTcle(it); if (sl) return { rot: sl.curto.replace(' TCLE', '').replace(/^\S+\s/, '').replace(/^./, c => c.toUpperCase()), cls: sl.estado === 'assinado' || sl.estado === 'finalizado' ? 'pago' : sl.estado === 'aguardando' ? 'parcial' : 'pendente' }; } catch (e) {}
     }
     if (it._finalizado) {
       const n = historico._nRetificacoes(mod, it);
@@ -340,8 +360,15 @@ const historico = {
     return '';
   },
 
+  /* o TCLE de um termo (ele mesmo) ou de uma pré (o ligado a ela) */
+  _tcleDe(mod, it) {
+    try { return mod === 'termo' ? it : mod === 'pre' ? portalPaciente.tcleDaPre(it) : null; } catch (e) { return null; }
+  },
   _textoLinha(mod, it) {
-    return [historico._nomeDe(mod, it), historico._detalheDe(mod, it), historico._senhaDe(mod, it)].join(' ');
+    const t = historico._tcleDe(mod, it);
+    let tcle = '';
+    try { const sl = t && portalPaciente.seloTcle(t); if (sl) tcle = sl.curto + (sl.estado === 'aguardando' ? ' aguardando assinatura' : ''); } catch (e) {}
+    return [historico._nomeDe(mod, it), historico._detalheDe(mod, it), historico._senhaDe(mod, it), tcle].join(' ');
   },
 
   /* ======================= PRONTUÁRIO 360° DO PACIENTE =======================

@@ -53,6 +53,8 @@ button.pt-incompleto { opacity: .7; }
 /* pesquisa científica: opcional, separada do aceite da LGPD */
 .pt-pesquisa { margin-top: 12px; padding: 10px; border: 1px dashed var(--borda); border-radius: 10px; font-size: .86rem; }
 .pt-pesquisa b { display: block; margin-bottom: 4px; }
+.pt-lgpd .pt-pesquisa { margin-top: 10px; border: 0; padding: 0; font-size: inherit; }
+.pt-nao-pesquisa { font-size: .74rem; opacity: .8; margin-top: 8px; }
 
 /* informações depois de agendar */
 .pt-infos { margin: 10px 0 6px; display: grid; gap: 6px; }

@@ -127,7 +127,30 @@
       if (d.length >= 8 && d.length <= 24 && d.length > numero.replace(/\D/g, '').length) numero = m.replace(/\s{2,}/g, ' ').trim();
     });
     const op = OPERADORAS.find(([re]) => re.test(t));
-    return { numero, operadora: op ? op[1] : '' };
+    return { numero, operadora: op ? op[1] : '', acomodacao: acomodacaoDoTexto(t), validade: validadeDoTexto(t), produto: produtoDoTexto(t) };
+  }
+  /* ACOMODAÇÃO do plano (18/12): apartamento / apto / individual / privativo
+     → apartamento; enfermaria / coletiva(o) → enfermaria. Procura primeiro
+     perto de "acomodação" / "padrão" / "quarto"; não achando, no cartão
+     inteiro (aí só apartamento/apto/privativo/enfermaria). */
+  function acomodacaoDoTexto(texto) {
+    const t = String(texto || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const classe = x => /\bapartamento|\bapto\b|\bindividual|\bprivativ/.test(x) ? 'apartamento' : /\benfermaria|\bcoletiv/.test(x) ? 'enfermaria' : '';
+    const m = /(?:acomoda|padrao|quarto)[^\n]{0,40}/.exec(t);
+    if (m && classe(m[0])) return classe(m[0]);
+    /* fora do campo de acomodação, "individual"/"coletivo" costuma ser o TIPO
+       DE CONTRATO (plano individual, coletivo empresarial) — não vale */
+    return /\bapartamento|\bapto\b|\bprivativ/.test(t) ? 'apartamento' : /\benfermaria/.test(t) ? 'enfermaria' : '';
+  }
+  /* validade: dd/mm/aaaa ou mm/aaaa depois de "validade" / "válido até" */
+  function validadeDoTexto(texto) {
+    const m = /(?:validade|v[aá]lid[oa]\s*at[eé]|vencimento)[^\d\n]{0,15}((?:\d{2}\/)?\d{2}\/\d{4})/i.exec(String(texto || ''));
+    return m ? m[1] : '';
+  }
+  /* produto / plano escrito no cartão ("Plano: …", "Produto: …") */
+  function produtoDoTexto(texto) {
+    const m = /(?:produto|plano)\s*[:\-]\s*([^\n]{3,40})/i.exec(String(texto || ''));
+    return m ? m[1].replace(/\s{2,}/g, ' ').trim() : '';
   }
   async function lerCarteirinha(arq) {
     const T = await carregarOcr();
@@ -137,11 +160,19 @@
     finally { try { await w.terminate(); } catch (e) {} }
   }
   /* celular: (73) 99999-9999 enquanto digita */
+  /* (18/12) quem digita +55 73 99999-9999 (ou o celular preenche assim)
+     perdia as 2 últimas casas: a máscara guardava só 11 dígitos. Agora o
+     00/+55/0 da frente sai e o número fica inteiro: DDD + número. */
+  const normCel = v => { let d = digitos(v); if (d.length > 11 && d.slice(0, 2) === '00') d = d.slice(2); if (d.length >= 12 && d.slice(0, 2) === '55') d = d.slice(2); if ((d.length === 11 || d.length === 12) && d[0] === '0') d = d.slice(1); return d; };
+  const celValido = v => { const d = normCel(v); return d[0] !== '0' && ((d.length === 11 && d[2] === '9') || (d.length === 10 && /[2-8]/.test(d[2]))); };
+  function celParcial(v) {
+    const bruto = String(v || ''); let d = digitos(bruto).slice(0, 13);
+    if (/^\s*\+/.test(bruto) && d.length < 12) return d ? '+' + d : '+';
+    d = normCel(d).slice(0, 11);
+    return d.length <= 2 ? (d ? '(' + d : '') : '(' + d.slice(0, 2) + ') ' + (d.length <= 6 ? d.slice(2) : d.slice(2, d.length - 4) + '-' + d.slice(-4));
+  }
   function mascaraCel(input) {
-    input.addEventListener('input', () => {
-      const d = digitos(input.value).slice(0, 11);
-      input.value = d.length <= 2 ? (d ? '(' + d : '') : '(' + d.slice(0, 2) + ') ' + (d.length <= 6 ? d.slice(2) : d.slice(2, d.length - 4) + '-' + d.slice(-4));
-    });
+    input.addEventListener('input', () => { input.value = celParcial(input.value); });
     return input;
   }
   /* carteirinha Unimed no formato da própria carteirinha: 0286.250100120600-4 */
@@ -186,7 +217,7 @@
       r = await fetch(URL_FN + op, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ org: ORG }, corpo || {})) });
       d = await r.json().catch(() => ({}));
     } catch (e) { throw new Error('Sem conexão com a clínica. Confira a internet e tente de novo.'); }
-    if (!r.ok) throw Object.assign(new Error((d && d.erro) || 'Não foi possível concluir agora.'), { restrito: !!(d && d.restrito) });
+    if (!r.ok) throw Object.assign(new Error((d && d.erro) || 'Não foi possível concluir agora.'), { restrito: !!(d && d.restrito), marcadas: d && d.conflito && Array.isArray(d.marcadas) ? d.marcadas : null });
     return d;
   }
 
@@ -209,10 +240,11 @@
     const ativo = estado.cfg && estado.cfg.ativo;
     tela(card('Como podemos ajudar?', el('div', { class: 'pt-menu' },
       ativo ? botao('📅 Agendar consulta', agendarTipo) : msg('pt-aviso', 'O agendamento pelo site está pausado. Para marcar, fale com a clínica.'),
-      botao('🔁 Remarcar', () => entrar('area'), 'pt-sec'),
-      botao('❌ Desmarcar', () => entrar('area'), 'pt-sec'),
-      botao('✍️ Assinar termo de consentimento', () => entrar('area'), 'pt-sec'),
-      botao('📄 Meus agendamentos e termo', () => entrar('area'), 'pt-sec'))));
+      /* (18/12) cada botão abre direto o que o paciente pediu; o antigo
+         "Meus agendamentos e termo" levava todos à mesma tela e confundia */
+      botao('🔁 Remarcar', () => entrar('remarcar'), 'pt-sec'),
+      botao('❌ Desmarcar', () => entrar('desmarcar'), 'pt-sec'),
+      botao('✍️ Assinar termo de consentimento', () => entrar('termo'), 'pt-sec'))));
   }
 
   /* ---------- AGENDAR ---------- */
@@ -271,7 +303,7 @@
     ag.data = ag.data && ag.dias.some(d => d.data === ag.data) ? ag.data : ag.dias[0].data;
     const linhaDias = el('div', { class: 'pt-dias' });
     const grade = el('div', { class: 'pt-horas' });
-    const continuar = botao('Continuar', agendarDados);
+    const continuar = botao('Continuar', conferirMarcadas);
     continuar.disabled = !ag.hora;
     function pintar() {
       linhaDias.textContent = ''; grade.textContent = '';
@@ -284,12 +316,44 @@
     tela(voltar(identificar), card(T('escolha_titulo'), linhaDias, grade), continuar,
       card('Nenhum horário serve?', el('p', { class: 'pt-meta', text: 'Entre na lista de espera com os seus dados — a clínica chama você se abrir uma vaga antes.' }), botaoEspera()));
   }
+  /* JÁ TEM CONSULTA MARCADA (mesmo CPF + nascimento): mostra as duas datas e
+     pergunta — manter a anterior ou ficar com a nova. Ficando com a nova, a
+     anterior é desmarcada ao confirmar, e o horário dela volta a ficar livre. */
+  async function conferirMarcadas() {
+    ag.substituir = [];
+    let ms = [];
+    try { ms = (await chamar('marcadas', { cpf: ag.cpf, nascimento: ag.nasc })).marcadas || []; }
+    catch (e) { if (e.restrito) { restrito(e.message); return; } ms = []; }
+    if (!ms.length) { agendarDados(); return; }
+    avisoMarcada(ms, () => { ag.substituir = ms.map(m => m.id); agendarDados(); }, agendarHorario);
+  }
+  function avisoMarcada(ms, ficarComNova, aoVoltar) {
+    const quando = (d, h, local, tipo) => dataBR(d) + ' (' + diaSemana(d) + ') às ' + h + (local ? ', ' + local : '') + (tipo ? ' · ' + tipo : '');
+    const presas = ms.filter(m => !m.podeAlterar);
+    const manter = botao('📌 Manter a anterior', () => {
+      ag.hora = ''; ag.substituir = [];
+      tela(card('Sua consulta continua marcada ✅',
+        ...ms.map(m => msg('pt-ok', quando(m.data, m.hora, m.local, m.tipo) + (m.protocolo ? ' — protocolo ' + m.protocolo : ''))),
+        el('p', { class: 'pt-meta', text: 'Nada foi alterado. A nova data não foi marcada.' }), blocoInfo(ms[0].local || '', '')),
+      botao('Voltar ao início', inicio, 'pt-sec'));
+    });
+    const nova = botao('🔁 Ficar com a data nova', ficarComNova, 'pt-sec');
+    tela(voltar(aoVoltar),
+      card('⚠️ Você já tem consulta marcada',
+        msg('pt-aviso', ms.length > 1 ? 'Encontramos estas consultas marcadas com o seu CPF:' : 'Encontramos uma consulta marcada com o seu CPF:'),
+        ...ms.map(m => el('div', { class: 'pt-item' }, el('b', { text: '📅 Já marcada: ' }), quando(m.data, m.hora, m.local, m.tipo))),
+        el('div', { class: 'pt-item' }, el('b', { text: '🆕 Data nova: ' }), quando(ag.data, ag.hora, ag.local, '')),
+        presas.length ? msg('pt-erro', 'A consulta de ' + presas.map(m => dataBR(m.data) + ' às ' + m.hora).join(', ') +
+          ' está perto demais para ser trocada pelo site' + (estado.cfg.prazoAlteracaoH ? ' (prazo de ' + estado.cfg.prazoAlteracaoH + ' h)' : '') + '. Para trocar, fale com a clínica.')
+          : el('p', { class: 'pt-meta', text: 'Ficando com a data nova, a consulta anterior é desmarcada e o horário dela fica livre para outro paciente.' })),
+      manter, presas.length ? null : nova);
+  }
   function agendarDados() {
     const f = {
       nome: el('input', { type: 'text', autocomplete: 'name', maxlength: '120' }),
       cpf: mascaraCpf(el('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: '14' })),
       nascimento: campoData(),
-      celular: mascaraCel(el('input', { type: 'tel', inputmode: 'numeric', autocomplete: 'tel', maxlength: '15', placeholder: '(73) 99999-9999' })),
+      celular: mascaraCel(el('input', { type: 'tel', inputmode: 'numeric', autocomplete: 'tel', maxlength: '20', placeholder: '(73) 99999-9999' })),
       pagamento: el('select', {}, el('option', { value: '', text: '— escolha —' }), el('option', { value: 'particular', text: 'Particular' }),
         ...PLANOS.map(p => el('option', { value: p, text: p })), el('option', { value: 'outro', text: 'Outro plano de saúde' })),
       plano: el('input', { type: 'text', maxlength: '80' }), carteirinha: el('input', { type: 'text', maxlength: '40' }),
@@ -300,7 +364,9 @@
       lgpd: el('input', { type: 'checkbox' }),
       anexos: el('input', { type: 'file', accept: 'image/*,application/pdf', multiple: true }),
       cirurgia: el('input', { type: 'checkbox' }),
-      pesquisa: el('input', { type: 'checkbox' }),
+      naoPesquisa: el('input', { type: 'checkbox' }),
+      acomodacao: el('select', {}, el('option', { value: '', text: '— escolha —' }), el('option', { value: 'apartamento', text: '🏨 Apartamento' }),
+        el('option', { value: 'enfermaria', text: '🛏️ Enfermaria' }), el('option', { value: 'nao_sei', text: 'Não sei' })),
       site: el('input', { type: 'text', tabindex: '-1', autocomplete: 'off', class: 'pt-oculto', 'aria-hidden': 'true' })
     };
     if (ag.cpf) f.cpf.value = ag.cpf;
@@ -326,6 +392,7 @@
     const campoNomePlano = campo('Nome do plano', f.plano, true);
     /* carteirinha: digitar OU tirar foto (a leitura preenche; se não ler, a foto vai e a equipe confere) */
     let fotoCarteirinha = null;
+    let lidoDaFoto = { acomodacao: '', validade: '', produto: '' };
     const estadoFoto = el('p', { class: 'pt-meta pt-oculto' });
     const btnFoto = el('button', { type: 'button', class: 'pt-btn pt-sec pt-foto', onclick: () => f.fotoCart.click() }, '📷 Enviar foto da carteirinha (em vez de digitar)');
     f.fotoCart.addEventListener('change', async () => {
@@ -342,7 +409,10 @@
         if (r.operadora && (!f.pagamento.value || f.pagamento.value === 'particular')) {
           if (PLANOS.indexOf(r.operadora) >= 0) f.pagamento.value = r.operadora; else { f.pagamento.value = 'outro'; if (!f.plano.value.trim()) f.plano.value = r.operadora; }
         }
-        estadoFoto.textContent = r.numero ? '✅ Lemos: ' + (r.operadora ? r.operadora + ' · ' : '') + 'nº ' + r.numero + '. Confira e corrija se precisar — a foto também vai para a equipe.'
+        lidoDaFoto = { acomodacao: r.acomodacao || '', validade: r.validade || '', produto: r.produto || '' };
+        if (r.acomodacao && (!f.acomodacao.value || f.acomodacao.value === 'nao_sei')) f.acomodacao.value = r.acomodacao;
+        const extras = [r.acomodacao ? 'acomodação: ' + r.acomodacao : '', r.validade ? 'validade ' + r.validade : ''].filter(Boolean).join(' · ');
+        estadoFoto.textContent = r.numero ? '✅ Lemos: ' + (r.operadora ? r.operadora + ' · ' : '') + 'nº ' + r.numero + (extras ? ' · ' + extras : '') + '. Confira e corrija se precisar — a foto também vai para a equipe.'
           : '📎 Não deu para ler o número, mas tudo bem: a foto vai junto e a nossa equipe confere. Se preferir, digite.';
       } catch (e) {
         estadoFoto.textContent = '📎 Foto recebida. A nossa equipe confere a carteirinha pela imagem. Se preferir, digite o número.';
@@ -351,7 +421,9 @@
     });
     const campoCart = campo('Número da carteirinha', f.carteirinha, true);
     if (salvoCart) { const b = corrigir(f.carteirinha, 'cart'); b.addEventListener('click', () => b.remove()); campoCart.appendChild(b); }
-    const blocoPlano = el('div', { class: 'pt-oculto' }, campoNomePlano, campoCart, btnFoto, f.fotoCart, estadoFoto);
+    /* (18/12) acomodação do plano perguntada direto (a foto, se vier, já marca) */
+    const blocoPlano = el('div', { class: 'pt-oculto' }, campoNomePlano, campoCart, btnFoto, f.fotoCart, estadoFoto,
+      campo('Acomodação do seu plano', f.acomodacao, false));
     const campoCel = campo('Celular (WhatsApp)', f.celular, true);
     if (salvoCel) { const b = corrigir(f.celular, 'cel'); b.addEventListener('click', () => b.remove()); campoCel.appendChild(b); }
     /* trocou CPF ou nascimento: os dados guardados não são mais desta pessoa */
@@ -380,7 +452,7 @@
       if (f.nome.value.trim().split(/\s+/).length < 2) l.push([f.nome, 'Nome completo (nome e sobrenome)']);
       if (!cpfValido(f.cpf.value)) l.push([f.cpf, 'CPF válido']);
       if (!nascValida(f.nascimento.iso)) l.push([f.nascimento, 'Data de nascimento (não pode ser hoje nem no futuro)']);
-      if (!salvoCel && cel.length !== 10 && cel.length !== 11) l.push([f.celular, 'Celular com DDD']);
+      if (!salvoCel && !celValido(cel)) l.push([f.celular, 'Celular com DDD (sem o +55), por exemplo (73) 99999-9999']);
       if (!f.pagamento.value) l.push([f.pagamento, 'Plano de saúde ou particular']);
       if (f.pagamento.value === 'outro' && !f.plano.value.trim()) l.push([f.plano, 'Nome do plano']);
       if (ehPlano() && !salvoCart && !f.carteirinha.value.trim() && !fotoCarteirinha) l.push([f.carteirinha, 'Número da carteirinha (ou a foto)']);
@@ -411,19 +483,26 @@
       btn.disabled = true; btn.textContent = ag.espera ? 'Enviando…' : 'Agendando…'; erro.classList.add('pt-oculto');
       try {
         const dados = { tipo: ag.tipo, nome: f.nome.value, cpf: f.cpf.value, nascimento: f.nascimento.iso,
-          celular: salvoCel ? '' : f.celular.value, usar_celular_salvo: salvoCel,
+          celular: salvoCel ? '' : normCel(f.celular.value), usar_celular_salvo: salvoCel,
           pagamento: ehPlano() ? 'plano' : 'particular', plano: nomePlano(), carteirinha: ehPlano() && !salvoCart ? f.carteirinha.value : '', usar_carteirinha_salva: !!(ehPlano() && salvoCart),
           carteirinha_foto: !!(ehPlano() && fotoCarteirinha), especial: f.especial.checked,
-          responsavel_nome: f.respNome.value, responsavel_cpf: f.respCpf.value, lgpd: f.lgpd.checked, pesquisa: f.pesquisa.checked, site: f.site.value };
+          acomodacao: ehPlano() && (f.acomodacao.value === 'apartamento' || f.acomodacao.value === 'enfermaria') ? f.acomodacao.value : '', carteirinha_validade: ehPlano() && fotoCarteirinha ? lidoDaFoto.validade : '',
+          carteirinha_produto: ehPlano() && fotoCarteirinha ? lidoDaFoto.produto : '',
+          responsavel_nome: f.respNome.value, responsavel_cpf: f.respCpf.value, lgpd: f.lgpd.checked, pesquisa: f.lgpd.checked && !f.naoPesquisa.checked, site: f.site.value };
+        const dadosEspera = Object.assign({}, dados);
         const r = ag.espera ? await chamar('espera', Object.assign(dados, { cirurgia_proxima_semana: f.cirurgia.checked }))
-          : await chamar('agendar', Object.assign(dados, { data: ag.data, hora: ag.hora }));
+          : await chamar('agendar', Object.assign(dados, { data: ag.data, hora: ag.hora },
+            ag.substituir && ag.substituir.length ? { decisao: 'nova', substituir: ag.substituir } : {}));
         const arquivos = (ehPlano() && fotoCarteirinha ? [fotoCarteirinha] : []).concat(Array.from(f.anexos.files || [])).slice(0, 5);
         const res = ag.espera ? card('Pronto! Você está na lista de espera ✅',
           msg('pt-ok', 'Recebemos o seu cadastro. Assim que abrir uma vaga, a clínica chama você pelo celular' + (f.cirurgia.checked ? ' — e já sabemos que a sua cirurgia está prevista para a próxima semana.' : '.')), blocoInfo('', '')) : card(r.status === 'confirmado' ? 'Tudo certo! Sua consulta está marcada ✅' : 'Tudo certo! Recebemos o seu pedido ✅',
           msg('pt-ok', (r.status === 'confirmado' ? 'Sua consulta está confirmada' : 'O seu horário está reservado e a clínica vai confirmar em breve') + ': ' + dataBR(r.data) + ' às ' + r.hora + (r.local ? ', ' + r.local : '') + '. ' + T('final_obrigado')),
+          Array.isArray(r.trocadas) && r.trocadas.length ? msg('pt-aviso', '🔁 Consulta anterior desmarcada: ' + r.trocadas.map(m => dataBR(m.data) + ' às ' + m.hora).join(', ') + '. O horário dela ficou livre.') : null,
           blocoInfo(r.local || ag.local || '', r.endereco || ag.endereco || ''),
           el('p', { class: 'pt-meta', text: 'Protocolo: ' + r.protocolo }),
-          el('p', { class: 'pt-meta', text: 'Para remarcar, desmarcar ou assinar o termo, volte a este mesmo link e entre com CPF e data de nascimento.' }));
+          el('p', { class: 'pt-meta', text: 'Para remarcar, desmarcar ou assinar o termo, volte a este mesmo link e entre com CPF e data de nascimento.' }),
+          ag.espera ? null : querMaisCedo(dadosEspera));
+        ag.substituir = [];
         const prog = el('p', { class: 'pt-meta' });
         tela(res, prog, botao('Voltar ao início', inicio, 'pt-sec'));
         for (let i = 0; i < arquivos.length; i++) {
@@ -437,6 +516,11 @@
       } catch (e) {
         if (e.restrito) { restrito(e.message); return; }
         btn.textContent = rotBtn; btn.disabled = false; atualizar();
+        /* o CPF do cadastro tem consulta marcada (ou mudou desde a escolha da data) */
+        if (e.marcadas && e.marcadas.length) {
+          avisoMarcada(e.marcadas, () => { ag.substituir = e.marcadas.map(m => m.id); mostrarFormulario(); enviar(); }, mostrarFormulario);
+          return;
+        }
         erro.textContent = e.message; erro.classList.remove('pt-oculto');
         if (!ag.espera && /ocupado|disponível/.test(e.message)) { ag.hora = ''; setTimeout(agendarHorario, 1800); }
       }
@@ -448,29 +532,48 @@
       : [msg('pt-ok', '🎉 Ótima escolha! ' + dataBR(ag.data) + ' às ' + ag.hora + (ag.local ? ', ' + ag.local : '') + (ag.endereco ? ' (' + ag.endereco + ')' : '') + (tipoEsc ? ' · ' + rotuloDe(tipoEsc) : '') + '.'),
         el('p', { class: 'pt-meta', text: T('cadastro_intro') })];
     if (conhecido) cabeca.push(msg('pt-ok', '👋 Que bom ver você de novo, ' + String(conhecido.nome || '').split(' ')[0] + '! Já preenchemos com os seus dados — confira e, se algo mudou, toque em ✏️ Corrigir.'));
-    tela(voltar(ag.espera ? agendarTipo : agendarHorario),
+    const mostrarFormulario = () => tela(voltar(ag.espera ? agendarTipo : agendarHorario),
       card(ag.espera ? 'Seu cadastro' : 'Falta pouco! Seu cadastro', ...cabeca,
         el('p', { class: 'pt-meta', text: 'Campos com * são obrigatórios.' }),
         campo('Nome completo', f.nome, true), campo('CPF', f.cpf, true), campo('Data de nascimento', f.nascimento, true), campoCel,
         campo('Plano de saúde ou particular', f.pagamento, true), blocoPlano,
         el('label', { class: 'pt-check' }, f.especial, el('span', { text: 'Paciente com necessidades especiais / precisa de responsável' })), blocoResp, f.site),
       card('Documentos (opcional)', el('p', { class: 'pt-meta', text: 'Foto ou PDF de CNH, RG e carteirinha do plano — até 5 arquivos de 5 MB.' }), f.anexos),
-      card('Proteção de dados (LGPD)', el('div', { class: 'pt-lgpd', text: estado.cfg.lgpd || 'Seus dados (nome, CPF, nascimento, celular, plano e documentos enviados) serão usados exclusivamente pela clínica para agendar e realizar o seu atendimento, guardados com segurança e não compartilhados com terceiros, exceto quando exigido por lei ou pelo seu plano de saúde.' }),
-        el('label', { class: 'pt-check' }, f.lgpd, el('span', { text: 'Li e concordo com o envio e o tratamento dos meus dados conforme a LGPD.' }), el('span', { class: 'pt-obrig', text: ' *' })),
-        /* PESQUISA: separado, opcional e desmarcado — não é condição para agendar */
-        el('div', { class: 'pt-pesquisa' }, el('b', { text: '🔬 Pesquisa científica (opcional)' }),
-          el('label', { class: 'pt-check' }, f.pesquisa, el('span', { text: T('pesquisa') })))),
+      /* (18/12) LGPD e pesquisa no MESMO aceite: os dois textos na caixa que
+         rola; no fim dela, o "não autorizo" da pesquisa (desmarcado) */
+      card('Proteção de dados (LGPD) e pesquisa', el('div', { class: 'pt-lgpd' },
+          el('div', { text: estado.cfg.lgpd || 'Seus dados (nome, CPF, nascimento, celular, plano e documentos enviados) serão usados exclusivamente pela clínica para agendar e realizar o seu atendimento, guardados com segurança e não compartilhados com terceiros, exceto quando exigido por lei ou pelo seu plano de saúde.' }),
+          el('div', { class: 'pt-pesquisa' }, el('b', { text: '🔬 Pesquisa científica' }), el('div', { text: T('pesquisa') }),
+            el('label', { class: 'pt-check pt-nao-pesquisa' }, f.naoPesquisa, el('span', { text: 'Não autorizo o uso dos meus dados em pesquisa científica.' })))),
+        el('label', { class: 'pt-check' }, f.lgpd, el('span', { text: 'Li e concordo com o tratamento dos meus dados conforme a LGPD e com a pesquisa científica descrita acima.' }), el('span', { class: 'pt-obrig', text: ' *' }))),
       erro, btn);
+    mostrarFormulario();
+  }
+
+  /* (18/12) já agendou, mas quer uma data mais próxima: entra também na
+     lista de espera com os mesmos dados; a consulta marcada continua valendo */
+  function querMaisCedo(dados) {
+    const box = el('div', { class: 'pt-item' });
+    const b = botao('📋 Quero uma data mais próxima: me avise se abrir vaga', async () => {
+      b.disabled = true; b.textContent = 'Enviando…';
+      try {
+        await chamar('espera', Object.assign({}, dados, { cirurgia_proxima_semana: false }));
+        box.textContent = ''; box.appendChild(msg('pt-ok', '✅ Você também está na lista de espera. Se abrir uma vaga antes, a clínica chama você pelo celular — a consulta marcada continua valendo.'));
+      } catch (e) { b.disabled = false; b.textContent = '📋 Quero uma data mais próxima: me avise se abrir vaga'; box.appendChild(msg('pt-erro', e.message)); }
+    }, 'pt-sec');
+    box.appendChild(b);
+    return box;
   }
 
   /* ---------- ENTRAR (CPF + nascimento) ---------- */
-  function entrar() {
+  function entrar(modo) {
+    estado.modo = modo === 'remarcar' || modo === 'desmarcar' || modo === 'termo' ? modo : 'termo';
     const cpf = mascaraCpf(el('input', { type: 'text', inputmode: 'numeric', maxlength: '14' }));
     const nasc = campoData();
     const erro = msg('pt-erro pt-oculto', '');
     const btn = botao('Entrar', async () => {
       btn.disabled = true; erro.classList.add('pt-oculto');
-      try { const r = await chamar('entrar', { cpf: cpf.value, nascimento: nasc.iso }); estado.sessao = r.sessao; estado.area = r; area(); }
+      try { const r = await chamar('entrar', { cpf: cpf.value, nascimento: nasc.iso }); estado.sessao = r.sessao; estado.area = r; area(true); }
       catch (e) { erro.textContent = e.message; erro.classList.remove('pt-oculto'); btn.disabled = false; }
     });
     const atualizar = () => { btn.disabled = !(cpfValido(cpf.value) && !!nasc.iso); };
@@ -483,25 +586,48 @@
     try { estado.area = Object.assign({ sessao: estado.sessao }, await chamar('meus', { sessao: estado.sessao })); area(); }
     catch (e) { estado.sessao = ''; entrar(); }
   }
-  function area() {
-    const a = estado.area || {};
+  /* ÁREA DO PACIENTE por assunto: Remarcar, Desmarcar ou Termo. Com uma
+     coisa só a fazer, vai direto (direto = true só logo depois de entrar). */
+  function area(direto) {
+    direto = direto === true;
+    const a = estado.area || {}, modo = estado.modo || 'termo';
     const STATUS = { aguardando: 'aguardando confirmação da clínica', confirmado: 'confirmado' };
-    const ags = (a.agendamentos || []).map(p => p.espera ? el('div', { class: 'pt-item' },
-      el('b', { text: '📋 Lista de espera — ' + p.tipo }),
-      el('span', { class: 'pt-meta', text: (p.cirurgiaProximaSemana ? '🗓️ cirurgia prevista para a próxima semana · ' : '') + 'a clínica chama você quando abrir uma vaga' }), el('br'),
-      botao('Sair da lista de espera', () => desmarcar(p), 'pt-perigo pt-peq')) : el('div', { class: 'pt-item' },
+    const todos = a.agendamentos || [];
+    const inicioBtn = botao('Voltar ao início', () => { estado.sessao = ''; inicio(); }, 'pt-sec');
+    const ola = card('Olá' + (a.primeiroNome ? ', ' + a.primeiroNome : '') + '!');
+    const sair = voltar(() => { estado.sessao = ''; inicio(); });
+    const prazo = el('span', { class: 'pt-meta', text: 'Alterações só com a clínica (prazo de ' + (a.prazoAlteracaoH || 0) + ' h).' });
+    const linhaAg = (p, acao) => el('div', { class: 'pt-item' },
       el('b', { text: dataBR(p.data) + ' às ' + p.hora + ' — ' + p.tipo }),
       el('span', { class: 'pt-meta', text: (p.local ? p.local + ' · ' : '') + (STATUS[p.status] || p.status) }), el('br'),
-      p.podeAlterar ? [botao('🔁 Remarcar', () => remarcar(p), 'pt-sec pt-peq'), botao('❌ Desmarcar', () => desmarcar(p), 'pt-perigo pt-peq')]
-        : el('span', { class: 'pt-meta', text: 'Alterações só com a clínica (prazo de ' + (a.prazoAlteracaoH || 0) + ' h).' })));
-    const docs = (a.documentos || []).map(d => el('div', { class: 'pt-item' },
+      p.podeAlterar ? acao : prazo);
+    if (modo === 'remarcar') {
+      const ags = todos.filter(p => !p.espera);
+      const podem = ags.filter(p => p.podeAlterar);
+      if (direto && ags.length === 1 && podem.length === 1) { remarcar(podem[0]); return; }
+      tela(sair, ola, card('Remarcar', ags.length ? ags.map(p => linhaAg(p, botao('🔁 Remarcar este', () => remarcar(p), 'pt-sec pt-peq')))
+        : msg('pt-aviso', 'Você não tem consulta marcada. Para marcar, volte ao início e toque em 📅 Agendar consulta.')), inicioBtn);
+      return;
+    }
+    if (modo === 'desmarcar') {
+      const podem = todos.filter(p => p.espera || p.podeAlterar);
+      if (direto && todos.length === 1 && podem.length === 1) { desmarcar(podem[0]); return; }
+      tela(sair, ola, card('Desmarcar', todos.length ? todos.map(p => p.espera ? el('div', { class: 'pt-item' },
+          el('b', { text: '📋 Lista de espera — ' + p.tipo }),
+          el('span', { class: 'pt-meta', text: (p.cirurgiaProximaSemana ? '🗓️ cirurgia prevista para a próxima semana · ' : '') + 'a clínica chama você quando abrir uma vaga' }), el('br'),
+          botao('Sair da lista de espera', () => desmarcar(p), 'pt-perigo pt-peq'))
+        : linhaAg(p, botao('❌ Desmarcar esta', () => desmarcar(p), 'pt-perigo pt-peq')))
+        : msg('pt-aviso', 'Você não tem consulta marcada nem está na lista de espera.')), inicioBtn);
+      return;
+    }
+    const docs = a.documentos || [];
+    const pend = docs.filter(d => d.tipo === 'tcle' && !d.assinado);
+    if (direto && pend.length === 1) { abrirTermo(pend[0]); return; }
+    tela(sair, ola, card('Termo de consentimento', docs.length ? docs.map(d => el('div', { class: 'pt-item' },
       el('b', { text: d.titulo }),
       el('span', { class: 'pt-meta', text: d.assinado ? 'assinado ✅' : d.tipo === 'tcle' ? 'aguardando a sua assinatura' : 'disponível' }), el('br'),
-      d.tipo === 'tcle' && !d.assinado ? botao('✍️ Ler e assinar', () => abrirTermo(d), 'pt-peq') : botao('⬇️ Baixar', () => baixarDoc(d), 'pt-sec pt-peq')));
-    tela(voltar(() => { estado.sessao = ''; inicio(); }),
-      card('Olá' + (a.primeiroNome ? ', ' + a.primeiroNome : '') + '!'),
-      card('Meus agendamentos', ags.length ? ags : el('p', { class: 'pt-meta', text: 'Nenhum agendamento futuro.' })),
-      card('Termo de consentimento', docs.length ? docs : el('p', { class: 'pt-meta', text: 'Nenhum termo para assinar no momento.' })));
+      d.tipo === 'tcle' && !d.assinado ? botao('✍️ Ler e assinar', () => abrirTermo(d), 'pt-peq') : botao('⬇️ Baixar', () => baixarDoc(d), 'pt-sec pt-peq')))
+      : el('p', { class: 'pt-meta', text: 'Nenhum termo para assinar no momento. Quando a clínica enviar, ele aparece aqui.' })), inicioBtn);
   }
   async function remarcar(p) {
     tela(voltar(area), card('Remarcar', el('p', { class: 'pt-carregando', text: 'Buscando horários livres…' })));

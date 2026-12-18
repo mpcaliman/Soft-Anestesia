@@ -241,6 +241,26 @@ window.pacienteConectado = (() => {
     });
     return ev.filter(e => String(e.em || '') >= corte).sort((x, y) => String(y.em).localeCompare(String(x.em)));
   }
+  /* 💬 para o paciente que chegou pelo link: o celular do CADASTRO */
+  function pacWhats(id) {
+    const p = store.getById('pacientes', id); if (!p) return;
+    const P = pp();
+    if (!P || !P.celValido || !P.celValido(p.telefone)) { toast(p.telefone ? '📵 Celular incompleto ou inválido no cadastro — corrija em Conferir.' : 'Sem celular no cadastro.', 'warn'); return; }
+    const nome = String(p.nome || '').trim().split(/\s+/)[0] || '';
+    const txt = 'Olá' + (nome ? ', ' + nome : '') + '! Recebemos o seu cadastro pelo link. Qualquer dúvida, é só responder esta mensagem.';
+    window.open(P.waLink(p.telefone, txt), '_blank', 'noopener');
+  }
+  /* ✔ tirar da lista: marca como visto, sem mudar nenhum dado do cadastro */
+  function pacTirar(ids) {
+    ids = (ids || []).filter(Boolean); if (!ids.length) return;
+    if (!window.confirm(ids.length === 1 ? 'Tirar este paciente da lista de cadastros para conferir? O cadastro continua como está.'
+      : 'Tirar os ' + ids.length + ' pacientes da lista de cadastros para conferir? Os cadastros continuam como estão.')) return;
+    ids.forEach(id => { try { if (P0()) P0().atualizarCadastro(id, { _conferir: undefined, _atualizacaoSugerida: undefined }); } catch (e) {} });
+    toast(ids.length === 1 ? '✔ Tirado da lista' : '✔ ' + ids.length + ' tirados da lista', 'success');
+    try { render(); } catch (e) {}
+    try { pp().pintarAlertas(); } catch (e) {}
+  }
+  const P0 = () => pp();
   function novidades() {
     const out = [];
     const P = pp();
@@ -249,8 +269,16 @@ window.pacienteConectado = (() => {
     try { if (P && P.htmlTclePendentes) out.push(P.htmlTclePendentes()); } catch (e) {}
     /* cadastros que chegaram pelo link ou com atualização sugerida */
     const cad = (store.list('pacientes') || []).filter(p => p && (p._conferir || p._atualizacaoSugerida));
-    if (cad.length) out.push('<h3 class="at-tit">🆕 Cadastros para conferir (' + cad.length + ')</h3>' + cad.map(p => '<div class="cx-item"><span><b>' + esc(p.nome || '') + '</b> · ' +
-      (p._conferir ? 'novo pelo link' : 'atualização sugerida pelo paciente') + '</span><button type="button" class="btn btn-xs" data-cx-pac="' + esc(p._id) + '">Conferir</button></div>').join(''));
+    /* (18/12) cada linha: Conferir (ficha editável), 💬 WhatsApp e ✔ Tirar da lista */
+    if (cad.length) out.push('<h3 class="at-tit">🆕 Cadastros para conferir (' + cad.length + ') <button type="button" class="btn btn-xs" data-cx-pacokall="1" title="Marca todos como vistos, sem mudar nada nos cadastros">📋 Tirar todos da lista</button></h3>' + cad.map(p => {
+      const chegou = String(p._createdAt || '').slice(0, 10);
+      return '<div class="cx-item"><span><b>' + esc(p.nome || '') + '</b> · ' +
+        (p._conferir ? 'novo pelo link' : 'atualização sugerida pelo paciente') +
+        (p.telefone ? ' · ' + esc(p.telefone) : '') + (chegou ? ' · chegou ' + esc(dataBR(chegou)) : '') + '</span>' +
+        '<button type="button" class="btn btn-xs" data-cx-pac="' + esc(p._id) + '">Conferir</button>' +
+        '<button type="button" class="btn btn-xs" data-cx-pacwa="' + esc(p._id) + '">💬 WhatsApp</button>' +
+        '<button type="button" class="btn btn-xs" data-cx-pacok="' + esc(p._id) + '" title="Marca como visto, sem mudar nada no cadastro">✔ Tirar da lista</button></div>';
+    }).join(''));
     /* respostas do WhatsApp dos últimos 7 dias */
     const corte = new Date(Date.now() - 7 * 864e5).toISOString();
     const resp = (store.list('agenda') || []).filter(a => a && a._wa && a._wa.resposta && String(a._wa.respondidaEm || a._wa.enviadaEm || '') >= corte);
@@ -399,7 +427,10 @@ window.pacienteConectado = (() => {
       const w = ev.target.closest('[data-cx-wa]'); if (w) { whatsappConf.enviar(w.dataset.cxWa).then(() => render()); return; }
       const m = ev.target.closest('[data-cx-em]'); if (m) { emailConf.enviar(m.dataset.cxEm).then(() => render()); return; }
       const mp = ev.target.closest('[data-cx-msg]'); if (mp) { msgProntas.escolher(mp.dataset.cxMsg); return; }
-      const pc = ev.target.closest('[data-cx-pac]'); if (pc) { try { ui.navegar('pacientes'); pacientes.editar(pc.dataset.cxPac); } catch (e) {} return; }
+      const pc = ev.target.closest('[data-cx-pac]'); if (pc) { try { patientsView.conferirPortal(pc.dataset.cxPac); } catch (e) { try { ui.navegar('pacientes'); pacientes.editar(pc.dataset.cxPac); } catch (e2) {} } return; }
+      const pw = ev.target.closest('[data-cx-pacwa]'); if (pw) { pacWhats(pw.dataset.cxPacwa); return; }
+      const pk = ev.target.closest('[data-cx-pacok]'); if (pk) { pacTirar([pk.dataset.cxPacok]); return; }
+      if (ev.target.closest('[data-cx-pacokall]')) { pacTirar((store.list('pacientes') || []).filter(p => p && (p._conferir || p._atualizacaoSugerida)).map(p => p._id)); return; }
       const ag = ev.target.closest('[data-cx-ag]'); if (ag) { try { ui.navegar('agenda'); agenda.editar(ag.dataset.cxAg); } catch (e) {} return; }
       const tf = ev.target.closest('[data-tcle-filtro]'); if (tf) { tcleFiltro = tf.dataset.tcleFiltro; render(); return; }
       if (ev.target.closest('[data-cx-salvar-textos]')) { salvarTextos(host).then(() => render()); return; }

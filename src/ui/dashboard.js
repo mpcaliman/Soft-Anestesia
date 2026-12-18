@@ -298,6 +298,13 @@ const dashboard = {
       .filter(c => dashboard._ehDor(c) ? fontes.dor : fontes.consulta);
     const allRecup = fontes.recuperacao ? dashboard._soProducao(filtPorMeta(store.list('recuperacao'))) : [];
     const allFin = filtPorMeta(store.list('financeiro'));   /* financeiro não tem "finalizar" */
+    /* PRÉ GRAVADA SEM FINALIZAR (18/12): não conta como produção, mas não
+       pode sumir — o cartão mostra quantas ficaram para trás e leva até elas */
+    const preAbertas = fontes.pre ? filtPorMeta(store.list('pre')).filter(x => x && !x._finalizado && String(x.nome || '').trim()) : [];
+    dashboard._preAbertas = preAbertas.map(x => x._id);
+    /* TCLE sem a assinatura do paciente (todos, não só do período) */
+    let tcleAguard = 0, tcleGrav = 0;
+    try { (store.list('termo') || []).forEach(t => { const sl = t && portalPaciente.seloTcle(t); if (!sl) return; if (sl.estado === 'aguardando') tcleAguard++; else if (sl.estado === 'gravado') tcleGrav++; }); } catch (e) {}
     /* ATENDIMENTO PELO FINANCEIRO. O prontuário de alguns pacientes é feito no
        sistema de outra clínica ou hospital e só a cobrança é lançada aqui —
        esse número também é produção. Cada atendimento conta UMA vez: o que
@@ -362,6 +369,7 @@ const dashboard = {
         <div class="kpi-label">Pré-anestésica</div>
         <div class="kpi-value">${allPre.length + maisNuvem('pre') + soFinPre.length}</div>
         <div class="kpi-sub">avaliações finalizadas${maisNuvem('pre') ? ' · ' + maisNuvem('pre') + ' na nuvem' : ''}${nota(soFinPre.length)}</div>
+        ${preAbertas.length ? `<div class="kpi-sub" style="margin-top:4px"><button type="button" class="btn btn-xs btn-warning" onclick="event.stopPropagation(); dashboard.preSemFinalizar()" title="Pré-anestésicas gravadas no período que ainda não foram finalizadas — não entram na produção nem geram o financeiro">+${preAbertas.length} gravada${preAbertas.length > 1 ? 's' : ''} sem finalizar</button></div>` : ''}
       </div>
       <div class="kpi-card" data-detail="consulta">
         <div class="kpi-label">Consultas / Dor</div>
@@ -372,6 +380,11 @@ const dashboard = {
         <div class="kpi-label">Recuperação pós</div>
         <div class="kpi-value">${allRecup.length + maisNuvem('recuperacao')}</div>
         <div class="kpi-sub">fichas SRPA finalizadas${maisNuvem('recuperacao') ? ' · ' + maisNuvem('recuperacao') + ' na nuvem' : ''}</div>
+      </div>
+      <div class="kpi-card${tcleAguard ? ' warn' : ''}" onclick="dashboard.tcleSemAssinatura()" style="cursor:pointer" title="Termos de consentimento ainda sem a assinatura do paciente">
+        <div class="kpi-label">📲 TCLE sem assinatura</div>
+        <div class="kpi-value">${tcleAguard + tcleGrav}</div>
+        <div class="kpi-sub">${tcleAguard} aguardando no portal · ${tcleGrav} só gravado${tcleGrav === 1 ? '' : 's'}</div>
       </div>
       <div class="kpi-card warn" data-detail="pacientes_unicos">
         <div class="kpi-label">Pacientes únicos</div>
@@ -658,6 +671,31 @@ const dashboard = {
   /* Produção é o que ficou pronto. Rascunho e pré-lançamento ficam de fora do
      painel — eles têm o lugar deles (rascunhos, fila de conferência). */
   _soProducao(list) { return (list || []).filter(x => x && x._finalizado); },
+  /* lista das pré gravadas sem finalizar (cartão Pré-anestésica) */
+  preSemFinalizar() {
+    const e = utils.escapeHTML;
+    const l = (dashboard._preAbertas || []).map(id => store.getById('pre', id)).filter(Boolean)
+      .sort((a, b) => String(b.data || b._updatedAt || '').localeCompare(String(a.data || a._updatedAt || '')));
+    modal.open('📋 Pré-anestésicas gravadas sem finalizar (' + l.length + ')',
+      '<p style="font-size:.84rem;margin:0 0 8px">Ficaram gravadas, mas não foram finalizadas: por isso não contam na produção nem geraram o lançamento financeiro. Abra cada uma e use <b>✅ Finalizar</b>.</p>' +
+      (l.length ? l.map(p => '<div class="cx-item" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--border)">' +
+        '<span style="flex:1;min-width:200px"><b>' + e(p.nome || '') + '</b> · ' + e(p.data ? utils.formatarData(p.data) : '') + (p.cirurgia ? ' · ' + e(p.cirurgia) : '') +
+        (() => { try { const t = portalPaciente.tcleDaPre(p); return t ? ' ' + portalPaciente.seloTcleHTML(t) : ''; } catch (er) { return ''; } })() + '</span>' +
+        '<button type="button" class="btn btn-xs btn-primary" onclick="modal.close(); historico.abrirItem(\'pre\', ' + utils.jsArg(p._id) + ')">✏️ Abrir para finalizar</button></div>').join('')
+        : '<p class="at-vazio">Nenhuma.</p>'), '<button type="button" class="btn" onclick="modal.close()">Fechar</button>');
+  },
+  /* TCLE ainda sem a assinatura do paciente (cartão do painel) */
+  tcleSemAssinatura() {
+    const e = utils.escapeHTML;
+    const l = (store.list('termo') || []).map(t => ({ t, s: (() => { try { return portalPaciente.situacaoTcle(t); } catch (er) { return null; } })() }))
+      .filter(x => x.s && (x.s.estado === 'aguardando' || x.s.estado === 'gravado'))
+      .sort((a, b) => (a.s.estado === b.s.estado ? 0 : a.s.estado === 'aguardando' ? -1 : 1) || String(b.s.enviadoEm || b.s.gravadoEm).localeCompare(String(a.s.enviadoEm || a.s.gravadoEm)));
+    modal.open('📲 TCLE sem a assinatura do paciente (' + l.length + ')',
+      (l.length ? l.map(({ t }) => '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--border)">' +
+        '<span style="flex:1;min-width:220px"><b>' + e(t.nome || '') + '</b>' + (t.procedimento ? ' · ' + e(t.procedimento) : '') + portalPaciente.htmlTcleLinha(t) + '</span>' +
+        '<button type="button" class="btn btn-xs btn-primary" onclick="modal.close(); portalPaciente.verTermo(' + utils.jsArg(t._id) + ')">✏️ Abrir</button></div>').join('')
+        : '<p class="at-vazio">Todos os termos estão assinados. 👍</p>'), '<button type="button" class="btn" onclick="modal.close()">Fechar</button>');
+  },
 
   /* ZERO TEM QUE SE EXPLICAR. Um painel zerado pode ser dia parado, filtro
      errado (período/escopo) ou registro que ficou de fora por não estar

@@ -88,6 +88,16 @@
     if (anos === 0) { var meses = (d.getFullYear() - (+m[1])) * 12 + (d.getMonth() + 1 - (+m[2])) - (d.getDate() < +m[3] ? 1 : 0); return Math.max(0, meses) + (meses === 1 ? ' mês' : ' meses'); }
     return anos + (anos === 1 ? ' ano' : ' anos');
   }
+  /* TCLE do paciente no item da agenda (procedimento): ✅ assinado · ⏳ aguardando · 💾 gravado · — sem termo */
+  function seloTcleItem(a){
+    try {
+      if (!a || !a.paciente) return '';
+      var tc = portalPaciente.tcleDoPaciente(a.paciente);
+      var proc = !!a.procedimento || /cirurg|anest|procedim|pr[eé]/i.test(String(a.tipo || ''));
+      if (!tc) return proc ? '<div class="agv-li-linha"><small style="color:var(--text-mute)">TCLE —</small></div>' : '';
+      return '<div class="agv-li-linha">' + portalPaciente.seloTcleHTML(tc.termo) + '</div>';
+    } catch(e){ return ''; }
+  }
   function itemLista(a, cad){
     var p = (a._patientRef && cad.porRef[a._patientRef]) || cad.porNome[normNome(a.paciente)] || null;
     var plano = String(a.convenio || (p && (p.plano || p.convenio)) || '').trim();
@@ -98,6 +108,7 @@
       + '<div class="agv-li-nome">'+(a._origemPortal ? '<span title="Marcado pelo portal (online)">🌐</span> ' : '')+(a.paciente ? agendaView.marcas(a) : '')+esc(a.paciente || a.tipo || 'Compromisso')+'</div>'
       + '<div class="agv-li-linha">'+(plano ? esc(plano) : '<span class="agv-li-falta">plano não informado</span>')+'</div>'
       + '<div class="agv-li-linha">'+(idade ? esc(idade) : '<span class="agv-li-falta">idade não informada</span>')+(tipoCurto(a) ? ' · <small>'+esc(tipoCurto(a))+'</small>' : '')+(st(a) !== 'agendado' ? ' · <small>'+esc(st(a))+'</small>' : '')+'</div>'
+      + seloTcleItem(a)
       + '</div></div>';
   }
   function renderLista(body, itens, slots){
@@ -215,8 +226,8 @@
       + det('Data', (function(){ try { return utils.formatarData(a.data); } catch(e){ return a.data; } })())
       + det('Tipo', tipoCurto(a)) + det('Procedimento', a.procedimento) + det('Profissional', a.cirurgiao)
       + det('Local', a.local) + det('Convênio', a.convenio) + (wa ? '<div>'+wa+'</div>' : '')
-      + (function(){ try { var tc = a.paciente && portalPaciente.tcleDoPaciente(a.paciente); if (!tc) return '';
-          return '<div><small>TCLE</small> ' + (tc.status === 'assinado' ? '✅ assinado no portal' : tc.status === 'aguardando' ? '📲 aguardando assinatura no portal' : (tc.termo._finalizado ? 'feito (finalizado)' : 'em andamento')) + '</div>'; } catch(e){ return ''; } })()
+      + (function(){ try { var tc = a.paciente && portalPaciente.tcleDoPaciente(a.paciente); if (!tc) return '<div><small>TCLE</small> —</div>';
+          return '<div><small>TCLE</small> ' + portalPaciente.htmlTcleLinha(tc.termo) + '</div>'; } catch(e){ return ''; } })()
       + '<div class="agv-pop-acoes">'
       + '<button type="button" class="btn btn-xs btn-success" onclick="agenda.atender('+utils.jsArg(a._id||'')+')">▶ Atender</button>'
       + (a.paciente ? '<button type="button" class="btn btn-xs" onclick="agenda.tcle('+utils.jsArg(a._id||'')+')" title="Abrir o termo de consentimento (TCLE) deste paciente">📝 TCLE</button>' : '')
