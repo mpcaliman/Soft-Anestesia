@@ -6,12 +6,12 @@
    módulo TCLE, emprestado enquanto a pré está na tela, e o registro é o mesmo
    que o módulo TCLE mostra (um termo só, visível nos dois lugares).
      • Em branco (não aberto) não cria termo nenhum.
-     • Salvar a pré salva o termo; finalizar a pré finaliza o termo junto —
-       se o paciente já assinou. Sem a assinatura do paciente, o termo fica
-       gravado e ligado à pré "aguardando assinatura do paciente": abre-se no
-       módulo TCLE, o paciente assina e finaliza-se lá. (O banco não aceita
+     • 18/12: pré e TCLE são registros INDEPENDENTES, ligados. 💾 Gravar TCLE
+       grava o termo a qualquer hora (continua editável) e oferece o portal;
+       a pré se edita e finaliza à parte. O termo fecha só quando a
+       assinatura do paciente chega (portal ou tela). (O banco não aceita
        assinatura acrescentada a documento já finalizado.)
-     • Impressão da pré finalizada sai junto com o TCLE.
+     • Impressão da pré + TCLE sai num arquivo único, dos registros gravados.
      • O módulo TCLE continua existindo para os termos avulsos.
 ============================================================================ */
 window.preTcle = (() => {
@@ -32,18 +32,32 @@ window.preTcle = (() => {
     origem.pai.insertBefore(f, origem.prox && origem.prox.parentNode === origem.pai ? origem.prox : null);
     f.classList.remove('pre-tcle-embutido');
   }
+  /* o termo ligado a esta pré (registro gravado) */
+  function termoLigado() {
+    const preId = (document.querySelector('#form-pre [name="_id"]') || {}).value || '';
+    const doc = preId ? store.getById('pre', preId) : null;
+    const tid = doc && doc._links && doc._links.termo_id;
+    return tid ? store.getById('termo', tid) : null;
+  }
   function pintar() {
     const b = document.getElementById('pre-tcle-abrir'), s = document.getElementById('pre-tcle-estado');
     if (b) b.style.display = ativo ? 'none' : '';
-    const rb = document.getElementById('pre-tcle-riscos'); if (rb) rb.style.display = ativo ? '' : 'none';
-    const pb = document.getElementById('pre-tcle-portal'); if (pb) pb.style.display = ativo ? '' : 'none';
+    ['pre-tcle-gravar', 'pre-tcle-riscos', 'pre-tcle-portal', 'pre-tcle-imprimir'].forEach(id => { const el = document.getElementById(id); if (el) el.style.display = ativo ? '' : 'none'; });
+    const t = ativo ? termoLigado() : null;
+    const assinado = !!(t && t._finalizado);
+    const gb = document.getElementById('pre-tcle-gravar'); if (gb && assinado) gb.style.display = 'none';
+    const pb = document.getElementById('pre-tcle-portal'); if (pb && assinado) pb.style.display = 'none';
     const h = host(); if (h) h.style.display = ativo ? '' : 'none';
+    const selo = document.getElementById('pre-tcle-selo');
+    if (selo) { let html = ''; try { html = t ? portalPaciente.htmlTcleLinha(t, { sempre: true }) : ''; } catch (e) {} selo.innerHTML = html; selo.style.display = html ? '' : 'none'; }
     if (s) {
       let txt = 'Não incluído — a pré sai sozinha.';
       if (ativo) {
         const f = formTermo(), assin = f && f.querySelector('[name="sig_paciente_dataurl"]');
-        txt = assin && assin.value ? '✅ Incluído, com a assinatura do paciente — será finalizado junto com a pré.'
-          : '✍️ Incluído — sem a assinatura do paciente ainda: ao finalizar a pré, o termo fica "aguardando assinatura" no módulo TCLE.';
+        txt = assinado ? '✅ TCLE assinado — fechado. Abre também pelo módulo TCLE.'
+          : t ? '💾 TCLE gravado e ligado a esta pré — continua editável. Use 💾 Gravar TCLE depois de mexer.'
+          : assin && assin.value ? '✍️ O paciente assinou na tela — use 💾 Gravar TCLE para guardar.'
+          : '📝 Preencha e use 💾 Gravar TCLE. A pré e o TCLE são registros separados: um não tranca o outro.';
       }
       s.textContent = txt;
     }
@@ -90,38 +104,76 @@ window.preTcle = (() => {
   }
   function fechar() { devolver(); ativo = false; pintar(); }
 
-  /* chamado por pre.salvar depois de gravar a pré */
+  /* chamado por pre.salvar depois de gravar a pré.
+     PRÉ E TCLE SÃO INDEPENDENTES (18/12): salvar ou finalizar a pré GRAVA o
+     termo junto (para nada se perder), mas não o fecha. O termo só fecha
+     quando a assinatura do paciente chega — pelo portal, ou colhida na tela
+     (aí fecha ao gravar). Termo já assinado não se regrava. */
   function aoSalvarPre(preSalva, opts) {
     if (!ativo || !preSalva) return null;
     const f = formTermo(); if (!f) return null;
-    /* salvamento automático da pré: o termo vai junto (sem finalizar), para
-       uma assinatura colhida não se perder se a tela fechar antes do Salvar;
-       só quando já tem o nome, para não pedir campo obrigatório no meio da
-       digitação */
+    const tidF = (f.querySelector('[name="_id"]') || {}).value || '', tidL = preSalva._links && preSalva._links.termo_id;
+    /* o termo do formulário tem de ser o desta pré (ou um novo) */
+    if (tidF && tidL && tidF !== tidL) return null;
+    const atual = tidF ? store.getById('termo', tidF) : null;
+    if (atual && atual._finalizado) return atual;
+    /* salvamento automático da pré: o termo vai junto, para uma assinatura
+       colhida não se perder se a tela fechar; só quando já tem o nome, para
+       não pedir campo obrigatório no meio da digitação */
     if (opts.auto) {
       if (!String((f.querySelector('[name="nome"]') || {}).value || '').trim()) return null;
-      const tidF = (f.querySelector('[name="_id"]') || {}).value || '', tidL = preSalva._links && preSalva._links.termo_id;
-      if (tidF && tidL && tidF !== tidL) return null;
       try { termo._linkPendente = { mod: 'pre', id: preSalva._id }; termo.salvar({ auto: true, _dentroDaPre: true }); } catch (e) {}
       finally { try { termo._linkPendente = null; } catch (e) {} }
       return null;
     }
     const assinou = !!((f.querySelector('[name="sig_paciente_dataurl"]') || {}).value);
-    const finalizar = opts.finalizar === true && assinou;
-    /* o termo do formulário tem de ser o desta pré (ou um novo) */
-    const tidForm = (f.querySelector('[name="_id"]') || {}).value || '';
-    const tidLigado = preSalva._links && preSalva._links.termo_id;
-    if (tidForm && tidLigado && tidForm !== tidLigado) return null;
-    try { termo._linkPendente = { mod: 'pre', id: preSalva._id }; termo.salvar({ finalizar, _dupOk: true, _dentroDaPre: true }); }
+    let t = null;
+    try {
+      termo._linkPendente = { mod: 'pre', id: preSalva._id };
+      t = termo.salvar({ gravar: !!opts._tcleGravar, finalizar: opts.finalizar === true && assinou, _dupOk: true, _dentroDaPre: true, _comPortal: !!opts._tcleGravar });
+    }
     catch (e) { return null; }
     finally { try { termo._linkPendente = null; } catch (e) {} }
     const tid = (f.querySelector('[name="_id"]') || {}).value;
-    const t = tid ? store.getById('termo', tid) : null;
-    if (t && opts.finalizar && !assinou) {
-      try { toast('✍️ TCLE gravado aguardando a assinatura do paciente — finalize pelo módulo TCLE', 'info'); } catch (e) {}
+    t = tid ? store.getById('termo', tid) : t;
+    if (t && opts.finalizar && !t._finalizado) {
+      try { toast('💾 TCLE gravado e ligado à pré — aguardando a assinatura do paciente', 'info'); } catch (e) {}
     }
     pintar();
-    return t;
+    return t || null;
+  }
+  /* 💾 Gravar TCLE (botão da seção): grava o termo agora, ligado à pré, sem
+     finalizar nada. Pré nova (ou em edição) é salva junto — o termo precisa
+     de uma pré gravada para se ligar. Pré finalizada não é regravada. */
+  function gravar() {
+    if (!ativo) abrir({ silencioso: true });
+    const preId = (document.querySelector('#form-pre [name="_id"]') || {}).value || '';
+    const doc = preId ? store.getById('pre', preId) : null;
+    if (doc && doc._finalizado) {
+      const f = formTermo();
+      const tidF = f && ((f.querySelector('[name="_id"]') || {}).value || '');
+      const tidL = doc._links && doc._links.termo_id;
+      if (tidF && tidL && tidF !== tidL) { toast('O termo aberto não é o desta pré.', 'warn'); return null; }
+      try { if (!tidL) termo._linkPendente = { mod: 'pre', id: doc._id }; termo.salvar({ gravar: true, _dupOk: true, _dentroDaPre: true, _comPortal: true }); }
+      finally { try { termo._linkPendente = null; } catch (e) {} }
+      pintar();
+      return termoLigado();
+    }
+    try { pre.salvar({ _tcleGravar: true }); } catch (e) {}
+    pintar();
+    return termoLigado();
+  }
+  /* 📑 Pré + TCLE num arquivo único, a partir dos REGISTROS GRAVADOS (não da
+     tela): grava antes o que estiver em edição */
+  function imprimir() {
+    const preId0 = (document.querySelector('#form-pre [name="_id"]') || {}).value || '';
+    const doc0 = preId0 ? store.getById('pre', preId0) : null;
+    if (!doc0 || !doc0._finalizado) { try { pre.salvar(); } catch (e) {} }
+    const preId = (document.querySelector('#form-pre [name="_id"]') || {}).value || '';
+    const doc = preId ? store.getById('pre', preId) : null;
+    if (!doc) return;
+    const t = termoLigado();
+    printPreview.imprimirPar('pre', doc, t ? 'termo' : null, t, { zerar: false, voltarPara: 'pre' });
   }
   /* pré carregada: se já tem TCLE ligado, a seção abre com ele */
   function aoCarregarPre(item) {
@@ -151,5 +203,5 @@ window.preTcle = (() => {
     const tid = doc && doc._links && doc._links.termo_id;
     return !!(tid && store.getById('termo', tid));
   }
-  return { abrir, fechar, aoSalvarPre, aoCarregarPre, aoZerarPre, aoNavegar, temTermoLigado, ativo: () => ativo, pintar };
+  return { abrir, fechar, gravar, imprimir, termoLigado, aoSalvarPre, aoCarregarPre, aoZerarPre, aoNavegar, temTermoLigado, ativo: () => ativo, pintar };
 })();

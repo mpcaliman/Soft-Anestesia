@@ -318,7 +318,7 @@ const meuPaciente = {
   /* ===================== linha do tempo ===================== */
   TIPOS_TEMPO: {
     consulta: ['🩺', 'Consulta'], dor: ['💢', 'Dor'], pre: ['📋', 'Pré-anestésica'], anestesia: ['💉', 'Ficha de anestesia'],
-    recuperacao: ['🏥', 'SRPA'], termo: ['✍️', 'Termo'], prescricao: ['💊', 'Receituário'], documentos: ['📄', 'Documento'],
+    recuperacao: ['🏥', 'SRPA'], termo: ['✍️', 'TCLE'], prescricao: ['💊', 'Receituário'], documentos: ['📄', 'Documento'],
     financeiro: ['💰', 'Financeiro'], agenda: ['📅', 'Agendamento']
   },
   eventos() {
@@ -334,8 +334,12 @@ const meuPaciente = {
         else if (mod === 'consulta') det = d.queixa || d.hipotese || '';
         let tcle = '';
         if (mod === 'termo') { try { tcle = portalPaciente.htmlTcleLinha(d); if (!det) det = d.procedimento || ''; } catch (e) {} }
+        /* a pré mostra a situação do TCLE ligado a ela */
+        if (mod === 'pre') { try { const t = portalPaciente.tcleDaPre(d); if (t) tcle = portalPaciente.htmlTcleLinha(t); } catch (e) {} }
+        let estado = mod === 'financeiro' || mod === 'agenda' ? '' : (d._finalizado ? 'finalizado' : 'em aberto');
+        if (mod === 'termo') { try { const sl = portalPaciente.seloTcle(d); if (sl) estado = sl.curto.replace(/^\S+\s/, '').replace('TCLE ', ''); } catch (e) {} }
         ev.push({ tcle, mod, tipo, id: d._id, data: meuPaciente._data(mod, d), det: String(det || '').slice(0, 90),
-          estado: mod === 'financeiro' || mod === 'agenda' ? '' : (d._finalizado ? 'finalizado' : 'em aberto'),
+          estado,
           retif: !!(d._adendos && d._adendos.length) || !!d._retificacaoDe });
       });
     });

@@ -179,25 +179,46 @@ const meuDia = {
        só da agenda e UM atendimento sem agenda com esse nome, e as chaves
        fortes (CPF/nascimento) não divergem. Homônimos no mesmo dia continuam
        separados. */
+    /* UMA LINHA POR PACIENTE (pedido dele, 18/12). A pré numa linha e o
+       lançamento do financeiro noutra eram o mesmo atendimento partido em
+       dois. Junta o que é do mesmo paciente no dia: mesmo nome, CPF/nascimento
+       que não divergem e no máximo UM compromisso na agenda (dois horários na
+       agenda são dois atendimentos). Dois documentos do mesmo tipo (duas pré,
+       duas fichas) também ficam separados. */
     const temDoc = c => !!(c.pre || c.consulta || c.ficha || c.srpa || c.fin);
+    const chaveDe = c => { const d = c.agenda || c.ficha || c.pre || c.consulta || c.srpa || c.fin; try { return linker._chavePaciente(d) || ''; } catch (e) { return ''; } };
+    const divergem = (x, y) => { const a = chaveDe(x), b = chaveDe(y); return !!(a && b && a !== b && a.slice(0, 4) === b.slice(0, 4)); };
     const porNome = {};
     Object.keys(casos).forEach(k => { const n = meuDia._norm(casos[k].nome); (porNome[n] = porNome[n] || []).push(k); });
     Object.keys(porNome).forEach(n => {
       const ks = porNome[n];
-      const soAgenda = ks.filter(k => casos[k].agenda && !temDoc(casos[k]));
-      const soDoc = ks.filter(k => !casos[k].agenda && temDoc(casos[k]));
-      if (soAgenda.length !== 1 || soDoc.length !== 1 || ks.length !== 2) return;
-      const A = casos[soAgenda[0]], D = casos[soDoc[0]];
-      const docPrinc = D.ficha || D.pre || D.consulta || D.srpa || D.fin;
-      let chA = '', chD = '';
-      try { chA = linker._chavePaciente(A.agenda) || ''; } catch (e) {}
-      try { chD = linker._chavePaciente(docPrinc) || ''; } catch (e) {}
-      if (chA && chD && chA !== chD && chA.slice(0, 4) === chD.slice(0, 4)) return;   /* mesmo tipo de chave, valores diferentes: outra pessoa */
-      ['ficha', 'pre', 'consulta', 'srpa', 'fin', 'finOutraData'].forEach(f => { if (D[f] && !A[f]) A[f] = D[f]; });
-      if (D.fins && D.fins.length && !(A.fins && A.fins.length)) A.fins = D.fins;
-      if (!A.procedimento) A.procedimento = D.procedimento;
-      A._juntadoPorNome = true;
-      delete casos[soDoc[0]];
+      if (ks.length < 2) return;
+      const comAgenda = ks.filter(k => casos[k].agenda);
+      if (comAgenda.length > 1) return;
+      let alvoK = comAgenda[0];
+      if (!alvoK) {
+        const comDoc = ks.filter(k => casos[k].ficha || casos[k].pre || casos[k].consulta || casos[k].srpa);
+        alvoK = comDoc.length ? comDoc[0] : ks[0];
+      }
+      const A = casos[alvoK];
+      ks.filter(k => k !== alvoK).forEach(k => {
+        const D = casos[k];
+        if (!D || !temDoc(D) || divergem(A, D)) return;
+        if (['ficha', 'pre', 'consulta', 'srpa'].some(f => A[f] && D[f])) return;
+        ['ficha', 'pre', 'consulta', 'srpa'].forEach(f => { if (D[f] && !A[f]) A[f] = D[f]; });
+        const fins = (A.fins || []).slice();
+        (D.fins && D.fins.length ? D.fins : (D.fin ? [D.fin] : [])).forEach(f => { if (f && !fins.some(x => x._id === f._id)) fins.push(f); });
+        if (A.fin && !fins.some(x => x._id === A.fin._id)) fins.unshift(A.fin);
+        A.fins = fins;
+        /* o lançamento mostrado: o de hoje (linha-mãe) antes do de outra data */
+        const deHoje = fins.filter(f => f.data_proc === hoje && f.status !== 'cancelado');
+        const escolhido = deHoje.find(f => !f._origemLinhaId) || deHoje[0] || A.fin || D.fin || fins[0] || null;
+        if (escolhido) { A.fin = escolhido; A.finOutraData = escolhido.data_proc === hoje ? '' : (A.finOutraData || D.finOutraData || escolhido.data_proc || '(sem data)'); }
+        if (!A.hora) A.hora = D.hora;
+        if (!A.procedimento) A.procedimento = D.procedimento;
+        A._juntadoPorNome = true;
+        delete casos[k];
+      });
     });
     return Object.values(casos).sort((a, b) => (a.hora || '99:99').localeCompare(b.hora || '99:99'));
   },

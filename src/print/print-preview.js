@@ -454,7 +454,9 @@ const printPreview = {
   },
   imprimirPar(paiMod, paiDoc, filhoMod, filhoDoc, opts = {}) {
     if (!paiDoc || !paiDoc._id) { toast('Não encontrei o registro para imprimir.', 'warn'); return; }
-    const falhou = (e) => toast('Não consegui montar a impressão conjunta' + (e && e.message ? ': ' + e.message : '') + '. Imprima cada um pelo seu módulo.', 'error');
+    /* montando (troca de telas em curso): quem quiser abrir outra tela espera */
+    printPreview._montandoPar = Date.now();
+    const falhou = (e) => { printPreview._montandoPar = 0; toast('Não consegui montar a impressão conjunta' + (e && e.message ? ': ' + e.message : '') + '. Imprima cada um pelo seu módulo.', 'error'); };
     const compor = (mod) => printPreview._comporDocumento(mod, printPreview[printPreview._BUILDERS_PAR[mod]]);
     printPreview._carregarNaTela(paiMod, paiDoc, () => {
       let htmlPai;
@@ -477,9 +479,16 @@ const printPreview = {
           /* depois de finalizar as telas voltam vazias; quem abriu da barra, com o
              registro na tela de propósito, continua com ele */
           if (opts.zerar !== false) printPreview._zerarAoFechar = htmlFilho ? [paiMod, filhoMod] : [paiMod];
+          /* a montagem passou pela tela do 2º documento: ao fechar, volta para onde estava */
+          /* (só se ninguém mudou de tela enquanto isso — ex.: o lançamento financeiro) */
+          if (opts.voltarPara) {
+            const modMontagem = htmlFilho ? filhoMod : paiMod;
+            printPreview._aoFechar = () => { try { if (!state.currentModule || state.currentModule === modMontagem) ui.navegar(opts.voltarPara); } catch (e) {} };
+          }
+          printPreview._montandoPar = 0;
           printPreview._mostrar();
           try { printPreview.refreshSignature(); } catch (e) {}
-          if (!htmlFilho && filhoMod) toast(filhoMod === 'termo' ? 'Ainda não há termo finalizado ligado a esta pré: saiu só a pré.' : 'Ainda não há SRPA finalizada ligada a esta ficha: saiu só a ficha.', 'warn');
+          if (!htmlFilho && filhoMod) toast(filhoMod === 'termo' ? 'Ainda não há TCLE gravado ligado a esta pré: saiu só a pré.' : 'Ainda não há SRPA finalizada ligada a esta ficha: saiu só a ficha.', 'warn');
           if (typeof opts.aoAbrir === 'function') opts.aoAbrir();
         } catch (e) { falhou(e); }
       };
@@ -499,10 +508,13 @@ const printPreview = {
     let preDoc = idDe('pre') ? store.getById('pre', idDe('pre')) : null;
     const termoTela = idDe('termo') ? store.getById('termo', idDe('termo')) : null;
     if (!preDoc && termoTela && termoTela._links && termoTela._links.pre_id) preDoc = store.getById('pre', termoTela._links.pre_id);
-    if (preDoc && preDoc._finalizado) {
+    /* pré gravada (finalizada, ou sem nada por gravar na tela): sai dos registros */
+    const semEdicao = (() => { try { return !state.dirty; } catch (e) { return false; } })();
+    if (preDoc && (preDoc._finalizado || semEdicao)) {
       const ligado = (preDoc._links && preDoc._links.termo_id) ? store.getById('termo', preDoc._links.termo_id) : null;
       const termoDoc = ligado || (termoTela && termoTela._links && termoTela._links.pre_id === preDoc._id ? termoTela : null);
-      printPreview.imprimirPar('pre', preDoc, 'termo', termoDoc, { zerar: false });
+      let voltar = null; try { voltar = state.currentModule; } catch (e) {}
+      printPreview.imprimirPar('pre', preDoc, 'termo', termoDoc, { zerar: false, voltarPara: voltar });
       return;
     }
     printPreview.abrirPreTermo();

@@ -111,29 +111,51 @@ const patientsView = {
     /* cópia: ordenar a lista do store trocaria a ordem de gravação */
     return list.slice().sort(cmp);
   },
-  /* cadastro que veio pelo portal do paciente: conferir, aplicar a
-     atualização sugerida e baixar os documentos que ele enviou */
+  /* cadastro que veio pelo portal do paciente (18/12): a própria janela é
+     uma FICHA EDITÁVEL — corrige o que o paciente digitou errado ou o que a
+     leitura da foto trouxe errado, com a foto da carteirinha ao lado. O que
+     o paciente informou diferente do cadastro aparece embaixo do campo, com
+     "Usar". Salvar grava direto no cadastro do paciente. */
   conferirPortal(id) {
     const p = store.getById('pacientes', id); if (!p) return;
-    const esc = utils.escapeHTML, sug = p._atualizacaoSugerida || null;
-    const ROT = { telefone: 'Celular', plano: 'Plano', carteirinha: 'Carteirinha', cpf: 'CPF' };
-    const linhasSug = sug ? Object.keys(ROT).filter(k => sug[k]).map(k => '<tr><td>' + ROT[k] + '</td><td>' + esc(p[k] || '—') + '</td><td><b>' + esc(sug[k]) + '</b></td></tr>').join('') : '';
-    /* o anexo aparece na própria janela (imagem); PDF e HEIC ficam no Baixar */
+    const esc = utils.escapeHTML, sug = p._atualizacaoSugerida || {};
+    const marcado = v => v === true || v === '1' || v === 1 || v === 'true' || v === 'on';
+    const acomAtual = marcado(p.apartamento) ? 'apartamento' : marcado(p.enfermaria) ? 'enfermaria' : '';
+    const temSug = Object.keys(sug).some(k => k !== 'em' && k !== 'origem' && sug[k]);
+    const preench = p._preenchidoPeloPortal && Array.isArray(p._preenchidoPeloPortal.campos) ? p._preenchidoPeloPortal.campos : [];
+    const telBom = !p.telefone || utils.celularValido(p.telefone);
+    const dica = k => sug[k] ? '<small class="pp-sug" style="display:block;margin-top:3px;color:#8a5a00">Paciente informou: <b>' + esc(sug[k]) + '</b> <button type="button" class="btn btn-xs" data-pp-usar="' + esc(k) + '">Usar</button></small>' : '';
+    const campo = (k, rot, col, extra) => '<div class="field col-' + col + '"><label>' + rot + '</label><input type="text" name="' + k + '" value="' + utils.escapeAttr(p[k] == null ? '' : String(p[k])) + '"' + (extra || '') + '>' + dica(k) + '</div>';
     const anexos = (p._anexosPortal || []).map((a, i) => '<li style="margin-bottom:8px">' + esc(a.nome || ('documento ' + (i + 1))) + ' <button type="button" class="btn btn-xs" data-pp-anexo="' + i + '">⬇️ Baixar</button>' +
       (/^image\/(jpeg|png|webp)$/.test(String(a.tipo || '')) ? '<div class="pp-anexo-prev" data-pp-prev="' + i + '" style="font-size:.76rem;color:var(--text-mute);margin-top:4px">carregando a imagem…</div>' : '') + '</li>').join('');
+    const resp = p.responsavel && p.responsavel.nome;
+    const quando = p._updatedAt || p._relUpdatedAt || p._createdAt;
     modal.open('📲 Dados enviados pelo paciente — ' + esc(p.nome || ''),
-      (p._conferir ? '<p style="font-size:.86rem;margin:0 0 8px">Cadastro <b>criado pelo portal</b>. Confira nome, CPF, nascimento e plano; corrija em <b>Editar</b> se precisar.</p>' : '') +
-      (p._carteirinhaPorFoto ? '<p style="font-size:.84rem;margin:0 0 8px">📷 A carteirinha veio <b>por foto</b> — confira o número na imagem (Documentos do paciente) e complete em <b>Editar</b>.</p>' : '') +
-      (p._pesquisa && p._pesquisa.autorizou ? '<p style="font-size:.84rem;margin:0 0 8px">🔬 <b>Autorizou</b> o uso anônimo dos dados em pesquisa científica em ' + utils.escapeHTML(utils.formatarData(String(p._pesquisa.em || '').slice(0, 10))) + ' (portal).</p>' : '') +
-      '<p style="font-size:.84rem;margin:0 0 8px">CPF <b>' + esc(p.cpf || '—') + '</b> · nascimento <b>' + esc(utils.formatarData(p.nascimento) || '—') + '</b> · ' + esc(p.plano || '—') + (p.carteirinha ? ' · carteirinha ' + esc(p.carteirinha) : '') +
-        (p.responsavel && p.responsavel.nome ? '<br>Responsável: <b>' + esc(p.responsavel.nome) + '</b>' + (p.responsavel.cpf ? ' (CPF ' + esc(p.responsavel.cpf) + ')' : '') : '') + '</p>' +
-      (linhasSug ? '<p style="font-size:.84rem;margin:8px 0 4px"><b>O paciente informou dados diferentes do cadastro:</b></p><table class="dash-detail-table"><thead><tr><th>Campo</th><th>Cadastro</th><th>Informado</th></tr></thead><tbody>' + linhasSug + '</tbody></table>' : '') +
+      (p._conferir ? '<p style="font-size:.86rem;margin:0 0 8px">Cadastro <b>criado pelo portal</b>. Confira e corrija aqui mesmo: o que salvar vale para o cadastro do paciente.</p>' : '<p style="font-size:.86rem;margin:0 0 8px">Confira e corrija aqui mesmo: o que salvar vale para o cadastro do paciente.</p>') +
+      (p._carteirinhaPorFoto ? '<p style="font-size:.84rem;margin:0 0 8px">📷 A carteirinha veio <b>por foto</b> — compare o número com a imagem abaixo.</p>' : '') +
+      (p._pesquisa && p._pesquisa.autorizou ? '<p style="font-size:.84rem;margin:0 0 8px">🔬 <b>Autorizou</b> o uso anônimo dos dados em pesquisa científica em ' + esc(utils.formatarData(String(p._pesquisa.em || '').slice(0, 10))) + ' (portal).</p>' : '') +
+      (preench.length ? '<p style="font-size:.82rem;margin:0 0 8px">✅ Estavam em branco e foram preenchidos com o que o paciente informou: ' + esc(preench.join(', ')) + '.</p>' : '') +
+      (temSug ? '<p style="font-size:.82rem;margin:0 0 8px;color:#8a5a00">✎ O paciente informou dados <b>diferentes</b> do cadastro — veja embaixo de cada campo e clique em <b>Usar</b> se for o certo.</p>' : '') +
+      '<form id="pp-conf-form" autocomplete="off"><div class="grid">' +
+        campo('nome', 'Nome completo', 12) +
+        campo('cpf', 'CPF', 4, ' placeholder="000.000.000-00"') +
+        '<div class="field col-4"><label>Nascimento</label><input type="date" name="nascimento" value="' + utils.escapeAttr(p.nascimento || '') + '"></div>' +
+        '<div class="field col-4"><label>Celular (WhatsApp)</label><input type="text" name="telefone" value="' + utils.escapeAttr(p.telefone || '') + '" placeholder="(73) 99999-9999">' +
+          (telBom ? '' : '<small class="pp-cel-ruim" style="display:block;margin-top:3px;color:#b3261e">📵 Celular incompleto ou inválido — corrija com o paciente.</small>') + dica('telefone') + '</div>' +
+        campo('plano', 'Plano', 4) + campo('carteirinha', 'Carteirinha', 4) +
+        campo('carteirinha_validade', 'Validade da carteirinha', 2, ' placeholder="mm/aaaa"') + campo('carteirinha_produto', 'Produto', 2) +
+        '<div class="field col-12"><label>Acomodação (faturamento)</label><div style="display:flex;flex-wrap:wrap;gap:8px">' +
+          [['apartamento', '🏨 Apartamento'], ['enfermaria', '🛏️ Enfermaria'], ['', 'Não informado']].map(([v, r]) =>
+            '<label class="check-chip" style="display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border:1px solid var(--border);border-radius:8px;cursor:pointer;font-size:.88rem"><input type="radio" name="pp_acomodacao" value="' + v + '"' + (acomAtual === v ? ' checked' : '') + '> ' + r + '</label>').join('') +
+        '</div>' + dica('acomodacao') + '</div>' +
+        (resp || p.responsavel_legal ? campo('responsavel_legal', 'Responsável legal', 12) : '') +
+      '</div></form>' +
+      (quando ? '<p class="pp-atualizado" style="font-size:.76rem;color:var(--text-mute);margin:8px 0 0">🕐 Cadastro atualizado em ' + esc(new Date(quando).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })) + '</p>' : '') +
       (anexos ? '<p style="font-size:.84rem;margin:10px 0 4px"><b>Documentos enviados (CNH, RG, carteirinha…):</b></p><ul style="margin:0;padding-left:18px">' + anexos + '</ul>' : ''),
-      (sug ? '<button type="button" class="btn btn-primary" data-pp-aplicar>Usar os dados informados</button><button type="button" class="btn" data-pp-ignorar>Manter o cadastro</button>' : '') +
-      (p._conferir ? '<button type="button" class="btn btn-success" data-pp-conferido>✔ Conferido</button>' : '') +
+      '<button type="button" class="btn btn-success" data-pp-salvar>' + (p._conferir ? '✔ Conferido e salvar' : '💾 Salvar no cadastro') + '</button>' +
       '<button type="button" class="btn" data-pp-fechar>Fechar</button>');
     const raiz = document.getElementById('modal') || document;
-    const salvar = (mud) => { portalPaciente.atualizarCadastro(id, mud); modal.close(); pacientes.render(); try { portalPaciente.pintarAlertas(); } catch (e) {} };
+    const form = raiz.querySelector('#pp-conf-form');
     raiz.querySelectorAll('[data-pp-anexo]').forEach(b => b.addEventListener('click', () => { const a = (p._anexosPortal || [])[Number(b.dataset.ppAnexo)]; if (a) portalPaciente.baixarArquivo(a.path, a.nome || 'documento'); }));
     raiz.querySelectorAll('[data-pp-prev]').forEach(box => {
       const a = (p._anexosPortal || [])[Number(box.dataset.ppPrev)]; if (!a) return;
@@ -141,15 +163,48 @@ const patientsView = {
         if (!box.isConnected) { URL.revokeObjectURL(r.url); return; }
         const img = document.createElement('img');
         img.src = r.url; img.alt = a.nome || 'documento';
-        img.style.maxWidth = '100%'; img.style.maxHeight = '360px'; img.style.border = '1px solid var(--border)'; img.style.borderRadius = '6px'; img.style.display = 'block';
+        img.style.maxWidth = '100%'; img.style.maxHeight = '420px'; img.style.border = '1px solid var(--border)'; img.style.borderRadius = '6px'; img.style.display = 'block';
         box.textContent = ''; box.appendChild(img);
       }).catch(() => { box.textContent = 'Não consegui mostrar a imagem — use ⬇️ Baixar.'; });
     });
+    raiz.querySelectorAll('[data-pp-usar]').forEach(b => b.addEventListener('click', () => {
+      const k = b.dataset.ppUsar;
+      if (k === 'acomodacao') { const r = form.querySelector('[name="pp_acomodacao"][value="' + sug.acomodacao + '"]'); if (r) r.checked = true; }
+      else { const inp = form.querySelector('[name="' + k + '"]'); if (inp) inp.value = sug[k]; }
+      const sm = b.closest('.pp-sug'); if (sm) sm.remove();
+    }));
     const on = (sel, fn) => { const b = raiz.querySelector(sel); if (b) b.addEventListener('click', fn); };
-    on('[data-pp-aplicar]', () => { const mud = { _atualizacaoSugerida: undefined }; Object.keys(ROT).forEach(k => { if (sug[k]) mud[k] = sug[k]; }); salvar(mud); toast('Cadastro atualizado com os dados do paciente', 'success'); });
-    on('[data-pp-ignorar]', () => salvar({ _atualizacaoSugerida: undefined }));
-    on('[data-pp-conferido]', () => salvar({ _conferir: undefined }));
     on('[data-pp-fechar]', () => modal.close());
+    on('[data-pp-salvar]', () => {
+      const v = k => { const el = form.querySelector('[name="' + k + '"]'); return el ? String(el.value || '').trim() : undefined; };
+      const ruim = (k, msg) => { const el = form.querySelector('[name="' + k + '"]'); if (el) { const f = el.closest('.field'); if (f) f.classList.add('invalid'); el.focus(); } toast(msg, 'warn'); return false; };
+      form.querySelectorAll('.field.invalid').forEach(f => f.classList.remove('invalid'));
+      const nome = v('nome');
+      if (!nome) return ruim('nome', 'Informe o nome do paciente');
+      if (v('cpf') && !utils.cpfValido(v('cpf'))) return ruim('cpf', 'CPF inválido — confira os números');
+      if (v('telefone') && !utils.celularValido(v('telefone'))) return ruim('telefone', '📵 Celular incompleto ou inválido: DDD + número, por exemplo (73) 99999-9999');
+      const outro = v('cpf') ? pacientes._cpfDeOutro(v('cpf'), id) : null;
+      if (outro) return ruim('cpf', 'Este CPF já é do cadastro de "' + outro.nome + '". Abra em Editar para juntar os dois.');
+      const acom = (form.querySelector('[name="pp_acomodacao"]:checked') || {}).value || '';
+      const mud = {
+        nome, cpf: v('cpf') ? utils.formatarCpf(v('cpf')) : '', nascimento: v('nascimento') || '',
+        telefone: v('telefone') ? utils.formatarTelefone(v('telefone')) : '',
+        plano: v('plano') || '', carteirinha: v('carteirinha') || '',
+        carteirinha_validade: v('carteirinha_validade') || '', carteirinha_produto: v('carteirinha_produto') || '',
+        apartamento: acom === 'apartamento' ? '1' : '', enfermaria: acom === 'enfermaria' ? '1' : '',
+        _atualizacaoSugerida: undefined, _conferir: undefined, _atualizadoVia: 'conferência do portal'
+      };
+      if (v('responsavel_legal') !== undefined) mud.responsavel_legal = v('responsavel_legal');
+      try { mud.plano = precos.identificarPlano(mud.plano, mud.carteirinha); } catch (e) {}
+      const nomeAntigo = p.nome && utils.semAcento(p.nome) !== utils.semAcento(nome) ? p.nome : '';
+      const chaveAntiga = nomeAntigo ? (linker._chavePaciente(p) || '') : '';
+      if (nomeAntigo) { const tmp = Object.assign({}, p); pacientes._guardarNomeAnterior(tmp, nomeAntigo); mud.nomesAnteriores = tmp.nomesAnteriores; }
+      portalPaciente.atualizarCadastro(id, mud);
+      if (nomeAntigo) { try { const salvo = store.getById('pacientes', id); pacientes.renomear(nomeAntigo, nome, { patient: salvo, patientRef: id, patientKey: chaveAntiga }); } catch (e) {} }
+      try { store.notificarNuvem(store.getById('pacientes', id), 'Paciente "' + nome + '"'); } catch (e) {}
+      modal.close(); pacientes.render(); try { portalPaciente.pintarAlertas(); } catch (e) {}
+      toast('✅ Cadastro do paciente atualizado', 'success');
+    });
   },
   render() {
     pacientes._encherPlanos();

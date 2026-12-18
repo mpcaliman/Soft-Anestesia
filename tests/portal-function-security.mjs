@@ -188,6 +188,42 @@ assert.equal(tipoDoArquivo(PDF), 'application/pdf'); assert.equal(tipoDoArquivo(
   assert.equal(t.pedidos[0].status, 'cancelado_paciente');
   ok('remarcar e desmarcar só com a sessão do próprio paciente');
 }
+{ /* já tem consulta marcada (mesmo CPF + nascimento): manter a anterior ou ficar com a nova */
+  const { h, t } = montar();
+  const a1 = await call(h, 'agendar', paciente());
+  assert.equal(a1.status, 200);
+  const m = await call(h, 'marcadas', { cpf: CPF, nascimento: '1980-05-01' });
+  assert.equal(m.status, 200); assert.equal(m.d.marcadas.length, 1);
+  assert.equal(m.d.marcadas[0].data, '2026-12-10'); assert.equal(m.d.marcadas[0].hora, '08:30'); assert.equal(m.d.marcadas[0].podeAlterar, true);
+  assert.ok(!/Sintética|52998224725|99999/.test(JSON.stringify(m.d)), 'sem nome, CPF ou celular');
+  assert.equal((await call(h, 'marcadas', { cpf: CPF, nascimento: '1980-05-02' })).d.marcadas.length, 0, 'outra data de nascimento não vê');
+  /* sem escolher: não marca nada e devolve as datas */
+  const c1 = await call(h, 'agendar', paciente({ data: '2026-12-11', hora: '09:00' }));
+  assert.equal(c1.status, 409); assert.equal(c1.d.conflito, true); assert.equal(c1.d.marcadas[0].hora, '08:30');
+  assert.equal(t.pedidos.length, 1, 'nada marcado sem a escolha');
+  /* ids de outra pessoa não servem */
+  assert.equal((await call(h, 'agendar', paciente({ data: '2026-12-11', hora: '09:00', decisao: 'nova', substituir: ['p999'] }))).status, 409);
+  /* fica com a nova: a anterior é desmarcada e o horário volta a ficar livre */
+  const c2 = await call(h, 'agendar', paciente({ data: '2026-12-11', hora: '09:00', decisao: 'nova', substituir: [a1.d.id] }));
+  assert.equal(c2.status, 200); assert.equal(c2.d.trocadas.length, 1);
+  const ant = t.pedidos.find(p => p.id === a1.d.id), nova = t.pedidos.find(p => p.id === c2.d.id);
+  assert.equal(ant.status, 'cancelado_paciente'); assert.equal(ant.processado_em, null);
+  assert.equal(ant.alteracoes.slice(-1)[0].acao, 'trocou'); assert.match(ant.alteracoes.slice(-1)[0].motivo, /11\/12\/2026 às 09:00/);
+  assert.match(nova.paciente.substitui, /10\/12\/2026 às 08:30/);
+  const hs = (await call(h, 'horarios', { tipo: 'pre', cpf: CPF2, nascimento: '1990-01-01' })).d.dias.find(d => d.data === '2026-12-10').horarios.map(x => x.hora);
+  assert.ok(hs.includes('08:30'), 'o horário da anterior ficou livre');
+  /* outra pessoa (outro CPF) não é afetada */
+  assert.equal((await call(h, 'agendar', paciente({ cpf: CPF2, nome: 'Outra Pessoa Teste', hora: '09:30' }))).status, 200);
+  ok('consulta já marcada: avisa as duas datas; manter não marca nada; ficar com a nova desmarca a anterior e libera o horário');
+  /* dentro do prazo de alteração: não troca pelo site */
+  const cfgP = Object.assign(cfgBase(), { antecedencia_h: 0, prazo_alteracao_h: 48 });
+  const z = montar({ cfg: cfgP });
+  const z1 = await call(z.h, 'agendar', paciente({ data: '2026-12-08', hora: '09:00' }));
+  assert.equal((await call(z.h, 'marcadas', { cpf: CPF, nascimento: '1980-05-01' })).d.marcadas[0].podeAlterar, false);
+  const z2 = await call(z.h, 'agendar', paciente({ data: '2026-12-11', hora: '09:00', decisao: 'nova', substituir: [z1.d.id] }));
+  assert.equal(z2.status, 409); assert.match(z2.d.erro, /Fale com a clínica/); assert.equal(z.t.pedidos.length, 1);
+  ok('consulta anterior dentro do prazo: não troca pelo site');
+}
 { /* prazo de alteração */
   const cfg = Object.assign(cfgBase(), { antecedencia_h: 0, prazo_alteracao_h: 48 });
   const { h } = montar({ cfg });
@@ -370,3 +406,37 @@ assert.equal(tipoDoArquivo(PDF), 'application/pdf'); assert.equal(tipoDoArquivo(
 }
 assert.ok(validarPaciente(paciente(), AGORA).celular === '73999990000');
 console.log('\n' + n + ' verificações da função do portal passaram.');
+{
+  /* 18/12: acomodação, validade e produto lidos da foto da carteirinha (opcionais) */
+  const v = validarPaciente(Object.assign({}, paciente(), { pagamento: 'plano', plano: 'Unimed', carteirinha: '123456789',
+    acomodacao: 'apartamento', carteirinha_validade: '12/2027', carteirinha_produto: 'Unifacil' }), AGORA);
+  assert.equal(v.acomodacao, 'apartamento'); assert.equal(v.carteirinhaValidade, '12/2027'); assert.equal(v.carteirinhaProduto, 'Unifacil');
+  const lixo = validarPaciente(Object.assign({}, paciente(), { pagamento: 'plano', plano: 'Unimed', carteirinha: '123456789',
+    acomodacao: '<script>', carteirinha_validade: 'amanhã' }), AGORA);
+  assert.equal(lixo.acomodacao, ''); assert.equal(lixo.carteirinhaValidade, '');
+  const part = validarPaciente(Object.assign({}, paciente(), { pagamento: 'particular', acomodacao: 'apartamento' }), AGORA);
+  assert.equal(part.acomodacao, '', 'particular não leva acomodação de plano');
+  console.log('✓ acomodação/validade/produto da carteirinha: só valores válidos e só com plano');
+}
+{
+  /* 18/12: celular digitado com +55 não perde as últimas casas; cortado é recusado */
+  assert.equal(validarPaciente(Object.assign({}, paciente(), { celular: '+55 73 99822-2612' }), AGORA).celular, '73998222612');
+  assert.equal(validarPaciente(Object.assign({}, paciente(), { celular: '0 73 99822-2612' }), AGORA).celular, '73998222612');
+  assert.equal(validarPaciente(Object.assign({}, paciente(), { celular: '(73) 3211-2233' }), AGORA).celular, '7332112233');
+  assert.match(validarPaciente(Object.assign({}, paciente(), { celular: '55739982226' }), AGORA).erro || '', /celular/, 'número cortado (+55 sem as últimas casas) é recusado');
+  assert.equal(validarPaciente(Object.assign({}, paciente(), { celular: '55 99999-0000' }), AGORA).celular, '55999990000', 'DDD 55 (RS) continua valendo');
+  console.log('✓ celular com +55/0 na frente fica inteiro; número cortado é recusado');
+}
+{
+  /* 18/12: agendou e também entrou na espera — a espera guarda a consulta que ele quer antecipar */
+  const { h, t } = montar();
+  const ag = await call(h, 'agendar', paciente({ pagamento: 'plano', plano: 'Unimed', carteirinha: '123456789', acomodacao: 'enfermaria' }));
+  assert.equal(ag.status, 200);
+  assert.equal(t.pedidos[0].paciente.acomodacao, 'enfermaria', 'acomodação escolhida no portal (sem foto) vale para plano');
+  const esp = await call(h, 'espera', paciente({ data: undefined, hora: undefined, pagamento: 'plano', plano: 'Unimed', carteirinha: '123456789', acomodacao: 'apartamento' }));
+  assert.equal(esp.status, 200);
+  const pe = t.pedidos.find(p => p.status === 'espera');
+  assert.ok(pe.paciente.antecipar && pe.paciente.antecipar.data === ag.d.data && pe.paciente.antecipar.hora === ag.d.hora && pe.paciente.antecipar.id === t.pedidos[0].id, 'espera guarda a consulta marcada');
+  assert.equal(pe.paciente.acomodacao, 'apartamento');
+  console.log('✓ agendar + lista de espera: guarda a consulta a antecipar e a acomodação');
+}
