@@ -3413,7 +3413,9 @@ await test('Ficha: procedimento começa na entrada e termina na saída de sala; 
     anestesia.cirurgias.add({ procedimento: 'Apendicectomia', grau: '50' }, { mesmaEquipe: true });
     const html2 = printPreview._buildAnestesia();
     /* grau % é cobrança: não sai na folha (regra do Marcelo, 15/10) */
-    out.imprimeMesmaEquipe = /mesma equipe/i.test(html2) && html2.indexOf('Dr. Fulano') >= 0 && html2.indexOf('50%') < 0;
+    /* (19/12) mesma equipe NÃO é cirurgia combinada: sai só em Procedimentos adicionais */
+    const tabP = html2.slice(html2.indexOf('pp-procs'), html2.indexOf('</table>', html2.indexOf('pp-procs')));
+    out.imprimeMesmaEquipe = html2.indexOf('pp-procs') >= 0 && /Apendicectomia/.test(tabP) && !/Cirurgias combinadas/.test(html2) && html2.indexOf('Dr. Fulano') >= 0 && html2.indexOf('50%') < 0;
 
     /* campo CBHPM não deixa o navegador abrir a lista dele por cima */
     const inp = f.querySelector('[name="procedimento"]');
@@ -3439,7 +3441,7 @@ await test('Ficha: procedimento começa na entrada e termina na saída de sala; 
   assert(r.avisoMesmaEquipe, 'a linha deveria avisar que é da mesma equipe');
   assert(r.abriuDetalhes, 'deveria dar para abrir os detalhes de outra equipe');
   assert(r.comCirurgiaoCompleta, 'linha restaurada com cirurgião deve vir completa');
-  assert(r.imprimeMesmaEquipe, 'na impressão, a linha sem cirurgião sai com a equipe principal, sem o grau (cobrança)');
+  assert(r.imprimeMesmaEquipe, 'na impressão, a linha da mesma equipe sai na tabela do Procedimento (não em Cirurgias combinadas), sem o grau (cobrança)');
   assert(r.semAutofill, 'o campo CBHPM não pode aceitar a lista do navegador por cima');
   await page.close();
 });
@@ -27315,6 +27317,33 @@ await test('Pacientes: 👥 Juntar cadastros repetidos limpa o rodapé do extrat
   await page.close();
 });
 
+await test('Ficha impressa: Procedimento em tabela, um código por linha (principal + mesma equipe); Cirurgias combinadas só com outra equipe cirúrgica', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const orig = printPreview._dadosDoFormulario;
+    const base = { paciente: { nome: 'Paciente Combinada Teste' }, procedimento: { cirurgiao: 'Dr Leonardo Felipe Britto Salim', descricao: 'Ureterolitotripsia', codigo: '3.11.02.13-0',
+      cirurgias_extra: [{ procedimento: 'Colocação ureteroscópica de duplo J unilateral', cirurgiao: '' }, { procedimento: 'Outro código', cirurgiao: 'Leonardo Felipe Britto Salim' }] } };
+    try {
+      printPreview._dadosDoFormulario = () => JSON.parse(JSON.stringify(base));
+      const h1 = printPreview._buildAnestesia();
+      const tp = h1.slice(h1.indexOf('pp-procs'), h1.indexOf('</table>', h1.indexOf('pp-procs')));
+      out.mesmaEquipeSemCombinada = !/Cirurgias combinadas/.test(h1) && !/mesma equipe\)/.test(h1);
+      out.tabelaLinhaALinha = (tp.match(/<tr>/g) || []).length === 4 && /3\.11\.02\.13-0<\/td><td>Ureterolitotripsia <small>\(principal\)/.test(tp) && /duplo J/.test(tp) && /Outro código/.test(tp) && !/%/.test(tp);
+      const outra = JSON.parse(JSON.stringify(base));
+      outra.procedimento.cirurgias_extra.push({ procedimento: 'Mamoplastia', cirurgiao: 'Dra Ana Plastica Teste', inicio: '20:40', fim: '22:00' });
+      printPreview._dadosDoFormulario = () => outra;
+      const h2 = printPreview._buildAnestesia();
+      const tab = h2.slice(h2.indexOf('Cirurgias combinadas'), h2.indexOf('</table>', h2.indexOf('Cirurgias combinadas')));
+      out.outraEquipeNaTabela = /Cirurgias combinadas \(outra equipe cirúrgica\)/.test(h2) && /Mamoplastia/.test(tab) && /Ana Plastica/.test(tab) && !/duplo J/.test(tab) && !/Outro código/.test(tab);
+    } finally { printPreview._dadosDoFormulario = orig; }
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
 await test('Pacote 18/12 (tarde): Meu dia uma linha por paciente; cadastros para conferir com WhatsApp e Tirar da lista; lista de espera com plano/acomodação/antecipar; CPF já cadastrado só na nuvem é juntado', async () => {
   const page = await novaPagina();
   const r = await page.evaluate(async () => {
@@ -29759,6 +29788,19 @@ await test('Grade: gases, agente e infusões nas colunas dos vitais — continua
     out.impressao = tabs.length === 2 && /Gases e agentes/.test(html) && /Infusões e hidratação/.test(html) && /Propofol/.test(html) && /⏹/.test(html);
     const linhaO2 = Array.from(tabs[0].querySelectorAll('tbody tr')).find(tr => /O₂/.test(tr.textContent));
     out.soMudanca = !!linhaO2 && /100 L/.test(linhaO2.textContent);   /* 2×40 + 1×20 após mover a coluna */
+    /* (19/12) a grade aparece sozinha em Medicações — tela e impressão — sem entrar na tabela editável */
+    const mg = document.getElementById('meds-da-grade');
+    out.medsTela = !!mg && mg.style.display !== 'none' && /Oxigênio \(O₂\)/.test(mg.textContent) && /Sevoflurano/.test(mg.textContent) && /Propofol/.test(mg.textContent) &&
+      /100 L/.test(mg.textContent) && !Array.from(document.querySelectorAll('#medicacoes-body [name="med_nome[]"]')).some(e => /Sevoflurano|Propofol/.test(e.value));
+    const secMed = html.slice(html.indexOf('Medicações'), html.indexOf('</table>', html.indexOf('Medicações')));
+    out.medsImpressao = /Sevoflurano/.test(secMed) && /Propofol/.test(secMed) && /📊 da grade/.test(secMed) && /vap 2/.test(secMed);
+    /* faixa do gráfico no papel: ficha aberta com o módulo oculto e ficha finalizada (redesenho dos dados) */
+    location.hash = '#recuperacao'; await W(400);
+    const htmlOculto = printPreview._buildAnestesia();
+    out.faixaImpressaOculto = /pp-faixa-grade/.test(htmlOculto);
+    location.hash = '#anestesia'; await W(300);
+    const vers = printPreview._graficoDaVersao(d.sinais_vitais, d.eventos, d);
+    out.faixaImpressaFinalizada = /pp-faixa-grade/.test(vers) && /data:image\/png/.test(vers);
     /* 📥 trazer de Medicações */
     anestesia.limparSilencioso();
     set('hora_inicio', '10:00'); set('hora_fim', '11:00');
