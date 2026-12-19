@@ -1384,7 +1384,24 @@ ${TAG_CLOSE_HTML}`;
   },
   /* Gráfico de documento finalizado: desenha em um canvas separado, em
      memória, com as mesmas séries da versão vigente usada pelas tabelas. */
-  _graficoDaVersao(vitais, eventos) {
+  /* faixa da grade no eixo de horário dos vitais (mesma geometria do
+     _graficoDaVersao: 960 px, x de 42 a 942) */
+  _faixaGrade(d, xOf) {
+    if (!d || !d.fluxos_grade || !window.gradeFluxos || !gradeFluxos.faixaImagem) return '';
+    let x = xOf;
+    if (!x) {
+      let dia = 0, ultimo = -1;
+      const ts = (d.sinais_vitais || []).filter(v => /^\d{2}:\d{2}$/.test(v.hora || '')).map(v => {
+        const [h, m] = v.hora.split(':').map(Number); const mi = h * 60 + m;
+        if (mi < ultimo) dia += 1440; ultimo = mi; return mi + dia;
+      });
+      if (!ts.length) return '';
+      const inicio = ts[0], fim = Math.max(inicio + 5, ts[ts.length - 1]);
+      x = t => 42 + (t - inicio) * 900 / (fim - inicio);
+    }
+    try { return gradeFluxos.faixaImagem(d.fluxos_grade, d, x, 42, 900, 960) || ''; } catch (e) { return ''; }
+  },
+  _graficoDaVersao(vitais, eventos, doc) {
     try {
       /* TODOS OS SINAIS REGISTRADOS — não só os seis de sempre. FR, temperatura,
          BIS, TOF, glicemia, PVC, PIC, DC, ScvO₂ e CAM eram selecionados e
@@ -1500,8 +1517,10 @@ ${TAG_CLOSE_HTML}`;
       const passo = Math.max(1, Math.ceil(pontos.length / 10));
       pontos.forEach((p, i) => { if (i % passo === 0 || i === pontos.length - 1) ctx.fillText(p.hora, x(p.t) - 16, 234); });
       const dataUrl = canvas.toDataURL('image/png');
+      const fxUrl = doc ? printPreview._faixaGrade(doc, x) : '';
       return '<div style="text-align:center;margin:8px 0"><img class="pp-grafico-img" src="' + dataUrl + '" style="max-width:100%;border:1px solid #ccc" alt="Gráfico dos sinais vitais da versão vigente" data-series="' +
-        ativas.map(s => s.k).join(',') + '"></div>';
+        ativas.map(s => s.k).join(',') + '">' +
+        (fxUrl ? '<img class="pp-grafico-img pp-faixa-grade" src="' + fxUrl + '" style="max-width:100%;border:1px solid #ccc;border-top:0;display:block;margin:0 auto" alt="Gases, agente e infusões">' : '') + '</div>';
     } catch (e) { return ''; }
   },
 
@@ -2405,6 +2424,39 @@ ${TAG_CLOSE_HTML}`;
       printPreview._footer('Consulta');
   },
 
+  /* nome do cirurgião comparável: sem acento, sem "Dr/Dra" */
+  _nomeCirurgiao(v) {
+    return utils.semAcento(String(v || '')).toLowerCase().replace(/\b(dr|dra|drª)\.?\s+/g, '').replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
+  },
+  /* linha adicional de OUTRA equipe cirúrgica (cirurgião diferente do principal) */
+  _outraEquipe(c, pr) {
+    const n = printPreview._nomeCirurgiao(c && c.cirurgiao);
+    return !!n && n !== printPreview._nomeCirurgiao(pr && pr.cirurgiao);
+  },
+  /* PROCEDIMENTO EM TABELA (19/12): o principal e os códigos adicionais da
+     MESMA equipe, um por linha — código, procedimento, lado (e quantidade,
+     quando algum passa de 1). Grau % é cobrança: não sai na folha. */
+  _tabelaProcedimentos(pr) {
+    const E = utils.escapeHTML;
+    const norm = x => {
+      if (!x) return null;
+      try { if (typeof cirurgia !== 'undefined' && typeof cirurgia.normalizar === 'function') return cirurgia.normalizar(x); } catch (e) {}
+      const codigo = String(x.codigo || x.cbhpm_codigo || '').trim(), descricao = String(x.descricao || x.procedimento || '').trim();
+      if (!codigo && !descricao) return null;
+      const q = parseInt(x.quantidade, 10);
+      return { codigo, descricao, quantidade: q > 0 ? q : 1, lateralidade: String(x.lateralidade || x.lado || '').trim().toLowerCase() };
+    };
+    const lado = v => { try { if (typeof cirurgia !== 'undefined' && typeof cirurgia._rotuloLado === 'function') return cirurgia._rotuloLado(v) || ''; } catch (e) {} return v ? v.charAt(0).toUpperCase() + v.slice(1) : ''; };
+    const linhas = [Object.assign({ principal: true }, norm({ codigo: pr.codigo, descricao: pr.descricao, lateralidade: pr.lateralidade, quantidade: 1 }) || {})]
+      .filter(l => l.codigo || l.descricao)
+      .concat((pr.cirurgias_extra || []).filter(c => !printPreview._outraEquipe(c, pr)).map(norm).filter(Boolean));
+    if (!linhas.length) return printPreview._field('Procedimento', pr.descricao, true);
+    const comQtd = linhas.some(l => (l.quantidade || 1) > 1);
+    return '<table class="pp-table pp-procs"><thead><tr><th style="width:7.5em">Código</th><th>Procedimento</th><th style="width:6em">Lado</th>' + (comQtd ? '<th style="width:3em">Qtd</th>' : '') + '</tr></thead><tbody>' +
+      linhas.map(l => '<tr><td style="white-space:nowrap">' + E(l.codigo || '') + '</td><td>' + E(l.descricao || '') + (l.principal && linhas.length > 1 ? ' <small>(principal)</small>' : '') + '</td>' +
+        '<td>' + E(lado(l.lateralidade)) + '</td>' + (comQtd ? '<td>' + E(String(l.quantidade || 1)) + '</td>' : '') + '</tr>').join('') +
+      '</tbody></table>';
+  },
   _buildAnestesia() {
     const d = { ...printPreview._dadosDoFormulario('anestesia', () => anestesia.coletarEstruturado()) };
     /* Fichas antigas podem guardar apenas as seções preenchidas. Ausência
@@ -2457,12 +2509,7 @@ ${TAG_CLOSE_HTML}`;
         ${printPreview._field('Sala', pr.sala)}
         ${printPreview._field('Data', utils.formatarData(pr.data))}
       </div>
-      ${printPreview._field('Procedimento', cirurgia.texto({
-        codigo: pr.codigo, descricao: pr.descricao, lateralidade: pr.lateralidade, quantidade: 1
-      }) || pr.descricao, true)}
-      ${(pr.cirurgias_extra || []).length
-        ? printPreview._field('Procedimentos adicionais', cirurgia.textoLista(pr.cirurgias_extra), true)
-        : ''}
+      ${printPreview._tabelaProcedimentos(pr)}
       <div class="pp-grid cols-3">
         ${printPreview._field('Início (entrada em sala)', pr.hora_sala_entrada, false, true)}
         ${printPreview._field('Término (saída de sala)', pr.hora_sala_saida, false, true)}
@@ -2507,15 +2554,17 @@ ${TAG_CLOSE_HTML}`;
       ${printPreview._field('Equipamentos utilizados', tc.equipamentos, true)}
     `);
 
-    /* === CIRURGIAS COMBINADAS === */
-    const cirsExtras = (pr.cirurgias_extra || []).filter(c => c.procedimento || c.cirurgiao);
+    /* === CIRURGIAS COMBINADAS === só OUTRA EQUIPE cirúrgica (2º tempo com
+       outro cirurgião). Outro código da MESMA equipe já sai em "Procedimentos
+       adicionais", na seção Procedimento — não é cirurgia combinada (19/12). */
+    const cirsExtras = (pr.cirurgias_extra || []).filter(c => (c.procedimento || c.cirurgiao) && printPreview._outraEquipe(c, pr));
     if (cirsExtras.length > 0) {
-      html += printPreview._section('Cirurgias combinadas / procedimentos adicionais',
+      html += printPreview._section('Cirurgias combinadas (outra equipe cirúrgica)',
         '<table class="pp-table"><thead><tr><th>Procedimento</th><th>Cirurgião</th><th>Início</th><th>Fim</th><th>Observação</th></tr></thead><tbody>' +
         cirsExtras.map(c => `
           <tr>
             <td>${utils.escapeHTML(c.procedimento || '')}</td>
-            <td>${utils.escapeHTML(c.cirurgiao || pr.cirurgiao || '')}${(!c.cirurgiao && pr.cirurgiao) ? ' <small>(mesma equipe)</small>' : ''}</td>
+            <td>${utils.escapeHTML(c.cirurgiao || '')}</td>
             <td>${utils.escapeHTML(c.inicio || '')}</td>
             <td>${utils.escapeHTML(c.fim || '')}</td>
             <td>${utils.escapeHTML(c.obs || '')}</td>
@@ -2778,8 +2827,11 @@ ${TAG_CLOSE_HTML}`;
         (pos.observacoes ? printPreview._field('Observações', pos.observacoes, true) : '')
       );
     }
-    if ((d.medicacoes || []).filter(m => m.nome).length > 0) {
-      const medsImp = d.medicacoes.filter(m => m.nome);
+    /* (19/12) gases, agentes e infusões da grade entram em Medicações */
+    let medsGrade = [];
+    try { medsGrade = window.gradeFluxos && gradeFluxos.linhasMedicacao ? gradeFluxos.linhasMedicacao(d.fluxos_grade, d) : []; } catch (e) { medsGrade = []; }
+    if ((d.medicacoes || []).filter(m => m.nome).length > 0 || medsGrade.length) {
+      const medsImp = (d.medicacoes || []).filter(m => m.nome).concat(medsGrade);
       /* Colunas opcionais entram quando alguma linha tem conteúdo; o FIM
          (gases, halogenados, infusões) é FIXO — sai sempre na impressão */
       const temCol = k => medsImp.some(m => String(m[k] || '').trim() !== '');
@@ -2810,7 +2862,7 @@ ${TAG_CLOSE_HTML}`;
          redesenho forçado no contexto da ficha (funciona mesmo com o módulo
          oculto, ex.: impressão conjunta ficha+SRPA a partir da SRPA) */
       let graficoHTML = printPreview._registroFinalizado('anestesia')
-        ? printPreview._graficoDaVersao(d.sinais_vitais, d.eventos) : '';
+        ? printPreview._graficoDaVersao(d.sinais_vitais, d.eventos, d) : '';
       if (!printPreview._registroFinalizado('anestesia')) try {
         const ctxAnterior = anestesia.graficoUI._contexto;
         anestesia.graficoUI._contexto = 'anestesia';
@@ -2820,13 +2872,14 @@ ${TAG_CLOSE_HTML}`;
         if (dataURL) {
           graficoHTML = `<div style="margin-bottom:8px; text-align:center"><img class="pp-grafico-img" src="${dataURL}" style="max-width:100%; max-height:280px; border:1px solid #888"></div>`;
         }
-        /* faixa de gases/agente/infusões desenhada no mesmo redesenho */
+        /* faixa de gases/agente/infusões desenhada no mesmo redesenho; com o
+           módulo oculto a faixa da tela não existe — sai a dos dados (19/12) */
         try {
           const fx = document.getElementById('fluxos-chart');
-          if (dataURL && fx && fx.style.display !== 'none' && fx.width > 10 && fx.height > 10) {
-            const fxURL = fx.toDataURL('image/png');
-            if (fxURL && fxURL.length > 100) graficoHTML = graficoHTML.replace('</div>', `<img class="pp-grafico-img" src="${fxURL}" style="max-width:100%; border:1px solid #888; border-top:0; display:block; margin:0 auto"></div>`);
-          }
+          let fxURL = '';
+          if (dataURL && fx && fx.style.display !== 'none' && fx.width > 10 && fx.height > 10) fxURL = fx.toDataURL('image/png');
+          if (dataURL && !(fxURL && fxURL.length > 100)) fxURL = printPreview._faixaGrade(d);
+          if (fxURL && fxURL.length > 100) graficoHTML = graficoHTML.replace('</div>', `<img class="pp-grafico-img pp-faixa-grade" src="${fxURL}" style="max-width:100%; border:1px solid #888; border-top:0; display:block; margin:0 auto"></div>`);
         } catch (e) {}
       } catch (e) { /* canvas vazio ou sem suporte — ignora */ }
 
