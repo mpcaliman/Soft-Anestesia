@@ -330,6 +330,7 @@
   }
   function aposMudar(rerender) {
     try { markDirty(); } catch (e) {}
+    try { pintarMedsDaGrade(); } catch (e) {}
     try { anestesia.hidra.recalc(); } catch (e) {}
     if (rerender) { try { anestesia.vitais.atualizarGrafico(); } catch (e) {} return; }
     pintar();
@@ -339,31 +340,10 @@
 
   /* ---------- faixa do gráfico ---------- */
   function desenharFaixa(xOf, tMin, tMax, padL, w, cssW) {
+    try { pintarMedsDaGrade(); } catch (e) {}
     var cv = document.getElementById('fluxos-chart');
     if (!cv) return;
-    var ctxT = ctxDaTela(), T = relogio(ctxT);
-    var faixas = [];
-    var tg = { o2: serie(estado.gases.o2, T), ar: serie(estado.gases.ar, T), n2o: serie(estado.gases.n2o, T) };
-    var tFimG = tFinal(ctxT, T, [tg.o2, tg.ar, tg.n2o]);
-    var segG = trechos([tg.o2, tg.ar, tg.n2o], tFimG).map(function (tr) {
-      var v = 0, algum = false;
-      ['o2', 'ar', 'n2o'].forEach(function (k) { var x = valorEm(tg[k], tr.a); if (isFinite(x)) { v += x; algum = true; } });
-      return { a: tr.a, b: tr.b, v: algum ? v : NaN };
-    });
-    if (segG.length) faixas.push({ nome: 'FGF L/min', cor: '#0d9488', seg: segG });
-    if (AGENTES[estado.agente]) {
-      var se = serie(estado.gases.et, T), sv = serie(estado.gases.vap, T);
-      var usa = se.length ? se : sv;
-      var ref = camIdade(estado.agente, ctxT.idade);
-      var segA = trechos([usa], tFinal(ctxT, T, [usa])).map(function (tr) { return { a: tr.a, b: tr.b, v: valorEm(usa, tr.a) }; });
-      if (segA.length) faixas.push({ nome: AGENTES[estado.agente].nome.slice(0, 4) + (se.length ? ' Et%' : ' vap%'), cor: '#c2410c', seg: segA,
-        rot: se.length && isFinite(ref) ? function (v) { return fmt(v, 1) + ' (' + fmt(v / ref, 1) + ' CAM)'; } : null });
-    }
-    estado.infusoes.forEach(function (inf, i) {
-      var s = serie(inf.valores, T);
-      var seg = trechos([s], tFinal(ctxT, T, [s])).map(function (tr) { return { a: tr.a, b: tr.b, v: valorEm(s, tr.a) }; });
-      if (seg.length) faixas.push({ nome: inf.nome + ' ' + inf.unidade, cor: ['#1c64a9', '#7c3aed', '#be185d', '#047857', '#b45309'][i % 5], seg: seg });
-    });
+    var faixas = faixasDe(estado, ctxDaTela());
     var largura = cssW || cv.clientWidth || 0;
     if (!faixas.length || !largura) { cv.style.display = 'none'; return; }
     var lane = 15, altura = faixas.length * lane + 4;
@@ -374,8 +354,54 @@
     var c = cv.getContext('2d');
     if (!c) return;
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
-    c.clearRect(0, 0, largura, altura);
-    c.font = '9px -apple-system, "Segoe UI", sans-serif';
+    pintarFaixas(c, faixas, xOf, padL, w, largura, lane, 9);
+  }
+  /* IMPRESSÃO (19/12): a mesma faixa, desenhada a partir do que está GRAVADO
+     (ficha finalizada ou módulo oculto), no eixo de horário do gráfico */
+  function faixaImagem(st, d, xOf, padL, w, largura) {
+    st = normalizar(st);
+    if (!temDados(st)) return '';
+    var faixas = faixasDe(st, ctxDoDoc(d));
+    if (!faixas.length) return '';
+    var lane = 18, altura = faixas.length * lane + 4;
+    var cv = document.createElement('canvas');
+    cv.width = largura; cv.height = altura;
+    var c = cv.getContext('2d');
+    if (!c) return '';
+    pintarFaixas(c, faixas, xOf, padL, w, largura, lane, 11);
+    return cv.toDataURL('image/png');
+  }
+  function faixasDe(est, ctxT) {
+    var T = relogio(ctxT);
+    var faixas = [];
+    var tg = { o2: serie(est.gases.o2, T), ar: serie(est.gases.ar, T), n2o: serie(est.gases.n2o, T) };
+    var tFimG = tFinal(ctxT, T, [tg.o2, tg.ar, tg.n2o]);
+    var segG = trechos([tg.o2, tg.ar, tg.n2o], tFimG).map(function (tr) {
+      var v = 0, algum = false;
+      ['o2', 'ar', 'n2o'].forEach(function (k) { var x = valorEm(tg[k], tr.a); if (isFinite(x)) { v += x; algum = true; } });
+      return { a: tr.a, b: tr.b, v: algum ? v : NaN };
+    });
+    if (segG.length) faixas.push({ nome: 'FGF L/min', cor: '#0d9488', seg: segG });
+    if (AGENTES[est.agente]) {
+      var se = serie(est.gases.et, T), sv = serie(est.gases.vap, T);
+      var usa = se.length ? se : sv;
+      var ref = camIdade(est.agente, ctxT.idade);
+      var segA = trechos([usa], tFinal(ctxT, T, [usa])).map(function (tr) { return { a: tr.a, b: tr.b, v: valorEm(usa, tr.a) }; });
+      if (segA.length) faixas.push({ nome: AGENTES[est.agente].nome.slice(0, 4) + (se.length ? ' Et%' : ' vap%'), cor: '#c2410c', seg: segA,
+        rot: se.length && isFinite(ref) ? function (v) { return fmt(v, 1) + ' (' + fmt(v / ref, 1) + ' CAM)'; } : null });
+    }
+    est.infusoes.forEach(function (inf, i) {
+      var s = serie(inf.valores, T);
+      var seg = trechos([s], tFinal(ctxT, T, [s])).map(function (tr) { return { a: tr.a, b: tr.b, v: valorEm(s, tr.a) }; });
+      if (seg.length) faixas.push({ nome: inf.nome + ' ' + inf.unidade, cor: ['#1c64a9', '#7c3aed', '#be185d', '#047857', '#b45309'][i % 5], seg: seg });
+    });
+    return faixas;
+  }
+  function pintarFaixas(c, faixas, xOf, padL, w, largura, lane, fonte) {
+    var altura = faixas.length * lane + 4;
+    /* tela: fundo transparente (como antes); papel: branco */
+    if (fonte <= 9) c.clearRect(0, 0, largura, altura); else { c.fillStyle = '#ffffff'; c.fillRect(0, 0, largura, altura); }
+    c.font = fonte + 'px -apple-system, "Segoe UI", sans-serif';
     c.textBaseline = 'middle';
     var xMin = padL, xMax = padL + w;
     faixas.forEach(function (f, i) {
@@ -399,6 +425,66 @@
         primeiro = false;
       });
     });
+  }
+
+  /* ---------- MEDICAÇÕES DA GRADE (19/12) ----------
+     Cada gás, agente e infusão lançado na grade aparece em Medicações (tela e
+     impressão) numa linha "📊 da grade": início, fim, faixa usada e total.
+     Só se edita na grade — e o consumo não conta em dobro, porque a linha
+     não entra na tabela editável de Medicações. */
+  function faixaTxt(s, un) {
+    var pos = s.filter(function (p) { return p.v > 0; }).map(function (p) { return p.v; });
+    if (!pos.length) return '';
+    var a = Math.min.apply(null, pos), b = Math.max.apply(null, pos);
+    return (a === b ? fmt(a, 2) : fmt(a, 2) + '–' + fmt(b, 2)) + (un ? ' ' + un : '');
+  }
+  function inicioFim(s, ctx) {
+    var pos = s.filter(function (p) { return p.v > 0; });
+    if (!pos.length) return null;
+    var ult = s[s.length - 1];
+    return { ini: pos[0].hora, fim: ult.v === 0 ? ult.hora : (ctx.horaFim || '') };
+  }
+  function linhasMedicacao(st, d) {
+    st = st ? normalizar(st) : estado;
+    if (!temDados(st)) return [];
+    var ctx = d ? ctxDoDoc(d) : ctxDaTela(), T = relogio(ctx);
+    var tg = totaisGases(st, ctx), out = [];
+    var GN = { o2: 'Oxigênio (O₂)', ar: 'Ar comprimido', n2o: 'Óxido nitroso (N₂O)' };
+    ['o2', 'ar', 'n2o'].forEach(function (k) {
+      var s = serie(st.gases[k], T), ifm = inicioFim(s, ctx);
+      if (!ifm) return;
+      out.push({ hora: ifm.ini, horaFim: ifm.fim, nome: GN[k], dose: tg[k] > 0 ? fmt(tg[k], 0) : '', unidade: tg[k] > 0 ? 'L' : '',
+        via: 'Inalatória', tipo: 'Gás', velocidade: faixaTxt(s, 'L/min'), observacao: '📊 da grade', _daGrade: true });
+    });
+    var ag = AGENTES[st.agente];
+    if (ag) {
+      var sv = serie(st.gases.vap, T), se = serie(st.gases.et, T);
+      var base = sv.length ? sv : se, ifa = inicioFim(base, ctx);
+      if (ifa) out.push({ hora: ifa.ini, horaFim: ifa.fim, nome: ag.nome, dose: tg.halog > 0 ? '≈ ' + fmt(tg.halog, 1) : '', unidade: tg.halog > 0 ? 'mL' : '',
+        via: 'Inalatória', tipo: 'Inalatório', velocidade: [sv.length ? 'vap ' + faixaTxt(sv, '%') : '', se.length ? 'Et ' + faixaTxt(se, '%') : ''].filter(Boolean).join(' · '),
+        observacao: '📊 da grade', _daGrade: true });
+    }
+    st.infusoes.forEach(function (inf) {
+      var s = serie(inf.valores, T), ifi = inicioFim(s, ctx);
+      if (!ifi) return;
+      out.push({ hora: ifi.ini, horaFim: ifi.fim, nome: inf.nome, dose: textoTotalInfusao(totaisInfusao(inf, ctx)), unidade: '',
+        via: inf.categoria === 'droga' || inf.modo === 'bomba' ? 'EV (bomba)' : 'EV', tipo: CATEGORIAS[inf.categoria] || 'Infusão contínua',
+        diluicao: inf.diluicao || '', velocidade: faixaTxt(s, inf.unidade), observacao: '📊 da grade', _daGrade: true });
+    });
+    return out;
+  }
+  function pintarMedsDaGrade() {
+    var host = document.getElementById('meds-da-grade');
+    if (!host) return;
+    var ls = linhasMedicacao();
+    if (!ls.length) { host.innerHTML = ''; host.style.display = 'none'; return; }
+    host.style.display = '';
+    host.innerHTML = '<div style="font-size:.8rem;font-weight:700;color:var(--primary-darker);margin:8px 0 4px">📊 Da grade dos sinais vitais <small style="font-weight:400;color:var(--text-mute)">— gases, agentes e infusões; atualiza sozinho e só se edita na grade</small></div>' +
+      '<div class="dyn-table-wrap"><table class="dyn meds-grade"><thead><tr><th>Início</th><th>Medicação</th><th>Total</th><th>Via</th><th>Tipo</th><th>Diluição</th><th>Faixa</th><th>Fim</th></tr></thead><tbody>' +
+      ls.map(function (m) {
+        return '<tr data-da-grade="1"><td>' + esc(m.hora) + '</td><td><b>' + esc(m.nome) + '</b></td><td>' + esc([m.dose, m.unidade].filter(Boolean).join(' ')) + '</td><td>' + esc(m.via) +
+          '</td><td>' + esc(m.tipo) + '</td><td>' + esc(m.diluicao || '') + '</td><td>' + esc(m.velocidade) + '</td><td>' + esc(m.horaFim) + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
   }
 
   /* ---------- impressão: duas tabelas pequenas, só onde muda ---------- */
@@ -703,10 +789,13 @@
     totaisGases: function () { return totaisGases(estado, ctxDaTela()); },
     totaisInfusao: function (id) { var inf = estado.infusoes.find(function (x) { return x.id === id; }); return inf ? totaisInfusao(inf, ctxDaTela()) : null; },
     desenharFaixa: desenharFaixa,
+    faixaImagem: faixaImagem,
+    linhasMedicacao: linhasMedicacao,
+    pintarMedsDaGrade: pintarMedsDaGrade,
     htmlImpressao: htmlImpressao,
     coletar: coletar,
-    restaurar: function (st) { estado = normalizar(st); },
-    limpar: function () { estado = novo(); editando = null; },
+    restaurar: function (st) { estado = normalizar(st); try { pintarMedsDaGrade(); } catch (e) {} },
+    limpar: function () { estado = novo(); editando = null; try { pintarMedsDaGrade(); } catch (e) {} },
     _estado: function () { return estado; },
     _lerDiluicaoTexto: lerDiluicao
   };
