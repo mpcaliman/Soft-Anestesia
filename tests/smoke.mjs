@@ -27344,6 +27344,37 @@ await test('Ficha impressa: Procedimento em tabela, um código por linha (princi
   await page.close();
 });
 
+await test('Financeiro: diferença = Recebido + Glosa − Previsto — recebeu a mais é +, falta é −, em todas as telas', async () => {
+  const page = await novaPagina();
+  const r = await page.evaluate(async () => {
+    const out = {};
+    const W = ms => new Promise(res => setTimeout(res, ms));
+    store.setList('financeiro', []);
+    store.save('financeiro', { _id: 'dm', paciente: 'Recebeu Mais Teste', data_proc: '2026-12-19', tipo_pagamento: 'Particular', valor_previsto: 1311.83, valor_recebido: 2000, status: 'recebido' });
+    store.save('financeiro', { _id: 'df', paciente: 'Falta Receber Teste', data_proc: '2026-12-18', tipo_pagamento: 'Particular', valor_previsto: 500, valor_recebido: 300, glosa: 50, status: 'parcial' });
+    ui.navegar('financeiro'); await W(400);
+    try { modal.close(); } catch (e) {}
+    out.helper = Math.abs(financeiro._dif(store.getById('financeiro', 'dm')) - 688.17) < 0.001 && Math.abs(financeiro._dif(store.getById('financeiro', 'df')) + 150) < 0.001;
+    const linha = nome => Array.from(document.querySelectorAll('#financeiro-tbody tr')).find(tr => tr.textContent.includes(nome));
+    const cel = tr => tr && tr.querySelector('td[data-label="Diferença"]');
+    out.listaMais = !!cel(linha('Recebeu Mais')) && /^\+R\$ 688,17$/.test(cel(linha('Recebeu Mais')).textContent.trim());
+    out.listaFalta = !!cel(linha('Falta Receber')) && /^R\$ -150,00$/.test(cel(linha('Falta Receber')).textContent.trim());
+    financeiro.editar('dm'); await W(300);
+    const f = document.getElementById(financeiro.formId);
+    financeiro.calcDif();
+    out.editar = f.querySelector('[name="diferenca"]').value === '+R$ 688,17';
+    f.querySelector('[name="valor_recebido"]').value = '1000'; financeiro.calcDif();
+    out.editarFalta = f.querySelector('[name="diferenca"]').value === 'R$ -311,83';
+    out.ordem = financeiro.ordem.COLUNAS.find(c => c[0] === 'diferenca')[2](store.getById('financeiro', 'dm')) > 0;
+    try { financeiro.fecharForm && financeiro.fecharForm(); } catch (e) {}
+    store.setList('financeiro', []);
+    return out;
+  });
+  const falhas = Object.keys(r).filter(k => !r[k]);
+  assert(!falhas.length, 'falhou: ' + falhas.join(', ') + ' ' + JSON.stringify(r));
+  await page.close();
+});
+
 await test('Pacote 18/12 (tarde): Meu dia uma linha por paciente; cadastros para conferir com WhatsApp e Tirar da lista; lista de espera com plano/acomodação/antecipar; CPF já cadastrado só na nuvem é juntado', async () => {
   const page = await novaPagina();
   const r = await page.evaluate(async () => {

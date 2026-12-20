@@ -51209,6 +51209,12 @@ const financeiro = {
   },
   _num(v) { return parseFloat(v) || 0; },
   _rs(v) { return utils.formatarMoeda(financeiro._num(v)); },
+  /* DIFERENÇA (20/12): Recebido + Glosa − Previsto. Recebeu a mais = +,
+     falta receber = −, quitado (ou explicado pela glosa) = 0. Um sinal só,
+     em todas as telas. */
+  _dif(x) { return financeiro._num(x && x.valor_recebido) + financeiro._num(x && x.glosa) - financeiro._num(x && x.valor_previsto); },
+  _rsDif(v) { const n = Math.round((Number(v) || 0) * 100) / 100; return (n > 0 ? '+' : '') + utils.formatarMoeda(n); },
+  _corDif(v) { return Math.abs(v) < 0.01 ? 'var(--text-mute)' : (v < 0 ? '#b3261e' : '#0a7d43'); },
 
   /* Sugere a classe pelo confronto dos valores */
   _sugerirStatus(it) {
@@ -51301,11 +51307,11 @@ const financeiro = {
     let tPrev = 0, tRec = 0, tGlo = 0;
     const linhas = filtrados.map(it => {
       const prev = financeiro._num(it.valor_previsto), rec = financeiro._num(it.valor_recebido), glo = financeiro._num(it.glosa);
-      const dif = prev - rec - glo;
+      const dif = rec + glo - prev;
       tPrev += prev; tRec += rec; tGlo += glo;
       const sug = financeiro._sugerirStatus(it);
       const stAtual = it.status || 'pendente';
-      const corDif = Math.abs(dif) < 0.01 ? 'var(--text-mute)' : (dif > 0 ? '#b3261e' : '#0a7d43');
+      const corDif = financeiro._corDif(dif);
       const selStatus = '<select onchange="financeiro._concStatus(' + utils.jsArg(it._id) + ', this.value)" style="font-size:.74rem;max-width:120px">' +
         Object.keys(financeiro.STATUS_LABELS).map(st => '<option value="' + st + '" ' + (st === stAtual ? 'selected' : '') + '>' + financeiro.STATUS_LABELS[st] + '</option>').join('') + '</select>';
       const chipSug = (sug !== stAtual) ?
@@ -51335,18 +51341,18 @@ const financeiro = {
         '<td style="text-align:right;white-space:nowrap">' + financeiro._rs(prev) + '</td>' +
         '<td style="text-align:right;white-space:nowrap">' + financeiro._rs(rec) + '</td>' +
         '<td style="text-align:right;white-space:nowrap">' + (glo ? financeiro._rs(glo) : '—') + '</td>' +
-        '<td style="text-align:right;white-space:nowrap;color:' + corDif + ';font-weight:600">' + financeiro._rs(dif) + '</td>' +
+        '<td style="text-align:right;white-space:nowrap;color:' + corDif + ';font-weight:600">' + financeiro._rsDif(dif) + '</td>' +
         '<td>' + selStatus + chipSug + conf + '</td>' +
         '<td style="text-align:center"><button class="btn btn-xs btn-primary" onclick="historico.abrirItem(\'financeiro\',' + utils.jsArg(it._id) + ')">📂</button></td>' +
       '</tr>';
     }).join('');
     boxEl.innerHTML =
       '<table class="dash-detail-table" style="margin-top:0;font-size:.8rem">' +
-      '<thead><tr><th>Data</th><th>Evento</th><th style="text-align:right">Previsto</th><th style="text-align:right">Recebido</th><th style="text-align:right">Glosa</th><th style="text-align:right" title="Previsto − Recebido − Glosa">Diferença</th><th>Classificação</th><th></th></tr></thead>' +
+      '<thead><tr><th>Data</th><th>Evento</th><th style="text-align:right">Previsto</th><th style="text-align:right">Recebido</th><th style="text-align:right">Glosa</th><th style="text-align:right" title="Recebido + Glosa − Previsto: + recebeu a mais, − falta receber">Diferença</th><th>Classificação</th><th></th></tr></thead>' +
       '<tbody>' + linhas + '</tbody>' +
       '<tfoot><tr style="font-weight:700;border-top:2px solid var(--border)"><td colspan="2">Totais (' + filtrados.length + ')</td>' +
       '<td style="text-align:right">' + financeiro._rs(tPrev) + '</td><td style="text-align:right">' + financeiro._rs(tRec) + '</td>' +
-      '<td style="text-align:right">' + financeiro._rs(tGlo) + '</td><td style="text-align:right">' + financeiro._rs(tPrev - tRec - tGlo) + '</td><td colspan="2"></td></tr></tfoot>' +
+      '<td style="text-align:right">' + financeiro._rs(tGlo) + '</td><td style="text-align:right">' + financeiro._rsDif(tRec + tGlo - tPrev) + '</td><td colspan="2"></td></tr></tfoot>' +
       '</table>';
   },
 
@@ -52619,7 +52625,7 @@ const financeiro = {
     const prev = parseFloat(data.valor_previsto) || 0;
     const rec  = parseFloat(data.valor_recebido) || 0;
     const glo  = parseFloat(data.glosa) || 0;
-    data.diferenca_calc = prev - rec - glo;
+    data.diferenca_calc = Math.round((rec + glo - prev) * 100) / 100;   /* + a mais, − falta (20/12) */
     /* "pago" é derivado do status — um fato, um lugar. O campo continua no
        registro porque meia dúzia de telas e relatórios o leem. */
     data.pago = financeiro.ehQuitado(data.status);
@@ -52911,8 +52917,11 @@ const financeiro = {
     const prev = parseFloat(f.querySelector('[name="valor_previsto"]').value) || 0;
     const rec  = parseFloat(f.querySelector('[name="valor_recebido"]').value) || 0;
     const glo  = parseFloat(f.querySelector('[name="glosa"]').value) || 0;
-    const dif = prev - rec - glo;
-    f.querySelector('[name="diferenca"]').value = 'R$ ' + utils.formatarBR(dif);
+    const dif = rec + glo - prev;   /* + recebeu a mais, − falta receber */
+    const n = Math.round(dif * 100) / 100;
+    const el = f.querySelector('[name="diferenca"]');
+    el.value = (n > 0 ? '+' : '') + 'R$ ' + utils.formatarBR(n);
+    el.style.color = Math.abs(n) < 0.01 ? '' : (n < 0 ? '#b3261e' : '#0a7d43');
   },
 
   /* === RELATÓRIOS DE CONCILIAÇÃO === */
@@ -53811,7 +53820,7 @@ const financeiro = {
       ['data_proc', 't', x => String(x.data_proc || '') + ' ' + String(x.hora_inicio || x.hora_proc || '')],
       ['previsto', 'n', x => financeiro.ordem._num(x.valor_previsto)],
       ['recebido', 'n', x => financeiro.ordem._num(x.valor_recebido)],
-      ['diferenca', 'n', x => financeiro.ordem._num(x.valor_previsto) - financeiro.ordem._num(x.valor_recebido) - financeiro.ordem._num(x.glosa)],
+      ['diferenca', 'n', x => financeiro.ordem._num(x.valor_recebido) + financeiro.ordem._num(x.glosa) - financeiro.ordem._num(x.valor_previsto)],
       ['pago', 'n', x => x.pago ? 1 : 0],
       ['periciado', 'n', x => x.periciado ? 1 : 0],
       ['status', 't', x => x.status]
@@ -53895,7 +53904,7 @@ const financeiro = {
         const prev = parseFloat(x.valor_previsto) || 0;
         const rec  = parseFloat(x.valor_recebido) || 0;
         const glo  = parseFloat(x.glosa) || 0;
-        const dif = prev - rec - glo;
+        const dif = rec + glo - prev;   /* + a mais, − falta (20/12) */
         const pago = x.pago ? '<span title="Pago" style="color:var(--accent);font-size:1.1rem">✓</span>' : '<span style="color:var(--text-mute)">—</span>';
         const peric = x.periciado ? '<span title="Periciado" style="color:#7b3a8d;font-size:1.1rem">⚖</span>' : '<span style="color:var(--text-mute)">—</span>';
         const auto = x._autoCriado ? '<span style="font-size:.62rem;background:var(--primary-light);color:var(--primary-dark);padding:1px 5px;border-radius:8px;margin-left:4px" title="Criado automaticamente">auto</span>' : '';
@@ -53920,7 +53929,7 @@ const financeiro = {
               : (financeiro.faltaHora(x) ? '<br><span class="fin-falta-hora" title="A fatura da cooperativa pede a hora de início e do fim do procedimento">falta hora</span>' : '')}</td>
             <td data-label="Previsto" style="text-align:right">R$ ${utils.formatarBR(prev)}</td>
             <td data-label="Recebido" style="text-align:right">R$ ${utils.formatarBR(rec)}</td>
-            <td data-label="Diferença" style="text-align:right; color:${dif > 0 ? 'var(--warning)' : (dif < 0 ? 'var(--danger)' : 'var(--accent)')}">R$ ${utils.formatarBR(dif)}</td>
+            <td data-label="Diferença" style="text-align:right; color:${Math.abs(dif) < 0.01 ? 'var(--accent)' : (dif < 0 ? 'var(--warning)' : '#0a7d43')}">${dif > 0.005 ? '+' : ''}R$ ${utils.formatarBR(Math.round(dif * 100) / 100)}</td>
             <td data-label="Pago" style="text-align:center">${pago}</td>
             <td data-label="Periciado" style="text-align:center">${peric}</td>
             <td data-label="Status"><span class="status-pill ${x.status || ''}">${utils.escapeHTML(x.status || '—')}</span></td>
