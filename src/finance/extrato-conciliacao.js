@@ -1761,7 +1761,7 @@ const divFatura = {
           (d.competencia ? ' · competência ' + E(d.competencia) : '') +
           '<br><span style="color:var(--text-soft)">' + E(d.codigos.join(', ') || 'sem código') + ' ' + E(d.procedimento.slice(0, 60)) + (d.guia ? ' · guia/senha ' + E(d.guia) : '') + '</span>' +
           '<br>' + E(d.motivo) +
-          (d.diferenca != null ? '<br>Cobrado <b>' + v(d.esperado) + '</b> · pago <b>' + v(d.pago) + '</b> · diferença <b style="color:#b3261e">' + v(d.diferenca) + '</b>' : '') +
+          (d.diferenca != null ? '<br>Cobrado <b>' + v(d.esperado) + '</b> · pago <b>' + v(d.pago) + '</b> · diferença <b style="color:#b3261e">' + (Number(d.diferenca) > 0.005 ? '−' : '') + v(d.diferenca) + '</b>' : '') +
           (d.ressalva ? '<div style="color:#a35b00;font-weight:600">⚠️ Com ressalva: ' + E(d.ressalva) + '</div>' : '') +
           (d.cobradoEm.length ? '<div style="color:#1c64a9">📨 Cobrado em ' + d.cobradoEm.map(c => E(utils.formatarData(String(c).slice(0, 10)))).join(', ') + '</div>' : '') +
         '</div>' +
@@ -1855,7 +1855,7 @@ const divFatura = {
     doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(90);
     doc.text('Solicitação de revisão e pagamento dos itens abaixo · emitido em ' + new Date().toLocaleDateString('pt-BR'), W / 2, y, { align: 'center' }); y += 6;
     doc.setTextColor(0);
-    const cols = [['Data', 17], ['Paciente', 42], ['Carteirinha', 30], ['Guia / senha', 26], ['Código', 22], ['Divergência', 78], ['Cobrado', 20, 1], ['Pago', 20, 1], ['Diferença', 22, 1]];
+    const cols = [['Data', 17], ['Paciente', 42], ['Carteirinha', 30], ['Guia / senha', 26], ['Código', 22], ['Divergência', 78], ['Cobrado', 20, 1], ['Pago', 20, 1], ['A cobrar', 22, 1]];
     const soma = cols.reduce((s, c) => s + c[1], 0);
     let x0 = M;
     const cs = cols.map(c => { const w = cw * c[1] / soma; const o = { t: c[0], x: x0, w, dir: !!c[2] }; x0 += w; return o; });
